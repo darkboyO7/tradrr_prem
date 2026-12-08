@@ -136,6 +136,11 @@ class BinanceRESTExecutionClient(BaseExecutionClient):
         side_str = side.upper()
         type_str = order_type.upper()
 
+        from core.config import settings
+        if self.api_key and not getattr(settings, "ENABLE_LIVE_TRADING", False):
+            logger.critical("Live broker order endpoint blocked: ENABLE_LIVE_TRADING is False.")
+            raise PermissionError("Live broker order execution is strictly disabled. ENABLE_LIVE_TRADING is False.")
+
         if not self._client or not self.api_key:
             ord_id = client_order_id or f"mock_{int(time.time()*1000)}"
             exec_price = price or 65000.0

@@ -261,6 +261,8 @@ class HistoricalPatternSimilarityEngine:
                 "direction": "NEUTRAL",
                 "confidence": 0.0,
                 "time_aligned_matches": 0,
+                "zero_future_leakage_verified": True,
+                "matched_historical_timestamps": [],
                 "horizon_summary": {},
             }
 

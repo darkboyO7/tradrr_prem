@@ -1,0 +1,35 @@
+{
+  "screenshots": {
+    "01_unavailable": "D:\\ant\\reports\\OMEGA\\screenshots\\01_quotex_unavailable.png",
+    "02_imported_chart": "D:\\ant\\reports\\OMEGA\\screenshots\\02_quotex_csv_imported_chart.png",
+    "03_analysis_uncertainty": "D:\\ant\\reports\\OMEGA\\screenshots\\03_quotex_analysis_uncertainty.png",
+    "04_audit_gaps_errors": "D:\\ant\\reports\\OMEGA\\screenshots\\04_quotex_audit_gaps_errors.png",
+    "05_candles_quarantine": "D:\\ant\\reports\\OMEGA\\screenshots\\05_quotex_candles_and_quarantine.png",
+    "06_market_analysis": "D:\\ant\\reports\\OMEGA\\screenshots\\06_desktop_market_analysis.png"
+  },
+  "checks": {
+    "initial_mode_badge": "MODE: QUOTEX DATA UNAVAILABLE",
+    "initial_exec_disabled": true,
+    "import_record": {
+      "status": "PARTIAL",
+      "imported_count": 61,
+      "duplicate_count": 1,
+      "gap_count": 1,
+      "error_count": 2,
+      "has_volume": false
+    },
+    "analysis_outlook": {
+      "bias": "BULLISH_BIAS",
+      "confidence_pct": 68,
+      "actionable_execution": "NO-TRADE (QUARANTINED)"
+    },
+    "has_volume_chart_flag": false,
+    "audit_details_text": "Import ID: qx_imp_b5bc6da655  |  Status: PARTIAL  |  SHA-256: 59a4ba7c4d38cd4a\nRange: 2026-11-20T08:00:00+00:00 -> 2026-11-20T13:10:00+00:00 (TZ: UTC) | Has Volume: False\nRow Errors: Line 63: [QUOTEX_INVALID_RESPONSE] Volume must be a finite non-negative number: inf. | Line 64: Unparseable or invalid timezone timestamp format: 2026-11-20 14:05:00 BAD_TZ\nDetected Timestamp Gaps: 2026-11-20T10:25:00+00:00 -> 2026-11-20T10:45:00+00:00 (1200s)",
+    "first_row_vol_text": "N/A",
+    "risk_quarantine": {
+      "status": "REJECTED",
+      "code": "QUOTEX_EXECUTION_QUARANTINED",
+      "token_issued": false
+    }
+  }
+}

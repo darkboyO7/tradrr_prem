@@ -76,6 +76,9 @@ addopts = "-ra -q --strict-markers"
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "live_external: marks integration tests requiring live external network providers (set JARVIS_RUN_LIVE_NETWORK_TESTS=1 to run)",
+]
 filterwarnings = [
     "ignore::DeprecationWarning",
     "ignore::UserWarning"

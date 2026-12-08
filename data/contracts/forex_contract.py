@@ -21,7 +21,9 @@ from zoneinfo import ZoneInfo
 SCHEMA_VERSION = "FX-DATA-CONTRACT-v1.0.0"
 
 NY_TZ = ZoneInfo("America/New_York")
-APPROVED_FX_SYMBOLS = frozenset(["EURUSD", "EURCHF"])
+APPROVED_FX_SYMBOLS = frozenset(
+    ["EURUSD", "GBPUSD", "USDCHF", "AUDUSD", "USDCAD", "EURGBP", "EURCHF"]
+)
 PERMANENT_BLOCKLIST = frozenset(["EURAUD", "EURCAD"])
 
 

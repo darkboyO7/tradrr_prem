@@ -128,8 +128,12 @@ def test_smart_hedging_strategy_selection_twap_vs_immediate():
 
 @pytest.mark.asyncio
 async def test_smart_hedging_execution_dispatch():
-    """Verify dispatching hedge plan orders against execution client."""
-    client = SimulatedExecutionClient()
+    """Verify hedge dispatch fails closed without tokens and executes cleanly with signed RiskApprovalToken."""
+    from paper_trading.engine import PaperTradingEngine
+    from risk.engine import RiskEngine
+
+    paper_eng = PaperTradingEngine(initial_cash=500000.0, initial_cash_usd=500000.0)
+    client = SimulatedExecutionClient(paper_engine=paper_eng, simulated_latency_ms=0.0)
     await client.connect()
 
     engine = SmartHedgingEngine()
@@ -140,7 +144,25 @@ async def test_smart_hedging_execution_dispatch():
         spot_price=65000.0,
     )
 
-    results = await engine.execute_hedge_plan(plan=plan, client=client)
+    # Without RiskApprovalToken -> fail closed REJECTED
+    unauth_results = await engine.execute_hedge_plan(plan=plan, client=client)
+    assert len(unauth_results) == 1
+    assert unauth_results[0]["status"] == "REJECTED"
+
+    # Issue valid RiskApprovalToken for SELL 1.50 BTC-USD hedge
+    risk_eng = RiskEngine(initial_capital=500000.0)
+    ok_t, tok, msg_t = risk_eng.issue_manual_approval_token(
+        symbol="BTC-USD",
+        action="SELL",
+        quantity=1.50,
+        price=65000.0,
+        stop_loss=66000.0,
+        take_profit=63000.0,
+        prediction_id="pred_hedge_01",
+    )
+    assert ok_t and tok is not None, msg_t
+
+    results = await engine.execute_hedge_plan(plan=plan, client=client, risk_tokens=[tok])
     assert len(results) == 1
     assert results[0]["status"] == "FILLED"
     assert results[0]["symbol"] == "BTC-USD"

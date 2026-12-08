@@ -191,6 +191,7 @@ class SmartHedgingEngine:
         self,
         plan: SmartHedgePlan,
         client: BaseExecutionClient,
+        risk_tokens: List[Any] | Dict[str, Any] | None = None,
     ) -> List[Dict[str, Any]]:
         """Dispatch generated hedge orders to execution venue client."""
         results = []
@@ -198,7 +199,13 @@ class SmartHedgingEngine:
             logger.info("No hedge orders to dispatch.")
             return results
 
-        for order in plan.orders:
+        for idx, order in enumerate(plan.orders):
+            tok = None
+            if isinstance(risk_tokens, dict):
+                tok = risk_tokens.get(order.symbol)
+            elif isinstance(risk_tokens, list) and idx < len(risk_tokens):
+                tok = risk_tokens[idx]
+
             logger.info(
                 f"Dispatching smart hedge order: {order.side} {order.quantity} {order.symbol} @ {order.target_price}"
             )
@@ -208,6 +215,7 @@ class SmartHedgingEngine:
                 order_type="MARKET",
                 quantity=order.quantity,
                 price=order.target_price,
+                risk_token=tok,
             )
             results.append(report)
 

@@ -17,6 +17,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from core.storage_paths import resolve_paper_dir
+
 logger = logging.getLogger("paper_trading.prediction_store")
 
 DEFAULT_PAPER_STORE_DIR = Path("data/paper_trading")
@@ -49,6 +51,7 @@ class PaperPredictionRecord:
     data_source_id: str
     freshness_status: str  # FRESH, STALE, DELAYED
     status: str = "PENDING"
+    class_prior_probabilities: list[float] | None = None
 
 
 @dataclass(frozen=True)
@@ -83,8 +86,11 @@ class PaperOutcomeRecord:
 class PaperTradingPredictionStore:
     """Append-only, crash-safe store for prospective paper-trading predictions and outcomes."""
 
-    def __init__(self, store_dir: Path | str = DEFAULT_PAPER_STORE_DIR):
-        self.store_dir = Path(store_dir)
+    def __init__(self, store_dir: Path | str | None = None):
+        self.store_dir = resolve_paper_dir(
+            store_dir,
+            current_module_path=DEFAULT_PAPER_STORE_DIR,
+        )
         self.store_dir.mkdir(parents=True, exist_ok=True)
         self.predictions_file = self.store_dir / "paper_predictions.jsonl"
         self.outcomes_file = self.store_dir / "paper_outcomes.jsonl"

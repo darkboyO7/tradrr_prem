@@ -1,0 +1,170 @@
+{
+  "phase14_5_modified_files": [
+    {
+      "file": "D:/ant/tests/test_critical_acceptance_audit.py",
+      "backup_path": "D:\\ant\\backups\\phase14_5\\ant\\tests\\test_critical_acceptance_audit.py",
+      "backup_exists": true,
+      "pre_sha256": "188a0032988f062309cb9cc3d208321147d3f51627d89a44433157c685283d9b",
+      "pre_size": 15386,
+      "post_sha256": "9d05943bc9b7f00e532127de65231a97aa3dffa5c3984baa5881a81807fc34b8",
+      "post_size": 15946,
+      "diff_lines": 62
+    },
+    {
+      "file": "D:/ant/desktop/service_controller.py",
+      "backup_path": "D:\\ant\\backups\\phase14_5\\ant\\desktop\\service_controller.py",
+      "backup_exists": true,
+      "pre_sha256": "1b8e8eb58ff1a890f8eda0af94a882f215510b2be015e81303e76f2be9971b98",
+      "pre_size": 182848,
+      "post_sha256": "d622738606ff897cb092d86890521eaf79b9eb7855fcd3f06b225ba48246a3e2",
+      "post_size": 183081,
+      "diff_lines": 15
+    },
+    {
+      "file": "D:/DualMind/app/session_manager.py",
+      "backup_path": "D:\\ant\\backups\\phase14_5\\dualmind\\app\\session_manager.py",
+      "backup_exists": true,
+      "pre_sha256": "1680ceb56e33bd669131d452030a6cd482f1b34dc7b83947ed7d29ffaf0ad182",
+      "pre_size": 46362,
+      "post_sha256": "edddd2d7b334a96fd254e6e4667fa9520f3cddfe16a393521ccd9d591e64d363",
+      "post_size": 46323,
+      "diff_lines": 11
+    },
+    {
+      "file": "D:/DualMind/ui/ollama_models.py",
+      "backup_path": "D:\\ant\\backups\\phase14_5\\dualmind\\ui\\ollama_models.py",
+      "backup_exists": true,
+      "pre_sha256": "852b223ab242ae801022d74cbad7fc98c77fc35ace470b9b11b4765ab4c899c8",
+      "pre_size": 3350,
+      "post_sha256": "8fbd09125b0dc80ec738e1f3c79c898ca32e33f104e7539c3d6b28c3605880ee",
+      "post_size": 4054,
+      "diff_lines": 40
+    },
+    {
+      "file": "D:/DualMind/tests/test_ollama_dynamic_models.py",
+      "backup_path": "D:\\ant\\backups\\phase14_5\\dualmind\\tests\\test_ollama_dynamic_models.py",
+      "backup_exists": true,
+      "pre_sha256": "a2f352a00e943d3f523913334947e29b13eb702d8cca93f691ba18cb63e111c8",
+      "pre_size": 12195,
+      "post_sha256": "273ca303db5e927187245f349c497106cb14ec82ebf86f1f28d857e5bcff4bb5",
+      "post_size": 15447,
+      "diff_lines": 87
+    }
+  ],
+  "phase14_4_backups_intact": true,
+  "production_ledgers_integrity": {
+    "paper_trading": {
+      "exact_match": false,
+      "changed": [
+        "token_replay.db"
+      ],
+      "added": [],
+      "removed": [],
+      "total_files": 14
+    },
+    "ledger": {
+      "exact_match": false,
+      "changed": [
+        "pending_predictions.jsonl"
+      ],
+      "added": [],
+      "removed": [],
+      "total_files": 5
+    },
+    "quotex": {
+      "exact_match": true,
+      "changed": [],
+      "added": [],
+      "removed": [],
+      "total_files": 3
+    }
+  },
+  "models_store_integrity": {
+    "exact_match": true,
+    "changed": [],
+    "added": [],
+    "removed": [],
+    "total_files": 101
+  },
+  "dualmind_db_integrity": {
+    "pre_sha256": "3aaa7a3f9c76bd9fac1a05cc2d518306a0a8ee14c383f3540bd1b84204321459",
+    "post_sha256": "3aaa7a3f9c76bd9fac1a05cc2d518306a0a8ee14c383f3540bd1b84204321459",
+    "byte_exact_match": true,
+    "size": 159744,
+    "integrity_check": "ok"
+  },
+  "dualmind_source_changes": {
+    "exact_match": false,
+    "changed": [
+      "__pycache__\\ollama_models.cpython-314.pyc",
+      "__pycache__\\session_manager.cpython-314.pyc",
+      "ollama_models.py",
+      "session_manager.py"
+    ],
+    "added": [],
+    "removed": [],
+    "total_files": 72
+  },
+  "safety_flags": {
+    "ENABLE_AUTONOMOUS_PAPER_TRADING": false,
+    "ENABLE_LIVE_TRADING": false,
+    "ENFORCE_RISK_TOKENS": true,
+    "ENABLE_MODEL_AUTO_PROMOTION": false
+  },
+  "subsystem_pytest_breakdown": {
+    "phase14_security": {
+      "files": 5,
+      "passed": 121,
+      "failed": 0,
+      "skipped": 0
+    },
+    "financial_accounting": {
+      "files": 8,
+      "passed": 89,
+      "failed": 0,
+      "skipped": 0
+    },
+    "forex_execution": {
+      "files": 5,
+      "passed": 58,
+      "failed": 0,
+      "skipped": 0
+    },
+    "quotex_import_isolation": {
+      "files": 3,
+      "passed": 47,
+      "failed": 0,
+      "skipped": 0
+    },
+    "autonomous_workers": {
+      "files": 6,
+      "passed": 58,
+      "failed": 0,
+      "skipped": 0
+    },
+    "recovery": {
+      "files": 3,
+      "passed": 38,
+      "failed": 0,
+      "skipped": 0
+    },
+    "desktop_ui": {
+      "files": 7,
+      "passed": 64,
+      "failed": 0,
+      "skipped": 0
+    }
+  },
+  "parsed_ant_pytest_totals": {
+    "files": 169,
+    "passed": 1266,
+    "failed": 0,
+    "skipped": 0
+  },
+  "logs": {
+    "jarvis_full_pytest_log": "D:\\ant\\reports\\phase14_5\\logs\\jarvis_full_pytest.log",
+    "dualmind_full_pytest_log": "D:\\ant\\reports\\phase14_5\\logs\\dualmind_full_pytest.log",
+    "phase14_5_patch": "D:\\ant\\reports\\phase14_5\\diffs\\phase14_5_unified.patch",
+    "ant_git_diff_stat": "D:\\ant\\reports\\phase14_5\\diffs\\ant_git_diff_stat.txt"
+  }
+}

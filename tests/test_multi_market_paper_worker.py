@@ -59,10 +59,10 @@ def test_unsupported_forex_rejection(temp_worker_env):
     """Verify that blocked/unauthenticated Forex instruments are rejected by governance."""
     worker = PaperTradingWorker(
         store_dir=temp_worker_env,
-        instruments=["FX:EURUSD"],
+        instruments=["EURCAD"],
     )
     now_dt = datetime.now(UTC)
-    res = worker._process_instrument_prediction("FX:EURUSD", now_dt)
+    res = worker._process_instrument_prediction("EURCAD", now_dt)
     assert res["prediction_recorded"] is False
     assert "disabled by governance" in res["reason"] or "prohibited" in res["reason"]
 

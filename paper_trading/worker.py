@@ -27,8 +27,15 @@ import joblib
 import numpy as np
 import pandas as pd
 
+from core.config import settings
 from core.events import Candle
 from core.instrument import MarketType
+from core.storage_paths import (
+    PROD_DATA_DIR,
+    get_universe_dir,
+    resolve_paper_dir,
+    resolve_storage_path,
+)
 from core.symbol_resolver import SymbolResolver
 from core.system_lock import ProcessFileLock
 from data.ingestion.bse import BSEDataProvider
@@ -58,34 +65,41 @@ FROZEN_TEMPERATURE = 1.9615
 FROZEN_DECISION_MARGIN = 0.0800
 FROZEN_MIN_CONFIDENCE = 0.4200
 
-# Provider-Neutral Market Governance Lists (NSE, BSE, and Quotex Proxy)
+# Provider-Neutral Market Governance Lists (NSE, BSE, 7-Pair Forex, and Research-Only Proxies)
 MAX_PERMISSIBLE_GOVERNANCE_INSTRUMENTS = frozenset([
     # In-Scope Equities: NSE
     "NSE:TCS", "NSE:INFY", "NSE:RELIANCE", "NSE:SBIN", "NSE:HDFCBANK", "NSE:IRCTC", "NSE:IDEA",
     "TCS", "INFY", "RELIANCE", "SBIN", "HDFCBANK", "IRCTC", "IDEA",
     # In-Scope Equities: BSE
     "BSE:RELIANCE", "BSE:TCS", "BSE:INFY", "BSE:500325", "500325",
-    # Quotex Crypto Proxies (Research Mode Only)
+    # Quotex Crypto Proxies (Prediction/Research Only — Execution Permanently Quarantined)
     "QUOTEX:BTCUSD_QX", "QUOTEX:ETHUSD_QX", "BTCUSD_QX", "ETHUSD_QX",
-    # Historical Forex (Preserved for tests)
-    "EURUSD", "EURCHF",
+    # Authorized 7-Pair Liquid Forex Whitelist (Canonical & Short Forms)
+    "EURUSD", "FX:EURUSD", "FOREX:EURUSD",
+    "GBPUSD", "FX:GBPUSD", "FOREX:GBPUSD",
+    "USDCHF", "FX:USDCHF", "FOREX:USDCHF",
+    "AUDUSD", "FX:AUDUSD", "FOREX:AUDUSD",
+    "USDCAD", "FX:USDCAD", "FOREX:USDCAD",
+    "EURGBP", "FX:EURGBP", "FOREX:EURGBP",
+    "EURCHF", "FX:EURCHF", "FOREX:EURCHF",
 ])
 
 PERMANENT_GOVERNANCE_BLOCKLIST = frozenset([
-    "EURAUD", "EURCAD",
+    "EURAUD", "EURCAD", "FX:EURAUD", "FX:EURCAD",
     "QUOTEX:MSFT_OTC", "QUOTEX:EURUSD_OTC", "QUOTEX:GBPUSD_OTC",
     "MSFT_OTC", "EURUSD_OTC", "GBPUSD_OTC",
-    "FX:EURUSD", "FX:EURCHF",
 ])
 
 ACTIVE_GOVERNANCE_ALLOWLIST = [
     "NSE:TCS", "NSE:INFY", "NSE:RELIANCE", "NSE:SBIN", "NSE:HDFCBANK",
     "BSE:RELIANCE", "BSE:TCS", "BSE:INFY",
     "QUOTEX:BTCUSD_QX",
-    "EURUSD", "EURCHF",
+    "EURUSD", "GBPUSD", "USDCHF", "AUDUSD", "USDCAD", "EURGBP", "EURCHF",
 ]
 EXPLICIT_BLOCKLIST = list(PERMANENT_GOVERNANCE_BLOCKLIST)
-VERIFIED_FX_INSTRUMENTS = ["EURUSD", "EURCHF"]
+VERIFIED_FX_INSTRUMENTS = [
+    "EURUSD", "GBPUSD", "USDCHF", "AUDUSD", "USDCAD", "EURGBP", "EURCHF",
+]
 VERIFIED_EQUITY_INSTRUMENTS = [
     "NSE:TCS", "NSE:INFY", "NSE:RELIANCE", "NSE:SBIN", "NSE:HDFCBANK",
     "BSE:RELIANCE", "BSE:TCS", "BSE:INFY",
@@ -127,7 +141,7 @@ class PaperTradingWorker:
 
     def __init__(
         self,
-        store_dir: Path | str = DEFAULT_PAPER_STORE_DIR,
+        store_dir: Path | str | None = None,
         instruments: list[str] | None = None,
         allowlist: list[str] | None = None,
         blocklist: list[str] | None = None,
@@ -137,9 +151,12 @@ class PaperTradingWorker:
         commission_rate: float = 0.000050,  # 0.50 bps external broker commission
         financing_rate: float = 0.000020,   # 0.20 bps overnight financing / rollover
         max_candle_age_hours: float | None = None,
-        fx_cache_path: Path | str = "data/universe/fx_candles_cache.json",
+        fx_cache_path: Path | str | None = None,
     ):
-        self.store_dir = Path(store_dir)
+        self.store_dir = resolve_paper_dir(
+            store_dir,
+            current_module_path=DEFAULT_PAPER_STORE_DIR,
+        )
 
         # Permanent governance enforcement: cannot be overridden by arguments or configuration
         raw_allowlist = list(allowlist if allowlist is not None else ACTIVE_GOVERNANCE_ALLOWLIST)
@@ -161,7 +178,12 @@ class PaperTradingWorker:
         self.commission_rate = commission_rate
         self.financing_rate = financing_rate
         self.max_candle_age_seconds = (max_candle_age_hours * 3600.0) if max_candle_age_hours is not None else None
-        self.fx_cache_path = Path(fx_cache_path)
+        self.fx_cache_path = resolve_storage_path(
+            fx_cache_path,
+            repo_default_path=PROD_DATA_DIR / "universe" / "fx_candles_cache.json",
+            env_dir_resolver=get_universe_dir,
+            filename="fx_candles_cache.json",
+        )
 
         self.store = PaperTradingPredictionStore(store_dir=self.store_dir)
         self.lock = ProcessFileLock(self.store_dir / ".paper_worker.lock")
@@ -267,6 +289,16 @@ class PaperTradingWorker:
             predictor.classifier = joblib.load(FROZEN_MODEL_PATH)
             predictor.is_fitted = True
             predictor.metadata.feature_names = self._feature_names
+            model_parameters = meta.get("parameters", {})
+            if isinstance(model_parameters, dict):
+                predictor.metadata.parameters.update(model_parameters)
+            class_prior = model_parameters.get(
+                "class_prior_probabilities",
+                meta.get("class_prior_probabilities"),
+            ) if isinstance(model_parameters, dict) else meta.get("class_prior_probabilities")
+            if class_prior is not None:
+                predictor.metadata.parameters["class_prior_probabilities"] = class_prior
+                predictor.class_prior_probabilities_ = class_prior
             self._predictor = predictor
             logger.info("Frozen LightGBM predictor initialized successfully.")
             return True
@@ -655,12 +687,12 @@ class PaperTradingWorker:
             model_version="v20261020_044046",
             model_sha256=FROZEN_MODEL_SHA256,
             config_hash=FROZEN_CONFIG_HASH,
-            prob_sell_raw=round(float(raw_p[0]), 4),
-            prob_neutral_raw=round(float(raw_p[1]), 4),
-            prob_buy_raw=round(float(raw_p[2]), 4),
-            prob_sell_calibrated=round(p_sell, 4),
-            prob_neutral_calibrated=round(p_neu, 4),
-            prob_buy_calibrated=round(p_buy, 4),
+            prob_sell_raw=round(float(raw_p[0]), 8),
+            prob_neutral_raw=round(float(raw_p[1]), 8),
+            prob_buy_raw=round(float(raw_p[2]), 8),
+            prob_sell_calibrated=round(p_sell, 8),
+            prob_neutral_calibrated=round(p_neu, 8),
+            prob_buy_calibrated=round(p_buy, 8),
             decision=action,
             decision_margin=round(float(margin), 4),
             no_trade_reason=reason,
@@ -671,6 +703,7 @@ class PaperTradingWorker:
             data_source_id=str(payload.get("source", f"{market}_LIVE")),
             freshness_status="FRESH",
             status="PENDING",
+            class_prior_probabilities=self._predictor.metadata.parameters.get("class_prior_probabilities"),
         )
 
         ok = self.store.record_prediction(record)
@@ -684,6 +717,247 @@ class PaperTradingWorker:
                 self._last_prediction_time_by_symbol[symbol] = now_dt.isoformat()
                 self._is_eligible_to_generate[symbol] = True
             logger.info(f"Recorded prospective paper prediction {pred_id} for {symbol}: {action} (Entry={exec_entry:.5f})")
+
+            # Autonomous Execution Pipeline (Phase 13B.4 / Phase 14.3 Unified Forex Routing)
+            if action in ("BUY", "SELL"):
+                status_entry["autonomous_attempted"] = True
+                from core.tokens import is_quarantined_symbol
+
+                # 1. Quotex Quarantine Check (Canonical + Aliased + OTC)
+                q_blocked, q_reason = is_quarantined_symbol(symbol)
+                if market == "QUOTEX" or q_blocked:
+                    logger.warning(f"Quotex autonomous execution blocked: {symbol} ({q_reason})")
+                    status_entry["execution_status"] = "QUOTEX_QUARANTINED"
+                    self._update_instrument_telemetry(symbol, status_entry)
+                    return status_entry
+
+                # 1b. Forex Autonomous Eligibility Whitelist Check (Phase 14.1 REC-14-03 / Phase 14.3)
+                is_fx = market == "FOREX" or str(symbol).upper().startswith(("FX:", "FOREX:"))
+                if is_fx:
+                    from forex.registry import ForexRegistry
+                    if not ForexRegistry.is_autonomous_trading_eligible(symbol):
+                        logger.info(f"Autonomous Forex order routing skipped for {symbol}: Not in 7-pair liquidity whitelist.")
+                        status_entry["execution_status"] = "SKIPPED_FOREX_PAIR_NOT_ELIGIBLE"
+                        self._update_instrument_telemetry(symbol, status_entry)
+                        return status_entry
+
+                # 2. FSM State & Operator Authorization Guard
+                from paper_trading.fsm import AutonomousTradingFSM, AutonomousState
+                fsm = AutonomousTradingFSM.get_instance()
+                if fsm.current_state != AutonomousState.PAPER_TRADING:
+                    logger.info(f"Autonomous order routing skipped for {symbol}: FSM state is {fsm.current_state.value}")
+                    status_entry["execution_status"] = f"SKIPPED_FSM_{fsm.current_state.value}"
+                    self._update_instrument_telemetry(symbol, status_entry)
+                    return status_entry
+
+                if not fsm.is_autonomous_active or not getattr(settings, "ENABLE_AUTONOMOUS_PAPER_TRADING", False):
+                    logger.info(f"Autonomous order routing skipped for {symbol}: Autonomous paper trading not authorized.")
+                    status_entry["execution_status"] = "SKIPPED_UNAUTHORIZED"
+                    self._update_instrument_telemetry(symbol, status_entry)
+                    return status_entry
+
+                from signals.fusion import FinalSignalDecision
+                from models.base import SignalAction
+                from risk.engine import RiskEngine, RiskDecisionStatus
+
+                act_enum = SignalAction.BUY if action == "BUY" else SignalAction.SELL
+                risk_eng = RiskEngine.get_instance()
+
+                if is_fx:
+                    from forex.paper.execution import ForexPaperTradingEngine
+                    from forex.providers.manager import validate_forex_quote_for_execution
+                    from forex.registry import ForexRegistry
+                    from forex.risk.position_sizing import ForexPositionSizer
+
+                    fx_spec = ForexRegistry.get(symbol)
+                    if not fx_spec:
+                        status_entry["execution_status"] = "SKIPPED_FOREX_PAIR_NOT_ELIGIBLE"
+                        self._update_instrument_telemetry(symbol, status_entry)
+                        return status_entry
+
+                    fx_eng = ForexPaperTradingEngine.get_instance()
+
+                    # 3a. Forex Idempotency Check (positions + ledger)
+                    dup_found = any(p.prediction_id == pred_id for p in fx_eng.positions.values())
+                    if not dup_found and fx_eng.orders_ledger_file.exists():
+                        try:
+                            for raw_line in fx_eng.orders_ledger_file.read_text(encoding="utf-8").splitlines():
+                                if raw_line.strip():
+                                    ev = json.loads(raw_line)
+                                    if ev.get("prediction_id") == pred_id:
+                                        dup_found = True
+                                        break
+                        except Exception:
+                            pass
+                    if dup_found:
+                        logger.warning(f"Duplicate autonomous Forex order suppressed: {pred_id}")
+                        status_entry["execution_status"] = "DUPLICATE_ORDER_SUPPRESSED"
+                        self._update_instrument_telemetry(symbol, status_entry)
+                        return status_entry
+
+                    # 3b. Fail-closed FX Live Feed Quality Gate
+                    fx_quote = fx_eng._provider_mgr.fetch_live_quote(fx_spec.symbol)
+                    fq_ok, fq_code, fq_msg = validate_forex_quote_for_execution(
+                        quote=fx_quote,
+                        spec=fx_spec,
+                        provider_mgr=fx_eng._provider_mgr,
+                        recent_candles=candle_objs[-5:] if candle_objs else None,
+                    )
+                    if not fq_ok or fx_quote is None:
+                        logger.warning(f"Autonomous Forex execution blocked by feed quality gate ({fx_spec.canonical_symbol}): {fq_code} - {fq_msg}")
+                        status_entry["execution_status"] = f"FEED_REJECTED_{fq_code}"
+                        self._update_instrument_telemetry(symbol, status_entry)
+                        return status_entry
+
+                    fx_entry = float(fx_quote.mid)
+                    sl_price = fx_spec.round_price(fx_entry * (0.990 if act_enum == SignalAction.BUY else 1.010))
+                    tp_price = fx_spec.round_price(fx_entry * (1.020 if act_enum == SignalAction.BUY else 0.980))
+                    rr_val = round(abs(tp_price - fx_entry) / abs(fx_entry - sl_price), 2)
+
+                    # 4a. Forex Lot Sizing + Canonical Base Currency Units Conversion (Once at Boundary)
+                    sizing = ForexPositionSizer.calculate_order_sizing(
+                        symbol=fx_spec.symbol,
+                        entry_price=fx_entry,
+                        stop_loss_price=sl_price,
+                        account_equity=fx_eng.account.equity,
+                        free_margin=fx_eng.account.free_margin,
+                        account_currency=fx_eng.account.currency,
+                    )
+                    if not sizing.is_valid or sizing.lots < fx_spec.min_trade_size:
+                        status_entry["execution_status"] = "RISK_REJECTED_SIZING"
+                        self._update_instrument_telemetry(symbol, status_entry)
+                        return status_entry
+
+                    requested_units = fx_spec.lots_to_units(sizing.lots)
+
+                    signal = FinalSignalDecision(
+                        signal_id=f"sig_{pred_id}",
+                        symbol=fx_spec.canonical_symbol,
+                        action=act_enum,
+                        confidence=round(float(p_buy if action == "BUY" else p_sell), 4),
+                        calibrated_confidence=round(float(p_buy if action == "BUY" else p_sell), 4),
+                        entry_price=fx_entry,
+                        stop_loss=sl_price,
+                        take_profit=tp_price,
+                        risk_reward_ratio=rr_val,
+                        timeframe=expected_tf,
+                        model_id=str(record.model_version),
+                        timestamp=now_dt,
+                        prediction_id=pred_id,
+                    )
+
+                    # 5a. Centralized Risk Evaluation & Token Issuance (BASE_CURRENCY_UNITS)
+                    # Let RiskEngine apply centralized concentration/risk ceilings, then take conservative min with FX sizer
+                    risk_dec = risk_eng.evaluate_trade(signal)
+                    if risk_dec.status not in (RiskDecisionStatus.APPROVED, RiskDecisionStatus.RESIZED) or not risk_dec.approval_token:
+                        logger.warning(f"Autonomous Forex order risk-rejected for {fx_spec.canonical_symbol}: {risk_dec.rejection_code} - {risk_dec.rejection_reason}")
+                        status_entry["execution_status"] = f"RISK_REJECTED_{risk_dec.rejection_code}"
+                        self._update_instrument_telemetry(symbol, status_entry)
+                        return status_entry
+
+                    governed_units = min(float(requested_units), float(risk_dec.approved_quantity))
+                    final_lots = fx_spec.units_to_lots(governed_units)
+                    if final_lots < fx_spec.min_trade_size:
+                        status_entry["execution_status"] = "RISK_REJECTED_BELOW_MIN_LOT"
+                        self._update_instrument_telemetry(symbol, status_entry)
+                        return status_entry
+
+                    # 6a. Execute Exclusively via ForexPaperTradingEngine
+                    ok_fx, fx_pos, fx_msg = fx_eng.open_position(
+                        symbol=fx_spec.symbol,
+                        side=act_enum.value,
+                        lots=final_lots,
+                        stop_loss=sl_price,
+                        take_profit=tp_price,
+                        prediction_id=pred_id,
+                        risk_token=risk_dec.approval_token,
+                        require_risk_token=True,
+                    )
+                    if ok_fx and fx_pos is not None:
+                        status_entry["order_id"] = fx_pos.position_id
+                        status_entry["execution_engine"] = "ForexPaperTradingEngine"
+                        status_entry["canonical_symbol"] = fx_pos.canonical_symbol
+                        status_entry["lots"] = fx_pos.lots
+                        status_entry["units"] = fx_pos.units
+                        status_entry["execution_status"] = "FILLED"
+                        logger.info(
+                            f"Autonomous Forex paper order filled: {fx_pos.position_id} "
+                            f"({action} {fx_pos.lots:.2f} lots / {fx_pos.units:.0f} units @ {fx_pos.entry_price:.5f})"
+                        )
+                    else:
+                        status_entry["execution_engine"] = "ForexPaperTradingEngine"
+                        status_entry["execution_status"] = "ORDER_REJECTED"
+                        logger.warning(f"Autonomous Forex paper order failed ({fx_spec.canonical_symbol}): {fx_msg}")
+
+                    self._update_instrument_telemetry(symbol, status_entry)
+                    return status_entry
+
+                # 3. Equity Idempotency Check
+                client_order_id = f"auto_{symbol}_{pred_id}_{candle_ts_str.replace(':', '').replace('-', '')}"
+                from paper_trading.engine import PaperTradingEngine
+                paper_eng = PaperTradingEngine.get_instance()
+                if any(o.order_id == client_order_id for o in paper_eng.orders) or client_order_id in paper_eng._ledger._known_order_ids:
+                    logger.warning(f"Duplicate autonomous order submission suppressed: {client_order_id}")
+                    status_entry["execution_status"] = "DUPLICATE_ORDER_SUPPRESSED"
+                    self._update_instrument_telemetry(symbol, status_entry)
+                    return status_entry
+
+                # 4. Construct FinalSignalDecision with valid risk geometry (R/R >= 1.50)
+                sl_price = round(exec_entry * 0.990, 4) if act_enum == SignalAction.BUY else round(exec_entry * 1.010, 4)
+                tp_price = round(exec_entry * 1.020, 4) if act_enum == SignalAction.BUY else round(exec_entry * 0.980, 4)
+                rr_val = round(abs(tp_price - exec_entry) / abs(exec_entry - sl_price), 2)
+
+                signal = FinalSignalDecision(
+                    signal_id=f"sig_{pred_id}",
+                    symbol=symbol,
+                    action=act_enum,
+                    confidence=round(float(p_buy if action == "BUY" else p_sell), 4),
+                    calibrated_confidence=round(float(p_buy if action == "BUY" else p_sell), 4),
+                    entry_price=exec_entry,
+                    stop_loss=sl_price,
+                    take_profit=tp_price,
+                    risk_reward_ratio=rr_val,
+                    timeframe=expected_tf,
+                    model_id=str(record.model_version),
+                    timestamp=now_dt,
+                    prediction_id=pred_id,
+                )
+
+                # 5. Pre-Trade Risk Evaluation & Cryptographic Token Issuance
+                risk_dec = risk_eng.evaluate_trade(signal)
+                if risk_dec.status not in (RiskDecisionStatus.APPROVED, RiskDecisionStatus.RESIZED) or not risk_dec.approval_token:
+                    logger.warning(f"Autonomous order risk-rejected for {symbol}: {risk_dec.rejection_code} - {risk_dec.rejection_reason}")
+                    status_entry["execution_status"] = f"RISK_REJECTED_{risk_dec.rejection_code}"
+                    self._update_instrument_telemetry(symbol, status_entry)
+                    return status_entry
+
+                # 6. Execute Simulated Equity Order with Token
+                ok_ord, p_order, ord_msg = paper_eng.create_manual_order(
+                    symbol=symbol,
+                    side=act_enum.value,
+                    order_type="MARKET",
+                    quantity=risk_dec.approved_quantity,
+                    stop_loss=sl_price,
+                    take_profit=tp_price,
+                    client_order_id=client_order_id,
+                    prediction_id=pred_id,
+                    model_id=str(record.model_version),
+                    signal_action=action,
+                    calibrated_confidence=signal.calibrated_confidence,
+                    timeframe=expected_tf,
+                    current_market_price=exec_entry,
+                    risk_token=risk_dec.approval_token,
+                    require_risk_token=True,
+                )
+                if ok_ord:
+                    status_entry["order_id"] = p_order.order_id
+                    status_entry["execution_engine"] = "PaperTradingEngine"
+                    status_entry["execution_status"] = p_order.status.value
+                    logger.info(f"Autonomous paper order filled: {p_order.order_id} ({action} {p_order.filled_quantity} @ {p_order.filled_price})")
+                else:
+                    status_entry["execution_engine"] = "PaperTradingEngine"
+                    status_entry["execution_status"] = f"ORDER_REJECTED_{p_order.rejection_code}"
+                    logger.warning(f"Autonomous paper order failed: {ord_msg}")
 
         self._update_instrument_telemetry(symbol, status_entry)
         return status_entry
@@ -783,8 +1057,11 @@ class PaperTradingWorker:
             return self.bse_provider, sym_upper[4:], "BSE", False
         elif sym_upper.startswith("QUOTEX:"):
             return self.quotex_provider, sym_upper[7:], "QUOTEX", True
-        elif sym_upper in ("EURUSD", "EURCHF", "EURAUD", "EURCAD") or sym_upper.startswith("FX:"):
-            clean = sym_upper.replace("FX:", "")
+
+        from forex.registry import ForexRegistry
+        fx_spec = ForexRegistry.get(sym_upper)
+        if fx_spec is not None or sym_upper.startswith(("FX:", "FOREX:")):
+            clean = fx_spec.symbol if fx_spec else sym_upper.split(":", 1)[-1].replace("/", "").replace("-", "")
             return self.fx_provider, clean, "FOREX", True
 
         resolved = SymbolResolver.resolve(symbol)
@@ -872,7 +1149,7 @@ class PaperTradingWorker:
             }
 
     @classmethod
-    def get_operational_status(cls, store_dir: Path | str = DEFAULT_PAPER_STORE_DIR) -> dict[str, Any]:
+    def get_operational_status(cls, store_dir: Path | str | None = None) -> dict[str, Any]:
         """Provides full operational diagnostics without requiring a running worker instance in this process.
 
         Guarantees:
@@ -881,7 +1158,10 @@ class PaperTradingWorker:
         - Store counts (pending, resolved, deferred, expired, invalid) are calculated directly.
         - Model and configuration hashes are verified.
         """
-        store_path = Path(store_dir)
+        store_path = resolve_paper_dir(
+            store_dir,
+            current_module_path=DEFAULT_PAPER_STORE_DIR,
+        )
         lock_path = store_path / ".paper_worker.lock"
         heartbeat_path = store_path / "worker_heartbeat.json"
 
@@ -991,8 +1271,9 @@ class PaperTradingWorker:
         }
 
     @classmethod
-    def inspect_system_health(cls, store_dir: Path | str = DEFAULT_PAPER_STORE_DIR) -> dict[str, Any]:
+    def inspect_system_health(cls, store_dir: Path | str | None = None) -> dict[str, Any]:
         """Provides comprehensive multi-market paper trading system health diagnostics and audit metrics."""
         from paper_trading.health_report import generate_daily_health_report
 
-        return generate_daily_health_report(store_dir=store_dir or DEFAULT_PAPER_STORE_DIR)
+        effective_dir = resolve_paper_dir(store_dir, current_module_path=DEFAULT_PAPER_STORE_DIR)
+        return generate_daily_health_report(store_dir=effective_dir)

@@ -4,6 +4,7 @@ Implements rigorous out-of-sample prediction accuracy evaluation adhering to
 Section 8 of the Master Engineering Specification:
 - Multiclass mapping: 0 = SELL, 1 = NEUTRAL, 2 = BUY
 - Wilson 95% Score Confidence Interval
+- Supplementary stationary block-bootstrap accuracy interval (expected block length: 5 bars)
 - Complete per-class precision, recall, F1, and 3x3 confusion matrix
 - Multiclass Brier Score and Expected Calibration Error (ECE)
 - Coverage and abstention rate tracking
@@ -43,6 +44,7 @@ CLASS_NEUTRAL = 1
 CLASS_BUY = 2
 CLASS_NAMES = {0: "SELL", 1: "NEUTRAL", 2: "BUY"}
 REQUIRED_NUM_CLASSES = 3
+INDIAN_EQUITY_TRANSACTION_COST_BPS = 6.0
 
 
 def calculate_wilson_confidence_interval(
@@ -73,6 +75,72 @@ def calculate_wilson_confidence_interval(
     return round(lower, 4), round(upper, 4)
 
 
+def stationary_block_bootstrap_mean_ci(
+    values: np.ndarray,
+    timestamps: np.ndarray | pd.Series | None = None,
+    include_mask: np.ndarray | None = None,
+    expected_block_length: int = 5,
+    n_resamples: int = 2000,
+    confidence_level: float = 0.95,
+    random_seed: int = 20261101,
+) -> tuple[float, float] | None:
+    """Estimate a mean confidence interval while preserving short-range serial dependence.
+
+    Samples complete timestamps together to retain cross-sectional dependence, then uses
+    circular continuation and geometrically distributed temporal block lengths. Returns
+    None when timestamps are unavailable or fewer than two time steps are available.
+    """
+    samples = np.asarray(values, dtype=float)
+    if samples.ndim != 1 or not np.isfinite(samples).all():
+        raise ValueError("Bootstrap values must be a finite one-dimensional array.")
+    mask = np.ones(len(samples), dtype=bool) if include_mask is None else np.asarray(include_mask, dtype=bool)
+    if mask.ndim != 1 or len(mask) != len(samples):
+        raise ValueError("Bootstrap inclusion mask must be one-dimensional and aligned with the values.")
+    if expected_block_length < 1 or n_resamples < 1 or not 0.0 < confidence_level < 1.0:
+        raise ValueError("Bootstrap block length, resample count, or confidence level is invalid.")
+    n = len(samples)
+    if n < 2 or timestamps is None:
+        return None
+
+    parsed_timestamps = pd.to_datetime(pd.Series(timestamps), utc=True, errors="coerce")
+    if len(parsed_timestamps) != n or parsed_timestamps.isna().any():
+        raise ValueError("Bootstrap timestamps must be valid and aligned with the values.")
+    unique_times, time_group_ids = np.unique(parsed_timestamps.array.asi8, return_inverse=True)
+    if len(unique_times) < 2:
+        return None
+
+    grouped_sums = np.bincount(time_group_ids, weights=samples * mask)
+    grouped_counts = np.bincount(time_group_ids, weights=mask.astype(float))
+    time_steps = len(unique_times)
+
+    rng = np.random.default_rng(random_seed)
+    bootstrap_means: list[float] = []
+    restart_probability = 1.0 / float(expected_block_length)
+    # Bound the index matrix to about 64 MiB, even for unusually large evaluations.
+    batch_size = max(1, min(128, 16_000_000 // time_steps, n_resamples))
+
+    for batch_start in range(0, n_resamples, batch_size):
+        batch_count = min(batch_size, n_resamples - batch_start)
+        indices = np.empty((batch_count, time_steps), dtype=np.int32)
+        indices[:, 0] = rng.integers(0, time_steps, size=batch_count)
+        for position in range(1, time_steps):
+            restart = rng.random(batch_count) < restart_probability
+            new_block_start = rng.integers(0, time_steps, size=batch_count)
+            continuation = (indices[:, position - 1] + 1) % time_steps
+            indices[:, position] = np.where(restart, new_block_start, continuation)
+        resampled_sums = grouped_sums[indices].sum(axis=1)
+        resampled_counts = grouped_counts[indices].sum(axis=1)
+        nonempty = resampled_counts > 0
+        bootstrap_means.extend((resampled_sums[nonempty] / resampled_counts[nonempty]).tolist())
+
+    if not bootstrap_means:
+        return None
+
+    alpha = (1.0 - confidence_level) / 2.0
+    lower, upper = np.quantile(bootstrap_means, [alpha, 1.0 - alpha])
+    return float(lower), float(upper)
+
+
 def compute_multiclass_brier_score(probas: np.ndarray, y_true: np.ndarray) -> float:
     """Compute standard multiclass Brier score (mean squared error of probability vector).
 
@@ -92,35 +160,148 @@ def compute_multiclass_brier_score(probas: np.ndarray, y_true: np.ndarray) -> fl
     return float(np.mean(np.sum((probas - y_onehot) ** 2, axis=1)))
 
 
+def compute_multiclass_log_loss(probas: np.ndarray, y_true: np.ndarray) -> float:
+    """Compute multiclass log loss after clipping numerical zero probabilities."""
+    probability_matrix = np.asarray(probas, dtype=float)
+    raw_labels = np.asarray(y_true)
+    try:
+        numeric_labels = raw_labels.astype(float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Log-loss labels must be numeric class IDs.") from exc
+    if (
+        probability_matrix.ndim != 2
+        or raw_labels.ndim != 1
+        or probability_matrix.shape != (len(raw_labels), REQUIRED_NUM_CLASSES)
+        or len(raw_labels) == 0
+        or not np.isfinite(numeric_labels).all()
+        or not np.equal(numeric_labels, np.floor(numeric_labels)).all()
+        or not np.isin(numeric_labels, (CLASS_SELL, CLASS_NEUTRAL, CLASS_BUY)).all()
+        or not np.isfinite(probability_matrix).all()
+        or np.any(probability_matrix < 0.0)
+        or np.any(probability_matrix > 1.0)
+        or not np.allclose(probability_matrix.sum(axis=1), 1.0, rtol=0.0, atol=1e-5)
+    ):
+        raise ValueError("Log-loss inputs must be finite aligned multiclass probabilities and labels.")
+    labels = numeric_labels.astype(int)
+    clipped = np.clip(probability_matrix, 1e-15, 1.0)
+    clipped /= clipped.sum(axis=1, keepdims=True)
+    return float(-np.mean(np.log(clipped[np.arange(len(labels)), labels])))
+
+
+def persistence_class_predictions(previous_bar_returns: np.ndarray, threshold: float) -> np.ndarray:
+    """Build a naive same-direction persistence classifier using the target return threshold."""
+    try:
+        returns = np.asarray(previous_bar_returns, dtype=float)
+        threshold = float(threshold)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Persistence returns and threshold must be numeric.") from exc
+    if returns.ndim != 1 or not np.isfinite(returns).all() or not np.isfinite(threshold) or threshold < 0.0:
+        raise ValueError("Persistence returns must be finite one-dimensional values and threshold non-negative.")
+    return np.where(
+        returns > threshold,
+        CLASS_BUY,
+        np.where(returns < -threshold, CLASS_SELL, CLASS_NEUTRAL),
+    ).astype(int)
+
+
 def compute_expected_calibration_error(
     probas: np.ndarray,
     y_true: np.ndarray,
     n_bins: int = 10,
 ) -> float:
-    """Compute Expected Calibration Error (ECE) across confidence bins."""
-    n = len(y_true)
-    if n == 0:
-        return 0.0
+    """Compute policy-aligned ECE over ten confidence bins from 1/3 through 1."""
+    return float(round(compute_calibration_diagnostics(probas, y_true, n_bins=n_bins)["ece"], 4))
 
-    confidences = np.max(probas, axis=1)
-    predictions = np.argmax(probas, axis=1)
-    accuracies = (predictions == y_true).astype(float)
 
-    bin_boundaries = np.linspace(0.0, 1.0, n_bins + 1)
+def compute_calibration_diagnostics(
+    probas: np.ndarray,
+    y_true: np.ndarray,
+    n_bins: int = 10,
+    monotonicity_minimum_bin_count: int = 10,
+) -> dict[str, Any]:
+    """Return frozen-policy ECE bins and confidence-accuracy monotonicity diagnostics."""
+    probability_matrix = np.asarray(probas, dtype=float)
+    labels = np.asarray(y_true)
+    if not isinstance(n_bins, int) or n_bins < 1:
+        raise ValueError("Calibration bin count must be a positive integer.")
+    if not isinstance(monotonicity_minimum_bin_count, int) or monotonicity_minimum_bin_count < 1:
+        raise ValueError("Monotonicity minimum bin count must be a positive integer.")
+    if (
+        probability_matrix.ndim != 2
+        or labels.ndim != 1
+        or probability_matrix.shape != (len(labels), REQUIRED_NUM_CLASSES)
+        or not np.isfinite(probability_matrix).all()
+        or np.any(probability_matrix < 0.0)
+        or np.any(probability_matrix > 1.0)
+        or not np.allclose(probability_matrix.sum(axis=1), 1.0, rtol=0.0, atol=1e-5)
+    ):
+        raise ValueError("Calibration diagnostics require aligned, finite, normalized three-class probabilities.")
+    if len(labels):
+        probability_matrix = probability_matrix / probability_matrix.sum(axis=1, keepdims=True)
+    if len(labels) == 0:
+        return {
+            "ece": 0.0,
+            "bins": [],
+            "monotonicity_passed": None,
+            "monotonicity_status": "NO_OBSERVATIONS",
+            "monotonicity_minimum_bin_count": monotonicity_minimum_bin_count,
+        }
+    try:
+        numeric_labels = labels.astype(float)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Calibration labels must be numeric class IDs.") from exc
+    if (
+        not np.isfinite(numeric_labels).all()
+        or not np.equal(numeric_labels, np.floor(numeric_labels)).all()
+        or not np.isin(numeric_labels, (CLASS_SELL, CLASS_NEUTRAL, CLASS_BUY)).all()
+    ):
+        raise ValueError("Calibration labels must be finite class IDs 0, 1, or 2.")
+    labels = numeric_labels.astype(int)
+
+    confidences = np.max(probability_matrix, axis=1)
+    predictions = np.argmax(probability_matrix, axis=1)
+    accuracies = (predictions == labels).astype(float)
+    bin_boundaries = np.linspace(1.0 / REQUIRED_NUM_CLASSES, 1.0, n_bins + 1)
     ece = 0.0
-
+    bin_records: list[dict[str, Any]] = []
     for i in range(n_bins):
-        bin_lower = bin_boundaries[i]
-        bin_upper = bin_boundaries[i + 1]
-        in_bin = (confidences > bin_lower) & (confidences <= bin_upper)
-        prop_in_bin = np.mean(in_bin)
-
-        if prop_in_bin > 0:
-            bin_acc = np.mean(accuracies[in_bin])
-            bin_conf = np.mean(confidences[in_bin])
-            ece += np.abs(bin_acc - bin_conf) * prop_in_bin
-
-    return float(round(ece, 4))
+        low, high = bin_boundaries[i], bin_boundaries[i + 1]
+        mask = (confidences >= low) & (
+            confidences <= high if i == n_bins - 1 else confidences < high
+        )
+        count = int(np.sum(mask))
+        bin_accuracy = float(np.mean(accuracies[mask])) if count else 0.0
+        bin_confidence = float(np.mean(confidences[mask])) if count else 0.0
+        if count:
+            ece += (count / len(labels)) * abs(bin_accuracy - bin_confidence)
+        bin_records.append({
+            "bin_low": round(float(low), 6),
+            "bin_high": round(float(high), 6),
+            "count": count,
+            "confidence": round(bin_confidence, 6),
+            "accuracy": round(bin_accuracy, 6),
+            "gap": round(abs(bin_accuracy - bin_confidence), 6) if count else 0.0,
+        })
+    eligible_bins = [
+        record for record in bin_records
+        if record["count"] >= monotonicity_minimum_bin_count
+    ]
+    if len(eligible_bins) < 2:
+        monotonicity_passed: bool | None = None
+        monotonicity_status = "INSUFFICIENT_POPULATED_BINS"
+    else:
+        monotonicity_passed = all(
+            left["accuracy"] <= right["accuracy"]
+            for left, right in zip(eligible_bins, eligible_bins[1:])
+        )
+        monotonicity_status = "PASS" if monotonicity_passed else "FAIL"
+    return {
+        "ece": float(ece),
+        "bins": bin_records,
+        "monotonicity_passed": monotonicity_passed,
+        "monotonicity_status": monotonicity_status,
+        "monotonicity_minimum_bin_count": monotonicity_minimum_bin_count,
+    }
 
 
 @dataclass
@@ -157,7 +338,13 @@ class ModelAccuracyEvaluationReport:
     wilson_ci_upper_95: float
     wilson_ci_lower_pct: float
     wilson_ci_upper_pct: float
+    balanced_accuracy: float = 0.0
+    balanced_accuracy_pct: float = 0.0
     target_accuracy_hurdle: float = 0.95
+    accuracy_block_bootstrap_ci_lower_pct: float | None = None
+    accuracy_block_bootstrap_ci_upper_pct: float | None = None
+    accuracy_block_bootstrap_expected_block_bars: int = 5
+    accuracy_block_bootstrap_resamples: int = 2000
 
     # 3x3 Confusion Matrix [true_class, pred_class]
     confusion_matrix: list[list[int]] = field(default_factory=list)
@@ -168,7 +355,13 @@ class ModelAccuracyEvaluationReport:
 
     # Probability Calibration
     brier_score: float = 0.0
+    log_loss: float | None = None
+    baseline_comparisons: dict[str, dict[str, Any]] = field(default_factory=dict)
     expected_calibration_error: float = 0.0
+    calibration_bins: list[dict[str, Any]] = field(default_factory=list)
+    confidence_accuracy_monotonicity_passed: bool | None = None
+    confidence_accuracy_monotonicity_status: str = "NOT_EVALUATED"
+    calibration_policy_gate_status: str = "NOT_EVALUATED"
 
     # Active Trading vs Abstention Metrics
     coverage_rate_pct: float = 0.0
@@ -177,6 +370,15 @@ class ModelAccuracyEvaluationReport:
     active_trade_accuracy_pct: float = 0.0
     active_trade_win_rate_pct: float = 0.0
     active_trade_expectancy_pct: float = 0.0
+    profit_factor: float | None = None
+    max_drawdown_pct: float | None = None
+    sharpe_ratio: float | None = None
+    transaction_cost_bps_assumed: float | None = None
+    active_trade_net_win_rate_pct: float | None = None
+    active_trade_net_expectancy_pct: float | None = None
+    active_trade_net_expectancy_ci_lower_pct: float | None = None
+    active_trade_net_expectancy_ci_upper_pct: float | None = None
+    regime_net_metrics: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     # Data Leakage & Integrity Audit
     leakage_checks_passed: bool = True
@@ -268,10 +470,164 @@ class InstitutionalModelEvaluator:
         embargo_bars: int = 3,
         forecast_horizon_label: str = "15m",
         target_description: str = "Forward 3-Bar Equity Return Multiclass [0=SELL, 1=NEUTRAL, 2=BUY]",
+        timestamps: np.ndarray | pd.Series | None = None,
+        transaction_cost_bps: float | None = None,
+        regime_values: np.ndarray | pd.Series | None = None,
+        training_labels: np.ndarray | pd.Series | None = None,
+        persistence_predictions: np.ndarray | pd.Series | None = None,
     ) -> ModelAccuracyEvaluationReport:
         """Execute full evaluation protocol and determine acceptance state."""
-        n_samples = len(y_true)
         rejection_reasons: list[str] = []
+
+        # Validate the full probability contract before computing any metrics.
+        # Invalid shapes or labels must fail closed instead of producing plausible-looking scores.
+        try:
+            labels = np.asarray(y_true)
+            probability_matrix = np.asarray(probas, dtype=float)
+        except (TypeError, ValueError, OverflowError) as exc:
+            labels = np.asarray([], dtype=float)
+            probability_matrix = np.empty((0, 0), dtype=float)
+            rejection_reasons.append(
+                f"Evaluation inputs could not be converted to numeric arrays: {type(exc).__name__}."
+            )
+
+        train_labels: np.ndarray | None = None
+        if training_labels is not None:
+            try:
+                train_labels_raw = np.asarray(training_labels)
+                train_labels_numeric = train_labels_raw.astype(float)
+                if (
+                    train_labels_raw.ndim != 1
+                    or len(train_labels_raw) == 0
+                    or not np.isfinite(train_labels_numeric).all()
+                    or not np.equal(train_labels_numeric, np.floor(train_labels_numeric)).all()
+                    or not np.isin(train_labels_numeric, (CLASS_SELL, CLASS_NEUTRAL, CLASS_BUY)).all()
+                ):
+                    rejection_reasons.append("Training labels for the class-prior baseline must be nonempty class IDs 0, 1, or 2.")
+                else:
+                    train_labels = train_labels_numeric.astype(int)
+            except (TypeError, ValueError, OverflowError):
+                rejection_reasons.append("Training labels for the class-prior baseline could not be parsed as class IDs.")
+
+        persistence_preds: np.ndarray | None = None
+        if persistence_predictions is not None:
+            try:
+                persistence_raw = np.asarray(persistence_predictions)
+                persistence_numeric = persistence_raw.astype(float)
+                if (
+                    persistence_raw.ndim != 1
+                    or len(persistence_raw) != len(labels)
+                    or not np.isfinite(persistence_numeric).all()
+                    or not np.equal(persistence_numeric, np.floor(persistence_numeric)).all()
+                    or not np.isin(persistence_numeric, (CLASS_SELL, CLASS_NEUTRAL, CLASS_BUY)).all()
+                ):
+                    rejection_reasons.append("Persistence predictions must be aligned integer class IDs 0, 1, or 2.")
+                else:
+                    persistence_preds = persistence_numeric.astype(int)
+            except (TypeError, ValueError, OverflowError):
+                rejection_reasons.append("Persistence predictions could not be parsed as class IDs.")
+
+        n_samples = int(labels.shape[0]) if labels.ndim >= 1 else 0
+        if labels.ndim != 1:
+            rejection_reasons.append("Target labels must be a one-dimensional array.")
+        if n_samples == 0:
+            rejection_reasons.append("Evaluation dataset contains no target labels.")
+        if probability_matrix.ndim != 2 or probability_matrix.shape != (n_samples, REQUIRED_NUM_CLASSES):
+            rejection_reasons.append(
+                f"Probability matrix must have shape ({n_samples}, {REQUIRED_NUM_CLASSES}); "
+                f"received {probability_matrix.shape}."
+            )
+        if labels.ndim == 1 and n_samples:
+            try:
+                numeric_labels = labels.astype(float)
+                labels_valid = (
+                    np.isfinite(numeric_labels).all()
+                    and np.equal(numeric_labels, np.floor(numeric_labels)).all()
+                    and np.isin(numeric_labels, (CLASS_SELL, CLASS_NEUTRAL, CLASS_BUY)).all()
+                )
+            except (TypeError, ValueError, OverflowError):
+                labels_valid = False
+            if not labels_valid:
+                rejection_reasons.append("Target labels must be finite integer class IDs 0, 1, or 2.")
+            else:
+                labels = numeric_labels.astype(int)
+        if probability_matrix.ndim == 2 and probability_matrix.shape == (n_samples, REQUIRED_NUM_CLASSES):
+            if not np.isfinite(probability_matrix).all():
+                rejection_reasons.append("Probability matrix contains non-finite values.")
+            elif np.any(probability_matrix < 0.0) or np.any(probability_matrix > 1.0):
+                rejection_reasons.append("Probability values must be within [0, 1].")
+            elif not np.allclose(probability_matrix.sum(axis=1), 1.0, rtol=0.0, atol=1e-5):
+                rejection_reasons.append("Each probability row must sum to 1.0 within 1e-5.")
+        if fwd_returns is not None:
+            try:
+                forward_returns = np.asarray(fwd_returns, dtype=float)
+                if forward_returns.ndim != 1 or len(forward_returns) != n_samples:
+                    rejection_reasons.append(
+                        "Forward-return values must be one-dimensional and match the target row count."
+                    )
+                elif not np.isfinite(forward_returns).all():
+                    rejection_reasons.append("Forward-return values contain non-finite values.")
+                else:
+                    fwd_returns = forward_returns
+            except (TypeError, ValueError, OverflowError) as exc:
+                rejection_reasons.append(
+                    f"Forward-return values could not be converted to numbers: {type(exc).__name__}."
+                )
+
+        timestamp_index: pd.DatetimeIndex | None = None
+        if timestamps is not None:
+            try:
+                parsed_timestamps = pd.to_datetime(pd.Series(timestamps), utc=True, errors="coerce")
+                if len(parsed_timestamps) != n_samples or parsed_timestamps.isna().any():
+                    rejection_reasons.append("Timestamp values must be valid and match the evaluation row count.")
+                else:
+                    timestamp_index = pd.DatetimeIndex(parsed_timestamps)
+            except (TypeError, ValueError, OverflowError):
+                rejection_reasons.append("Timestamp values could not be parsed as a one-dimensional time series.")
+
+        if transaction_cost_bps is not None:
+            try:
+                transaction_cost_bps = float(transaction_cost_bps)
+                if not np.isfinite(transaction_cost_bps) or transaction_cost_bps < 0.0:
+                    rejection_reasons.append("Transaction cost must be finite and non-negative.")
+            except (TypeError, ValueError, OverflowError):
+                rejection_reasons.append("Transaction cost could not be converted to a finite number.")
+
+        regime_index: np.ndarray | None = None
+        if regime_values is not None:
+            try:
+                regime_index = np.asarray(regime_values, dtype=float)
+                if regime_index.ndim != 1 or len(regime_index) != n_samples or not np.isfinite(regime_index).all():
+                    rejection_reasons.append("ADX regime values must be finite and match the evaluation row count.")
+            except (TypeError, ValueError, OverflowError):
+                rejection_reasons.append("ADX regime values could not be converted to a finite numeric array.")
+
+        if rejection_reasons:
+            return ModelAccuracyEvaluationReport(
+                model_id=model_id,
+                version=version,
+                evaluated_at=datetime.now(UTC).isoformat(),
+                target_description=target_description,
+                forecast_horizon=forecast_horizon_label,
+                sample_size=n_samples,
+                acceptance_state=AccuracyAcceptanceState.VALIDATION_FAILED,
+                overall_accuracy=0.0,
+                overall_accuracy_pct=0.0,
+                balanced_accuracy=0.0,
+                balanced_accuracy_pct=0.0,
+                wilson_ci_lower_95=0.0,
+                wilson_ci_upper_95=0.0,
+                wilson_ci_lower_pct=0.0,
+                wilson_ci_upper_pct=0.0,
+                profit_factor=None,
+                max_drawdown_pct=None,
+                sharpe_ratio=None,
+                leakage_checks_passed=False,
+                leakage_audit_log=["LEAKAGE_NOT_RUN: Evaluation inputs failed validation."],
+                rejection_reasons=rejection_reasons,
+            )
+
+        probas = probability_matrix
 
         # Audit Leakage if DataFrames provided
         leakage_passed = True
@@ -287,23 +643,30 @@ class InstitutionalModelEvaluator:
         preds = np.argmax(probas, axis=1)
 
         # Basic Sample Size & Class Representation Checks
-        unique_classes = set(np.unique(y_true))
+        unique_classes = set(np.unique(labels))
         for c in (CLASS_SELL, CLASS_NEUTRAL, CLASS_BUY):
             if c not in unique_classes:
                 rejection_reasons.append(f"Target dataset lacks representation for Class {c} ({CLASS_NAMES[c]}).")
 
         # Compute Overall Accuracy
-        correct_count = int(np.sum(preds == y_true))
+        correct_count = int(np.sum(preds == labels))
         overall_acc = float(correct_count) / float(max(n_samples, 1))
 
         # Compute Wilson 95% Confidence Interval
         ci_lower, ci_upper = calculate_wilson_confidence_interval(
             k=correct_count, n=n_samples, confidence_level=self.confidence_level
         )
+        accuracy_bootstrap_ci = stationary_block_bootstrap_mean_ci(
+            values=(preds == labels).astype(float),
+            timestamps=timestamp_index,
+            expected_block_length=5,
+            n_resamples=2000,
+            confidence_level=self.confidence_level,
+        )
 
         # 3x3 Confusion Matrix: rows = true, cols = predicted
         cm = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]
-        for t, p in zip(y_true, preds):
+        for t, p in zip(labels, preds):
             t_int, p_int = int(t), int(p)
             if 0 <= t_int < 3 and 0 <= p_int < 3:
                 cm[t_int][p_int] += 1
@@ -313,7 +676,7 @@ class InstitutionalModelEvaluator:
         class_dist: dict[str, int] = {}
         for c_idx in (CLASS_SELL, CLASS_NEUTRAL, CLASS_BUY):
             c_name = CLASS_NAMES[c_idx]
-            support = int(np.sum(y_true == c_idx))
+            support = int(np.sum(labels == c_idx))
             class_dist[c_name] = support
 
             tp = cm[c_idx][c_idx]
@@ -337,8 +700,80 @@ class InstitutionalModelEvaluator:
             )
 
         # Probability Calibration: Brier Score & ECE
-        brier = compute_multiclass_brier_score(probas, y_true)
-        ece = compute_expected_calibration_error(probas, y_true)
+        brier = compute_multiclass_brier_score(probas, labels)
+        candidate_log_loss = compute_multiclass_log_loss(probas, labels)
+        calibration_diagnostics = compute_calibration_diagnostics(probas, labels)
+        ece_unrounded = float(calibration_diagnostics["ece"])
+        ece = float(round(ece_unrounded, 4))
+        monotonicity_passed = calibration_diagnostics["monotonicity_passed"]
+        if ece_unrounded > 0.08 or monotonicity_passed is False:
+            calibration_policy_gate_status = "FAIL"
+        elif monotonicity_passed is None:
+            calibration_policy_gate_status = "INSUFFICIENT_EVIDENCE"
+        else:
+            calibration_policy_gate_status = "PASS"
+        if train_labels is None:
+            baseline_comparisons = {
+                "training_class_prior": {"status": "NOT_PROVIDED"},
+            }
+        else:
+            prior_counts = np.bincount(train_labels, minlength=REQUIRED_NUM_CLASSES)
+            if np.any(prior_counts == 0):
+                baseline_comparisons = {
+                    "training_class_prior": {"status": "INCOMPLETE_TRAIN_CLASS_COVERAGE"},
+                }
+            else:
+                prior_probabilities = prior_counts.astype(float) / float(prior_counts.sum())
+                prior_matrix = np.tile(prior_probabilities, (n_samples, 1))
+                prior_brier = compute_multiclass_brier_score(prior_matrix, labels)
+                prior_log_loss = compute_multiclass_log_loss(prior_matrix, labels)
+                prior_class = int(np.argmax(prior_probabilities))
+                prior_predictions = np.full(n_samples, prior_class, dtype=int)
+                prior_balanced_accuracy = float(np.mean([
+                    np.mean(prior_predictions[labels == class_id] == class_id)
+                    if np.any(labels == class_id) else 0.0
+                    for class_id in (CLASS_SELL, CLASS_NEUTRAL, CLASS_BUY)
+                ]))
+                baseline_comparisons = {
+                    "training_class_prior": {
+                        "status": "COMPUTED",
+                        "class_probabilities": prior_probabilities.tolist(),
+                        "brier_score": prior_brier,
+                        "log_loss": prior_log_loss,
+                        "balanced_accuracy": prior_balanced_accuracy,
+                        "candidate_beats_brier": brier < prior_brier,
+                        "candidate_beats_log_loss": candidate_log_loss < prior_log_loss,
+                    },
+                }
+
+        candidate_balanced_accuracy = float(np.mean([
+            per_class[CLASS_NAMES[class_id]].recall
+            for class_id in (CLASS_SELL, CLASS_NEUTRAL, CLASS_BUY)
+        ]))
+        baseline_comparisons["candidate"] = {
+            "balanced_accuracy": candidate_balanced_accuracy,
+            "log_loss": candidate_log_loss,
+            "brier_score": brier,
+        }
+        prior_metrics = baseline_comparisons.get("training_class_prior")
+        if prior_metrics is not None and prior_metrics.get("status") == "COMPUTED":
+            prior_metrics["candidate_beats_balanced_accuracy"] = (
+                candidate_balanced_accuracy > prior_metrics["balanced_accuracy"]
+            )
+        if persistence_preds is None:
+            baseline_comparisons["persistence"] = {"status": "NOT_PROVIDED"}
+        else:
+            persistence_balanced_accuracy = float(np.mean([
+                np.mean(persistence_preds[labels == class_id] == class_id)
+                if np.any(labels == class_id) else 0.0
+                for class_id in (CLASS_SELL, CLASS_NEUTRAL, CLASS_BUY)
+            ]))
+            baseline_comparisons["persistence"] = {
+                "status": "COMPUTED_BALANCED_ACCURACY_ONLY",
+                "balanced_accuracy": persistence_balanced_accuracy,
+                "candidate_beats_balanced_accuracy": candidate_balanced_accuracy > persistence_balanced_accuracy,
+                "net_cumulative_return": "NOT_COMPUTED_OVERLAPPING_HORIZONS",
+            }
 
         # Active Signal Performance vs Abstention
         active_mask = (preds == CLASS_BUY) | (preds == CLASS_SELL)
@@ -349,19 +784,101 @@ class InstitutionalModelEvaluator:
         active_trade_acc = 0.0
         active_win_rate = 0.0
         active_expectancy = 0.0
+        active_net_win_rate: float | None = None
+        active_net_expectancy: float | None = None
+        active_net_expectancy_ci: tuple[float, float] | None = None
+        calc_profit_factor: float | None = 0.0
+        calc_max_drawdown_pct: float | None = 0.0
+        calc_sharpe_ratio: float | None = 0.0
+        regime_net_metrics: dict[str, dict[str, Any]] = {}
 
         if active_count > 0:
-            active_correct = int(np.sum(preds[active_mask] == y_true[active_mask]))
+            active_correct = int(np.sum(preds[active_mask] == labels[active_mask]))
             active_trade_acc = float(active_correct) / float(active_count)
 
             if fwd_returns is not None and len(fwd_returns) == n_samples:
-                dir_rets = np.where(
+                directional_returns = np.where(
                     preds[active_mask] == CLASS_BUY,
                     fwd_returns[active_mask],
                     -fwd_returns[active_mask],
                 )
-                active_win_rate = float(np.mean(dir_rets > 0.0))
-                active_expectancy = float(np.mean(dir_rets))
+                active_win_rate = float(np.mean(directional_returns > 0.0))
+                active_expectancy = float(np.mean(directional_returns))
+
+                eval_returns = directional_returns
+                if transaction_cost_bps is not None:
+                    net_directional_returns = directional_returns - (transaction_cost_bps / 10000.0)
+                    active_net_win_rate = float(np.mean(net_directional_returns > 0.0))
+                    active_net_expectancy = float(np.mean(net_directional_returns))
+                    eval_returns = net_directional_returns
+                    full_net_returns = np.zeros(n_samples, dtype=float)
+                    full_net_returns[active_mask] = net_directional_returns
+                    active_net_expectancy_ci = stationary_block_bootstrap_mean_ci(
+                        values=full_net_returns,
+                        timestamps=timestamp_index,
+                        include_mask=active_mask,
+                        expected_block_length=5,
+                        n_resamples=2000,
+                        confidence_level=self.confidence_level,
+                    )
+
+                    if regime_index is not None:
+                        directional_full = np.where(preds == CLASS_BUY, fwd_returns, -fwd_returns)
+                        regime_net_returns = np.zeros(n_samples, dtype=float)
+                        regime_net_returns[active_mask] = (
+                            directional_full[active_mask] - (transaction_cost_bps / 10000.0)
+                        )
+                        for regime_name, regime_mask in (
+                            ("TRENDING_ADX_GE_25", regime_index >= 25.0),
+                            ("CHOPPY_ADX_LT_25", regime_index < 25.0),
+                        ):
+                            regime_active_mask = active_mask & regime_mask
+                            regime_active_count = int(regime_active_mask.sum())
+                            regime_ci = stationary_block_bootstrap_mean_ci(
+                                values=regime_net_returns,
+                                timestamps=timestamp_index,
+                                include_mask=regime_active_mask,
+                                expected_block_length=5,
+                                n_resamples=2000,
+                                confidence_level=self.confidence_level,
+                            )
+                            regime_returns = regime_net_returns[regime_active_mask]
+                            regime_net_metrics[regime_name] = {
+                                "observations": int(regime_mask.sum()),
+                                "active_trades": regime_active_count,
+                                "net_win_rate_pct": (
+                                    round(float(np.mean(regime_returns > 0.0)) * 100.0, 2)
+                                    if regime_active_count else None
+                                ),
+                                "net_expectancy_pct": (
+                                    round(float(np.mean(regime_returns)) * 100.0, 4)
+                                    if regime_active_count else None
+                                ),
+                                "net_expectancy_ci_lower_pct": (
+                                    round(regime_ci[0] * 100.0, 4) if regime_ci else None
+                                ),
+                                "net_expectancy_ci_upper_pct": (
+                                    round(regime_ci[1] * 100.0, 4) if regime_ci else None
+                                ),
+                                "drawdown_status": "NOT_ASSESSED_OVERLAPPING_FORECAST_HORIZONS",
+                            }
+
+                # Trade financial metrics
+                pos_trades = eval_returns[eval_returns > 0]
+                neg_trades = eval_returns[eval_returns < 0]
+                gains = float(np.sum(pos_trades)) if len(pos_trades) > 0 else 0.0
+                losses = float(abs(np.sum(neg_trades))) if len(neg_trades) > 0 else 0.0
+                calc_profit_factor = round(gains / losses, 2) if losses > 0 else (99.0 if gains > 0 else 0.0)
+
+                cum_curve = np.cumprod(1.0 + eval_returns)
+                peak_curve = np.maximum.accumulate(cum_curve)
+                dd_curve = (cum_curve - peak_curve) / peak_curve
+                calc_max_drawdown_pct = round(float(abs(np.min(dd_curve))) * 100.0, 2) if len(dd_curve) > 0 else 0.0
+
+                mean_r = float(np.mean(eval_returns))
+                std_r = float(np.std(eval_returns, ddof=1)) if len(eval_returns) > 1 else 0.0
+                periods_per_year = 252.0 * 25.0
+                calc_sharpe_ratio = round((mean_r / std_r) * np.sqrt(periods_per_year), 2) if std_r > 0 else 0.0
 
         # Determine Acceptance State (Section 8.4)
         if not leakage_passed:
@@ -391,22 +908,55 @@ class InstitutionalModelEvaluator:
             acceptance_state=acceptance_state,
             overall_accuracy=round(overall_acc, 4),
             overall_accuracy_pct=round(overall_acc * 100.0, 2),
+            balanced_accuracy=round(candidate_balanced_accuracy, 4),
+            balanced_accuracy_pct=round(candidate_balanced_accuracy * 100.0, 2),
             wilson_ci_lower_95=ci_lower,
             wilson_ci_upper_95=ci_upper,
             wilson_ci_lower_pct=round(ci_lower * 100.0, 2),
             wilson_ci_upper_pct=round(ci_upper * 100.0, 2),
             target_accuracy_hurdle=self.target_accuracy,
+            accuracy_block_bootstrap_ci_lower_pct=(
+                round(accuracy_bootstrap_ci[0] * 100.0, 2) if accuracy_bootstrap_ci else None
+            ),
+            accuracy_block_bootstrap_ci_upper_pct=(
+                round(accuracy_bootstrap_ci[1] * 100.0, 2) if accuracy_bootstrap_ci else None
+            ),
+            accuracy_block_bootstrap_expected_block_bars=5,
+            accuracy_block_bootstrap_resamples=2000,
             confusion_matrix=cm,
             per_class_metrics=per_class,
             class_distribution=class_dist,
             brier_score=round(brier, 4),
+            log_loss=round(candidate_log_loss, 6),
+            baseline_comparisons=baseline_comparisons,
             expected_calibration_error=ece,
+            calibration_bins=calibration_diagnostics["bins"],
+            confidence_accuracy_monotonicity_passed=monotonicity_passed,
+            confidence_accuracy_monotonicity_status=calibration_diagnostics["monotonicity_status"],
+            calibration_policy_gate_status=calibration_policy_gate_status,
             coverage_rate_pct=round(coverage_rate * 100.0, 2),
             abstention_rate_pct=round(abstention_rate * 100.0, 2),
             active_sample_count=active_count,
             active_trade_accuracy_pct=round(active_trade_acc * 100.0, 2),
             active_trade_win_rate_pct=round(active_win_rate * 100.0, 2),
             active_trade_expectancy_pct=round(active_expectancy * 100.0, 4),
+            profit_factor=calc_profit_factor,
+            max_drawdown_pct=calc_max_drawdown_pct,
+            sharpe_ratio=calc_sharpe_ratio,
+            transaction_cost_bps_assumed=transaction_cost_bps,
+            active_trade_net_win_rate_pct=(
+                round(active_net_win_rate * 100.0, 2) if active_net_win_rate is not None else None
+            ),
+            active_trade_net_expectancy_pct=(
+                round(active_net_expectancy * 100.0, 4) if active_net_expectancy is not None else None
+            ),
+            active_trade_net_expectancy_ci_lower_pct=(
+                round(active_net_expectancy_ci[0] * 100.0, 4) if active_net_expectancy_ci else None
+            ),
+            active_trade_net_expectancy_ci_upper_pct=(
+                round(active_net_expectancy_ci[1] * 100.0, 4) if active_net_expectancy_ci else None
+            ),
+            regime_net_metrics=regime_net_metrics,
             leakage_checks_passed=leakage_passed,
             leakage_audit_log=leakage_logs,
             rejection_reasons=rejection_reasons,
@@ -454,6 +1004,7 @@ class WalkForwardAccuracyReport:
     std_fold_accuracy_pct: float
     mean_fold_win_rate_pct: float
     mean_fold_expectancy_pct: float
+    chronology_basis: str = "row_order_only"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -466,6 +1017,7 @@ class WalkForwardAccuracyReport:
             "std_fold_accuracy_pct": round(self.std_fold_accuracy_pct, 2),
             "mean_fold_win_rate_pct": round(self.mean_fold_win_rate_pct, 2),
             "mean_fold_expectancy_pct": round(self.mean_fold_expectancy_pct, 4),
+            "chronology_basis": self.chronology_basis,
         }
 
 
@@ -481,6 +1033,7 @@ class InstitutionalWalkForwardEvaluator:
         target_accuracy: float = 0.95,
         min_sample_size: int = 20,
         confidence_level: float = 0.95,
+        transaction_cost_bps: float | None = 6.0,
     ) -> None:
         self.n_splits = n_splits
         self.initial_train_ratio = initial_train_ratio
@@ -489,6 +1042,7 @@ class InstitutionalWalkForwardEvaluator:
         self.target_accuracy = target_accuracy
         self.min_sample_size = min_sample_size
         self.confidence_level = confidence_level
+        self.transaction_cost_bps = transaction_cost_bps
 
     def run_walk_forward(
         self,
@@ -498,20 +1052,52 @@ class InstitutionalWalkForwardEvaluator:
         fwd_returns: np.ndarray,
         model_id: str = "walk_forward_model",
         horizon_label: str = "15m",
+        timestamps: np.ndarray | pd.Series | None = None,
+        regime_values: np.ndarray | pd.Series | None = None,
     ) -> WalkForwardAccuracyReport:
         """Execute expanding-window walk-forward validation across sequential holdouts."""
         total_rows = len(X)
         if total_rows < 60:
             raise ValueError(f"Insufficient samples for walk-forward evaluation ({total_rows} < 60).")
+        if self.embargo_bars < self.lookahead_bars:
+            raise ValueError("Walk-forward embargo must be at least as long as the forecast lookahead.")
 
-        initial_train_size = int(total_rows * self.initial_train_ratio)
-        remaining_rows = total_rows - initial_train_size
-        test_chunk_size = max(15, int(remaining_rows / self.n_splits))
+        timestamp_index: pd.DatetimeIndex | None = None
+        if timestamps is not None:
+            parsed_timestamps = pd.to_datetime(pd.Series(timestamps), utc=True, errors="coerce")
+            if len(parsed_timestamps) != total_rows or parsed_timestamps.isna().any():
+                raise ValueError("Walk-forward timestamps must be valid and aligned with observations.")
+            timestamp_index = pd.DatetimeIndex(parsed_timestamps)
+            if not timestamp_index.is_monotonic_increasing:
+                raise ValueError("Walk-forward input rows must be sorted chronologically by timestamp.")
+
+        regime_index: np.ndarray | None = None
+        if regime_values is not None:
+            regime_index = np.asarray(regime_values, dtype=float)
+            if regime_index.ndim != 1 or len(regime_index) != total_rows or not np.isfinite(regime_index).all():
+                raise ValueError("Walk-forward ADX regime values must be finite and aligned with observations.")
+
+        if timestamp_index is None:
+            initial_train_size = int(total_rows * self.initial_train_ratio)
+            remaining_rows = total_rows - initial_train_size
+            test_chunk_size = max(15, int(remaining_rows / self.n_splits))
+            time_steps = None
+        else:
+            time_steps = pd.DatetimeIndex(timestamp_index.unique()).sort_values()
+            if len(time_steps) < 60:
+                raise ValueError(
+                    f"Insufficient distinct timestamps for walk-forward evaluation ({len(time_steps)} < 60)."
+                )
+            initial_train_size = int(len(time_steps) * self.initial_train_ratio)
+            remaining_steps = len(time_steps) - initial_train_size
+            test_chunk_size = max(1, int(remaining_steps / self.n_splits))
 
         folds: list[WalkForwardFoldReport] = []
         all_oos_probas: list[np.ndarray] = []
         all_oos_y_true: list[np.ndarray] = []
         all_oos_returns: list[np.ndarray] = []
+        all_oos_timestamps: list[pd.DatetimeIndex] = []
+        all_oos_regime_values: list[np.ndarray] = []
 
         evaluator = InstitutionalModelEvaluator(
             target_accuracy=self.target_accuracy,
@@ -520,9 +1106,23 @@ class InstitutionalWalkForwardEvaluator:
         )
 
         for fold_idx in range(self.n_splits):
-            train_end = initial_train_size + (fold_idx * test_chunk_size)
-            oos_start = train_end + self.embargo_bars
-            oos_end = min(total_rows, oos_start + test_chunk_size)
+            if timestamp_index is None:
+                train_end = initial_train_size + (fold_idx * test_chunk_size)
+                oos_start = train_end + self.embargo_bars
+                oos_end = min(total_rows, oos_start + test_chunk_size)
+            else:
+                train_time_end = initial_train_size + (fold_idx * test_chunk_size)
+                oos_time_start = train_time_end + self.embargo_bars
+                oos_time_end = min(len(time_steps), oos_time_start + test_chunk_size)
+                if train_time_end >= len(time_steps) or oos_time_start >= len(time_steps):
+                    break
+                train_end = int(np.searchsorted(timestamp_index.asi8, time_steps[train_time_end].value, side="left"))
+                oos_start = int(np.searchsorted(timestamp_index.asi8, time_steps[oos_time_start].value, side="left"))
+                oos_end = (
+                    int(np.searchsorted(timestamp_index.asi8, time_steps[oos_time_end].value, side="left"))
+                    if oos_time_end < len(time_steps)
+                    else total_rows
+                )
 
             if oos_start >= total_rows or (oos_end - oos_start) < 10:
                 break
@@ -550,6 +1150,9 @@ class InstitutionalWalkForwardEvaluator:
                 y_true=y_oos,
                 probas=probas_fold,
                 fwd_returns=ret_oos,
+                timestamps=timestamp_index[oos_start:oos_end] if timestamp_index is not None else None,
+                transaction_cost_bps=self.transaction_cost_bps,
+                regime_values=regime_index[oos_start:oos_end] if regime_index is not None else None,
                 lookahead_bars=self.lookahead_bars,
                 embargo_bars=self.embargo_bars,
                 forecast_horizon_label=horizon_label,
@@ -573,6 +1176,10 @@ class InstitutionalWalkForwardEvaluator:
             all_oos_probas.append(probas_fold)
             all_oos_y_true.append(y_oos)
             all_oos_returns.append(ret_oos)
+            if timestamp_index is not None:
+                all_oos_timestamps.append(timestamp_index[oos_start:oos_end])
+            if regime_index is not None:
+                all_oos_regime_values.append(regime_index[oos_start:oos_end])
 
         if not folds:
             raise RuntimeError("Walk-forward cross-validation failed to complete any valid folds.")
@@ -587,6 +1194,11 @@ class InstitutionalWalkForwardEvaluator:
             y_true=concat_y_true,
             probas=concat_probas,
             fwd_returns=concat_returns,
+            timestamps=pd.DatetimeIndex(
+                np.concatenate([fold_times.to_numpy() for fold_times in all_oos_timestamps])
+            ) if all_oos_timestamps else None,
+            transaction_cost_bps=self.transaction_cost_bps,
+            regime_values=np.concatenate(all_oos_regime_values) if all_oos_regime_values else None,
             lookahead_bars=self.lookahead_bars,
             embargo_bars=self.embargo_bars,
             forecast_horizon_label=horizon_label,
@@ -607,5 +1219,6 @@ class InstitutionalWalkForwardEvaluator:
             std_fold_accuracy_pct=float(np.std(fold_accs)),
             mean_fold_win_rate_pct=float(np.mean(fold_wins)),
             mean_fold_expectancy_pct=float(np.mean(fold_exps)),
+            chronology_basis="global_timestamp_blocks" if timestamp_index is not None else "row_order_only",
         )
 

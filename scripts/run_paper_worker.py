@@ -60,6 +60,7 @@ def setup_logging(log_dir: Path) -> logging.Logger:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Prospective Multi-Market Paper-Trading Background Worker")
+    parser.add_argument("--enable-paper-worker", action="store_true", help="Explicitly allow the prospective paper-trading worker")
     parser.add_argument("--poll-interval", type=float, default=60.0, help="Poll interval in seconds (default: 60s)")
     parser.add_argument("--store-dir", type=str, default="data/paper_trading", help="Paper store directory")
     parser.add_argument("--log-dir", type=str, default="logs", help="Log directory")
@@ -67,6 +68,10 @@ def main() -> int:
     parser.add_argument("--instruments", type=str, default=None, help="Comma-separated instrument symbols (e.g. NSE:TCS,BSE:RELIANCE,QUOTEX:BTCUSD_QX)")
     parser.add_argument("--research-mode", action="store_true", default=True, help="Enable research mode for Quotex underlying crypto proxies")
     args = parser.parse_args()
+
+    if not args.enable_paper_worker:
+        print("Paper-trading worker is disabled. Pass --enable-paper-worker to opt in.")
+        return 2
 
     log_dir = PROJECT_ROOT / args.log_dir
     logger = setup_logging(log_dir)

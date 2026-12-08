@@ -10,11 +10,18 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 from typing import Any, Dict, List, Optional
 import uuid
 from pydantic import BaseModel, Field
 
 from core.logging import get_logger
+from core.storage_paths import (
+    PROD_DATA_DIR,
+    assert_isolated_storage_write,
+    get_snapshot_dir,
+    resolve_storage_path,
+)
 from paper_trading.engine import PaperTradingEngine
 from paper_trading.models import PaperPosition
 
@@ -56,8 +63,13 @@ class SnapshotManager:
     """Manages creation, verification, and rehydration of state snapshots."""
 
     def __init__(self, snapshot_dir: Optional[Path] = None) -> None:
-        env_snap = os.environ.get("SNAPSHOT_DIR")
-        self.snapshot_dir = snapshot_dir or (Path(env_snap) if env_snap else Path("data/snapshots"))
+        self.snapshot_dir = resolve_storage_path(
+            snapshot_dir,
+            repo_default_path=PROD_DATA_DIR / "snapshots",
+            priority_env_file_vars=("JARVIS_SNAPSHOT_DIR", "SNAPSHOT_DIR"),
+            env_dir_resolver=get_snapshot_dir,
+        )
+        assert_isolated_storage_write(self.snapshot_dir)
         self.snapshot_dir.mkdir(parents=True, exist_ok=True)
 
     def _compute_checksum(self, payload_dict: Dict[str, Any]) -> str:
@@ -71,8 +83,17 @@ class SnapshotManager:
         snapshot_id: Optional[str] = None,
     ) -> SnapshotMetadata:
         """Serialize current trading engine state and persist with SHA-256 checksum."""
-        sid = snapshot_id or f"snap_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
-        target_file = self.snapshot_dir / f"{sid}.json"
+        if snapshot_id is not None:
+            if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", snapshot_id):
+                raise ValueError(
+                    f"Invalid snapshot_id: {snapshot_id!r}. Must contain only alphanumeric characters, underscores, and dashes (1-64 chars)."
+                )
+            sid = snapshot_id
+        else:
+            sid = f"snap_{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+        target_file = (self.snapshot_dir / f"{sid}.json").resolve()
+        if not target_file.is_relative_to(self.snapshot_dir.resolve()):
+            raise ValueError(f"Snapshot path escapes snapshot directory: {sid}")
 
         # Build payload
         positions_dump = [p.model_dump() for p in engine.positions.values()]
@@ -130,15 +151,18 @@ class SnapshotManager:
         engine: PaperTradingEngine,
     ) -> SnapshotMetadata:
         """Validate SHA-256 checksum and rehydrate engine state from verified snapshot."""
-        # Find snapshot file
-        file_path = self.snapshot_dir / f"{snapshot_id}.json"
-        if not file_path.exists():
-            # Check if full path was passed
-            alt_path = Path(snapshot_id)
-            if alt_path.exists():
-                file_path = alt_path
-            else:
-                raise FileNotFoundError(f"Snapshot file not found: {snapshot_id}")
+        # Validate snapshot_id strictly to prevent path traversal
+        if not re.match(r"^[a-zA-Z0-9_-]{1,64}$", snapshot_id):
+            raise ValueError(
+                f"Invalid snapshot_id: {snapshot_id!r}. Must contain only alphanumeric characters, underscores, and dashes (1-64 chars)."
+            )
+
+        resolved_dir = self.snapshot_dir.resolve()
+        file_path = (self.snapshot_dir / f"{snapshot_id}.json").resolve()
+        if not file_path.is_relative_to(resolved_dir):
+            raise ValueError(f"Snapshot path escapes snapshot directory: {snapshot_id}")
+        if not file_path.exists() or not file_path.is_file():
+            raise FileNotFoundError(f"Snapshot file not found: {snapshot_id}")
 
         with open(file_path, "r", encoding="utf-8") as f:
             full_data = json.load(f)
@@ -163,9 +187,17 @@ class SnapshotManager:
         # Rehydrate PaperTradingEngine
         engine.cash = float(payload_dict["cash"])
         if hasattr(engine, "peak_equity"):
-            engine.peak_equity = float(payload_dict.get("peak_equity", payload_dict["cash"]))
-        if hasattr(engine, "realized_pnl"):
-            engine.realized_pnl = float(payload_dict.get("realized_pnl", 0.0))
+            try:
+                engine.peak_equity = float(payload_dict.get("peak_equity", payload_dict["cash"]))
+            except AttributeError:
+                pass
+        if hasattr(engine, "_realized_pnl"):
+            engine._realized_pnl = float(payload_dict.get("realized_pnl", 0.0))
+        elif hasattr(engine, "realized_pnl"):
+            try:
+                engine.realized_pnl = float(payload_dict.get("realized_pnl", 0.0))
+            except AttributeError:
+                pass
 
         # Rehydrate positions
         engine.positions.clear()

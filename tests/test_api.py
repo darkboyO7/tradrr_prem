@@ -5,11 +5,13 @@ from httpx import ASGITransport, AsyncClient
 
 from api.main import app
 
+AUTH_HEADERS = {"Authorization": "Bearer jarvis-test-admin-token"}
+
 
 @pytest.mark.asyncio
 async def test_api_health_and_metrics():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Health endpoint
         res = await client.get("/health")
         assert res.status_code == 200
@@ -26,7 +28,11 @@ async def test_api_health_and_metrics():
 @pytest.mark.asyncio
 async def test_api_portfolio_state():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test") as unauth_client:
+        res_unauth = await unauth_client.get("/portfolio/state")
+        assert res_unauth.status_code == 401
+
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         res = await client.get("/portfolio/state")
         assert res.status_code == 200
         data = res.json()
@@ -38,7 +44,7 @@ async def test_api_portfolio_state():
 @pytest.mark.asyncio
 async def test_api_signals_and_risk_evaluation():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Evaluate signals
         sig_req = {
             "symbol": "BTC-USD",
@@ -63,7 +69,7 @@ async def test_api_signals_and_risk_evaluation():
 @pytest.mark.asyncio
 async def test_api_prometheus_and_dashboard():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # Prometheus metrics endpoint
         res_p = await client.get("/prometheus")
         assert res_p.status_code == 200
@@ -79,7 +85,7 @@ async def test_api_prometheus_and_dashboard():
 @pytest.mark.asyncio
 async def test_api_consolidated_orderbook_and_smart_routing():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Consolidated BBO endpoint
         res_bbo = await client.get("/orderbook/BTC-USD/consolidated")
         assert res_bbo.status_code == 200
@@ -114,7 +120,7 @@ async def test_api_consolidated_orderbook_and_smart_routing():
 @pytest.mark.asyncio
 async def test_api_risk_var_stress_and_factors():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. VaR endpoint
         var_req = {
             "weights": {"BTC-USD": 0.6, "ETH-USD": 0.4},
@@ -154,7 +160,7 @@ async def test_api_risk_var_stress_and_factors():
 @pytest.mark.asyncio
 async def test_api_volatility_targeting_rebalance_and_cost():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Volatility Targeting endpoint
         vol_req = {
             "base_weights": {"BTC-USD": 0.6, "ETH-USD": 0.4},
@@ -197,7 +203,7 @@ async def test_api_volatility_targeting_rebalance_and_cost():
 @pytest.mark.asyncio
 async def test_api_algo_execution_suite():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Volume Profile endpoint
         res_prof = await client.get("/execution/algo/profile/BTC-USD")
         assert res_prof.status_code == 200
@@ -222,12 +228,12 @@ async def test_api_algo_execution_suite():
         assert len(plan_data["slices"]) == 5
         assert plan_data["parent_quantity"] == 1.5
 
-        # 3. Algo Execute endpoint
+        # 3. Algo Execute endpoint (without signed RiskApprovalTokens -> must fail closed REJECTED)
         res_exec = await client.post("/execution/algo/execute", json=plan_data)
         assert res_exec.status_code == 200
         exec_data = res_exec.json()
-        assert exec_data["status"] == "COMPLETED"
-        assert exec_data["filled_quantity"] == 1.5
+        assert exec_data["status"] == "REJECTED"
+        assert exec_data["filled_quantity"] == 0.0
         assert "arrival_slippage_bps" in exec_data
         assert "market_vwap_slippage_bps" in exec_data
 
@@ -235,7 +241,7 @@ async def test_api_algo_execution_suite():
 @pytest.mark.asyncio
 async def test_api_compliance_audit_and_surveillance():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Audit Verify endpoint
         res_v = await client.get("/compliance/audit/verify")
         assert res_v.status_code == 200
@@ -295,7 +301,7 @@ async def test_api_compliance_audit_and_surveillance():
 @pytest.mark.asyncio
 async def test_api_disaster_recovery_and_ha():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Snapshot Create endpoint
         res_create = await client.post("/recovery/snapshot/create", json={"snapshot_id": "api_test_snap_001"})
         assert res_create.status_code == 200
@@ -311,13 +317,23 @@ async def test_api_disaster_recovery_and_ha():
         assert "snapshots" in list_data
         assert any(s["snapshot_id"] == "api_test_snap_001" for s in list_data["snapshots"])
 
-        # 3. Snapshot Restore endpoint
-        res_restore = await client.post("/recovery/snapshot/restore", json={"snapshot_id": "api_test_snap_001"})
-        assert res_restore.status_code == 200
-        restore_data = res_restore.json()
-        assert restore_data["status"] == "RESTORED"
-        assert restore_data["snapshot_id"] == "api_test_snap_001"
-        assert "equity" in restore_data
+        # 3. Snapshot Restore endpoint (verify 403 security block when disabled, then 200 when enabled)
+        from core.config import settings
+        orig_snap_restore = settings.ENABLE_SNAPSHOT_RESTORE
+        try:
+            settings.ENABLE_SNAPSHOT_RESTORE = False
+            res_blocked = await client.post("/recovery/snapshot/restore", json={"snapshot_id": "api_test_snap_001"})
+            assert res_blocked.status_code == 403
+
+            settings.ENABLE_SNAPSHOT_RESTORE = True
+            res_restore = await client.post("/recovery/snapshot/restore", json={"snapshot_id": "api_test_snap_001"})
+            assert res_restore.status_code == 200
+            restore_data = res_restore.json()
+            assert restore_data["status"] == "RESTORED"
+            assert restore_data["snapshot_id"] == "api_test_snap_001"
+            assert "equity" in restore_data
+        finally:
+            settings.ENABLE_SNAPSHOT_RESTORE = orig_snap_restore
 
         # 4. HA Status endpoint
         res_ha = await client.get("/recovery/ha/status")
@@ -332,7 +348,7 @@ async def test_api_disaster_recovery_and_ha():
 @pytest.mark.asyncio
 async def test_api_stress_benchmark():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         req = {"tick_count": 500, "symbol": "BTC-USD"}
         res = await client.post("/system/benchmark/stress", json=req)
         assert res.status_code == 200
@@ -346,7 +362,7 @@ async def test_api_stress_benchmark():
 @pytest.mark.asyncio
 async def test_api_pairs_trading_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Cointegration test endpoint
         prices_x = [60000.0 + (i * 10.0) for i in range(50)]
         prices_y = [(px * 0.05) + (i % 3) for i, px in enumerate(prices_x)]
@@ -387,7 +403,7 @@ async def test_api_pairs_trading_endpoints():
 @pytest.mark.asyncio
 async def test_api_ofi_and_heatmap_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. OFI compute endpoint
         ofi_req = {
             "bbo_updates": [
@@ -416,7 +432,7 @@ async def test_api_ofi_and_heatmap_endpoints():
 @pytest.mark.asyncio
 async def test_api_portfolio_margin_endpoint():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         margin_req = {
             "cash_balance": 50000.0,
             "collateral_assets": [
@@ -444,7 +460,7 @@ async def test_api_portfolio_margin_endpoint():
 @pytest.mark.asyncio
 async def test_api_derivatives_pricing_and_greeks():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Black-Scholes Pricing & Greeks
         bs_req = {
             "spot": 65000.0,
@@ -543,7 +559,7 @@ async def test_api_derivatives_pricing_and_greeks():
 @pytest.mark.asyncio
 async def test_api_smart_hedging_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         hedge_plan_req = {
             "portfolio_greeks": {
                 "total_market_value_usd": 75000.0,
@@ -574,18 +590,19 @@ async def test_api_smart_hedging_endpoints():
         assert plan_data["orders"][0]["side"] == "SELL"
         assert plan_data["orders"][0]["quantity"] == 2.25
 
-        # Execute hedge plan
+        # Execute hedge plan (without signed RiskApprovalToken -> fails closed REJECTED)
         res_exec = await client.post("/execution/hedge/execute", json=plan_data)
         assert res_exec.status_code == 200
         exec_data = res_exec.json()
         assert len(exec_data) == 1
-        assert exec_data[0]["status"] == "FILLED"
+        assert exec_data[0]["status"] == "REJECTED"
+        assert exec_data[0]["filled_quantity"] == 0.0
 
 
 @pytest.mark.asyncio
 async def test_api_basis_arbitrage_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Update spot quote
         spot_req = {
             "underlying": "BTC",
@@ -639,7 +656,7 @@ async def test_api_basis_arbitrage_endpoints():
 @pytest.mark.asyncio
 async def test_api_internal_crossing_engine_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Inspect crossing book
         res_b = await client.get("/execution/crossing/BTC-USD/book")
         assert res_b.status_code == 200
@@ -697,7 +714,7 @@ async def test_api_internal_crossing_engine_endpoints():
 @pytest.mark.asyncio
 async def test_api_dmm_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Reset inventory
         res_reset = await client.post("/execution/dmm/inventory/reset", json={"symbol": "BTC-USD", "inventory": 0.0})
         assert res_reset.status_code == 200
@@ -746,7 +763,7 @@ async def test_api_dmm_endpoints():
 @pytest.mark.asyncio
 async def test_api_tca_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         trade_payload = {
             "order_id": "ord_tca_1",
             "symbol": "BTC-USD",
@@ -799,7 +816,7 @@ async def test_api_tca_endpoints():
 @pytest.mark.asyncio
 async def test_api_alpha_research_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Run Alpha Pipeline
         pipeline_req = {
             "symbols": ["BTC-USD", "ETH-USD", "SOL-USD", "AVAX-USD", "LINK-USD"],
@@ -838,7 +855,7 @@ async def test_api_alpha_research_endpoints():
 @pytest.mark.asyncio
 async def test_api_collateral_rehypothecation_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Venues collateral status
         res_stat = await client.get("/risk/collateral/venues/status")
         assert res_stat.status_code == 200
@@ -871,7 +888,7 @@ async def test_api_collateral_rehypothecation_endpoints():
 @pytest.mark.asyncio
 async def test_api_ensemble_allocator_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Ensemble Status
         res_stat = await client.get("/analysis/ensemble/status")
         assert res_stat.status_code == 200
@@ -914,7 +931,7 @@ async def test_api_ensemble_allocator_endpoints():
 @pytest.mark.asyncio
 async def test_api_dark_pool_detection_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Process dark cross trade
         dark_trade_req = {
             "symbol": "BTC-USD",
@@ -958,7 +975,7 @@ async def test_api_dark_pool_detection_endpoints():
 @pytest.mark.asyncio
 async def test_api_preflight_compliance_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Retrieve PreFlight Risk Limits
         res_lim = await client.get("/compliance/preflight/limits")
         assert res_lim.status_code == 200
@@ -1015,7 +1032,7 @@ async def test_api_preflight_compliance_endpoints():
 @pytest.mark.asyncio
 async def test_api_gateway_heartbeat_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Gateway Status Report
         res_status = await client.get("/monitoring/gateways/status")
         assert res_status.status_code == 200
@@ -1053,7 +1070,7 @@ async def test_api_gateway_heartbeat_endpoints():
 @pytest.mark.asyncio
 async def test_api_cost_surface_calibrator_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Retrieve cost parameters
         res_params = await client.get("/execution/cost-surface/parameters/BTC-USD?venue=coinbase")
         assert res_params.status_code == 200
@@ -1096,7 +1113,7 @@ async def test_api_cost_surface_calibrator_endpoints():
 @pytest.mark.asyncio
 async def test_api_triangular_arbitrage_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Update quotes to create a known profitable triangle
         # USD -> BTC -> ETH -> USD on Binance
         await client.post("/analysis/triangular/quotes/update", json={
@@ -1134,7 +1151,7 @@ async def test_api_triangular_arbitrage_endpoints():
 @pytest.mark.asyncio
 async def test_api_covariance_shrinkage_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Test /risk/covariance/shrink
         returns_data = [
             [0.01, 0.02, 0.005],
@@ -1183,7 +1200,7 @@ async def test_api_covariance_shrinkage_endpoints():
 @pytest.mark.asyncio
 async def test_api_orderbook_replay_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Post snapshot
         snap_req = {
             "symbol": "BTC-USD",
@@ -1225,7 +1242,7 @@ async def test_api_orderbook_replay_endpoints():
 @pytest.mark.asyncio
 async def test_api_synthetic_sor_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Update venue depth
         update_req = {
             "venue": "OKX",
@@ -1263,7 +1280,7 @@ async def test_api_synthetic_sor_endpoints():
 @pytest.mark.asyncio
 async def test_api_solvency_cascade_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Evaluate solvency
         eval_req = {
             "collateral_assets": [
@@ -1331,7 +1348,7 @@ async def test_api_solvency_cascade_endpoints():
 @pytest.mark.asyncio
 async def test_api_flow_toxicity_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Ingest trade
         trade_req = {
             "symbol": "BTC-USD",
@@ -1360,7 +1377,7 @@ async def test_api_flow_toxicity_endpoints():
 @pytest.mark.asyncio
 async def test_api_yield_curve_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Calibrate curve
         fit_req = {
             "underlying": "BTC",
@@ -1398,7 +1415,7 @@ async def test_api_yield_curve_endpoints():
 @pytest.mark.asyncio
 async def test_api_mev_defense_endpoints():
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Assess MEV Risk
         assess_req = {
             "order_id": "API_MEV_01",
@@ -1434,7 +1451,7 @@ async def test_api_mev_defense_endpoints():
 async def test_api_lead_lag_network_endpoints() -> None:
     """Verify REST endpoints for micro-structural lead-lag network calibration and signal generation."""
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Ingest Tick
         tick_req = {"symbol": "BTC-USD", "price": 65200.0}
         res_tick = await client.post("/analysis/lead-lag/ticks/ingest", json=tick_req)
@@ -1470,7 +1487,7 @@ async def test_api_lead_lag_network_endpoints() -> None:
 async def test_api_cryptographic_trade_vault_endpoints() -> None:
     """Verify REST endpoints for Merkle trade proofs, settlement attestation, and ZK solvency."""
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Record Fill in Vault
         fill_req = {
             "trade_id": "API_VAULT_T1",
@@ -1526,7 +1543,7 @@ async def test_api_cryptographic_trade_vault_endpoints() -> None:
 async def test_api_adaptive_market_maker_endpoints() -> None:
     """Verify REST endpoints for adaptive Avellaneda-Stoikov quoting and fill execution."""
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Record Fill
         fill_req = {"symbol": "BTC-USD", "side": "BUY", "quantity": 1.5, "price": 65000.0}
         res_fill = await client.post("/execution/adaptive-mm/fill", json=fill_req)
@@ -1565,7 +1582,7 @@ async def test_api_adaptive_market_maker_endpoints() -> None:
 async def test_api_quantum_rebalancing_endpoints() -> None:
     """Verify REST endpoints for quantum-inspired cardinality-constrained portfolio rebalancing."""
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         req = {
             "symbols": ["BTC", "ETH", "SOL", "AVAX", "LINK"],
             "expected_returns": {"BTC": 0.25, "ETH": 0.30, "SOL": 0.45, "AVAX": 0.35, "LINK": 0.20},
@@ -1596,7 +1613,7 @@ async def test_api_quantum_rebalancing_endpoints() -> None:
 async def test_api_multi_agent_lob_endpoints() -> None:
     """Verify REST endpoints for multi-agent competitive equilibrium LOB simulation."""
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         req = {
             "symbol": "BTC-USD",
             "initial_mid_price": 65000.0,
@@ -1623,7 +1640,7 @@ async def test_api_multi_agent_lob_endpoints() -> None:
 async def test_api_cross_chain_monitor_endpoints() -> None:
     """Verify REST endpoints for cross-chain finality tracking, reorg safety, and bridge arbitrage."""
     transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
+    async with AsyncClient(transport=transport, base_url="http://test", headers=AUTH_HEADERS) as client:
         # 1. Update Block Height
         height_req = {
             "chain": "ETHEREUM",

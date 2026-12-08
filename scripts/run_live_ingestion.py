@@ -4,6 +4,7 @@ Starts the live ingestion pipeline, streams live Coinbase ticks, validates ticks
 constructs 1-minute candles, and persists records to the database.
 """
 
+import argparse
 import asyncio
 import signal
 import sys
@@ -22,8 +23,11 @@ setup_logging(level=settings.LOG_LEVEL, json_format=settings.LOG_JSON)
 logger = get_logger("live_runner")
 
 
-async def main() -> None:
+async def main(enable_live_ingestion: bool = False) -> None:
     """Run live ingestion pipeline until interrupted."""
+    if not enable_live_ingestion:
+        logger.warning("Live ingestion is disabled. Explicit opt-in is required.")
+        return
     logger.info("Initializing Trading Intelligence Platform Live Data Ingestion...")
 
     # Initialize persistence and cache
@@ -90,7 +94,9 @@ async def main() -> None:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Live market-data ingestion runner")
+    parser.add_argument("--enable-live-ingestion", action="store_true", help="Explicitly allow live market-data ingestion")
     try:
-        asyncio.run(main())
+        asyncio.run(main(enable_live_ingestion=parser.parse_args().enable_live_ingestion))
     except KeyboardInterrupt:
         pass

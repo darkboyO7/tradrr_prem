@@ -4,6 +4,7 @@ Defines asset classes, market types, canonical instrument data structures,
 exchange trading session definitions, tick/lot specifications, and fees.
 """
 
+import math
 from datetime import UTC, datetime, time
 from enum import Enum
 from typing import Any
@@ -107,6 +108,8 @@ class Instrument(BaseModel):
 
     def round_price(self, price: float) -> float:
         """Round price to the instrument's tick size and decimal precision."""
+        if math.isnan(price) or math.isinf(price) or price <= 0.0:
+            return 0.0
         if self.tick_size <= 0:
             return round(price, self.price_precision)
         ticks = round(price / self.tick_size)
@@ -114,6 +117,8 @@ class Instrument(BaseModel):
 
     def round_quantity(self, quantity: float) -> float:
         """Round quantity to the instrument's lot size and quantity precision."""
+        if math.isnan(quantity) or math.isinf(quantity) or quantity <= 0.0:
+            return 0.0
         if self.lot_size <= 0:
             return round(quantity, self.quantity_precision)
         lots = round(quantity / self.lot_size)

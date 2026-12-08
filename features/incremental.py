@@ -136,6 +136,52 @@ class IncrementalFeatureCalculator:
 
         rvol_20 = volume / max(1e-6, vol_mean_20)
 
+        # 8. ADX (14) - Wilder Directional Index Recurrence
+        prev_h = float(history_df["high"].iloc[-2]) if len(history_df) >= 2 else h_curr
+        prev_l = float(history_df["low"].iloc[-2]) if len(history_df) >= 2 else l_curr
+        up_move = h_curr - prev_h
+        down_move = prev_l - l_curr
+        plus_dm = up_move if (up_move > down_move and up_move > 0) else 0.0
+        minus_dm = down_move if (down_move > up_move and down_move > 0) else 0.0
+
+        if "tr_smooth_14" in pen_dict and "plus_dm_smooth_14" in pen_dict and "minus_dm_smooth_14" in pen_dict:
+            prev_tr_s = float(pen_dict["tr_smooth_14"])
+            prev_pdm_s = float(pen_dict["plus_dm_smooth_14"])
+            prev_mdm_s = float(pen_dict["minus_dm_smooth_14"])
+            prev_adx = float(pen_dict.get("adx_14", 15.0))
+        elif len(history_df) >= 15:
+            h_s = history_df["high"]
+            l_s = history_df["low"]
+            c_s = history_df["close"]
+            prev_c_s = c_s.shift(1).bfill().fillna(c_s)
+            tr_all = np.maximum(h_s - l_s, np.maximum((h_s - prev_c_s).abs(), (l_s - prev_c_s).abs()))
+            up_all = h_s - h_s.shift(1).fillna(h_s)
+            dn_all = l_s.shift(1).fillna(l_s) - l_s
+            pdm_all = np.where((up_all > dn_all) & (up_all > 0), up_all, 0.0)
+            mdm_all = np.where((dn_all > up_all) & (dn_all > 0), dn_all, 0.0)
+            tr_ewm = pd.Series(tr_all).ewm(alpha=1.0 / 14, min_periods=1, adjust=False).mean()
+            pdm_ewm = pd.Series(pdm_all).ewm(alpha=1.0 / 14, min_periods=1, adjust=False).mean()
+            mdm_ewm = pd.Series(mdm_all).ewm(alpha=1.0 / 14, min_periods=1, adjust=False).mean()
+            prev_tr_s = float(tr_ewm.iloc[-2]) if len(tr_ewm) >= 2 else float(tr_ewm.iloc[-1])
+            prev_pdm_s = float(pdm_ewm.iloc[-2]) if len(pdm_ewm) >= 2 else float(pdm_ewm.iloc[-1])
+            prev_mdm_s = float(mdm_ewm.iloc[-2]) if len(mdm_ewm) >= 2 else float(mdm_ewm.iloc[-1])
+            prev_adx = float(pen_dict.get("adx_14", 15.0))
+        else:
+            prev_tr_s = tr
+            prev_pdm_s = plus_dm
+            prev_mdm_s = minus_dm
+            prev_adx = float(pen_dict.get("adx_14", 15.0))
+
+        tr_smooth = (prev_tr_s * 13.0 + tr) / 14.0
+        pdm_smooth = (prev_pdm_s * 13.0 + plus_dm) / 14.0
+        mdm_smooth = (prev_mdm_s * 13.0 + minus_dm) / 14.0
+        denom_tr = max(1e-8, tr_smooth)
+        plus_di_14 = float(np.clip(100.0 * (pdm_smooth / denom_tr), 0.0, 100.0))
+        minus_di_14 = float(np.clip(100.0 * (mdm_smooth / denom_tr), 0.0, 100.0))
+        di_sum = max(1e-8, plus_di_14 + minus_di_14)
+        dx = float(np.clip(100.0 * abs(plus_di_14 - minus_di_14) / di_sum, 0.0, 100.0))
+        adx_14 = float((prev_adx * 13.0 + dx) / 14.0)
+
         # Build clean merged row starting from base penultimate values
         res_dict = dict(pen_dict)
         res_dict.update({
@@ -172,6 +218,12 @@ class IncrementalFeatureCalculator:
             "macd_slow": slow_ema,
             "macd_signal": macd_sig,
             "macd_hist": macd_hist,
+            "plus_di_14": plus_di_14,
+            "minus_di_14": minus_di_14,
+            "adx_14": adx_14,
+            "tr_smooth_14": tr_smooth,
+            "plus_dm_smooth_14": pdm_smooth,
+            "minus_dm_smooth_14": mdm_smooth,
             "rvol_20": rvol_20,
             "breakout_20": breakout_20,
             "breakdown_20": breakdown_20,

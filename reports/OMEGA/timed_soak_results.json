@@ -1,0 +1,26 @@
+{
+  "duration_target_seconds": 120.0,
+  "duration_actual_seconds": 122.9,
+  "soak_scope": "BOUNDED_ISOLATED_MULTI_SUBSYSTEM_SOAK",
+  "cycles_completed": 221,
+  "throughput_cycles_per_min": 107.89,
+  "duplicate_order_ids": 0,
+  "error_count": 0,
+  "errors_sample": [],
+  "latency_ms": {
+    "min": 41.48,
+    "mean": 505.83,
+    "p95": 4162.17,
+    "max": 4297.03
+  },
+  "rss_mb": {
+    "start": 290.35,
+    "end": 301.86,
+    "delta": 11.51
+  },
+  "final_balances": {
+    "paper_equity_inr": 105663.05,
+    "forex_balance_usd": 101547.0,
+    "forex_total_commission_usd": 132.6
+  }
+}

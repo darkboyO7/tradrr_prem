@@ -168,7 +168,12 @@ def test_full_platform_end_to_end_lifecycle(tmp_path: Path):
     # ---------------------------------------------------------
     # Phase 7: Paper Brokerage Execution & Accounting
     # ---------------------------------------------------------
-    paper_engine = PaperTradingEngine(initial_cash=100000.0)
+    paper_engine = PaperTradingEngine(initial_cash=100000.0, initial_cash_usd=500000.0)
+    risk_eng_e2e = RiskEngine(initial_capital=500000.0)
+    ok_e2e, tok_e2e, msg_e2e = risk_eng_e2e.issue_manual_approval_token(
+        symbol="BTC-USD", action="BUY", quantity=0.5, price=65000.0, stop_loss=64100.0, take_profit=66800.0
+    )
+    assert ok_e2e and tok_e2e is not None, msg_e2e
     exec_order = PaperOrder(
         order_id="ord_e2e_01",
         symbol="BTC-USD",
@@ -178,9 +183,11 @@ def test_full_platform_end_to_end_lifecycle(tmp_path: Path):
         stop_loss=64100.0,
         take_profit=66800.0,
     )
-    filled_order = paper_engine.execute_order(exec_order, current_market_price=65000.0)
+    filled_order = paper_engine.execute_order(exec_order, current_market_price=65000.0, risk_token=tok_e2e)
     assert filled_order.filled_price is not None
-    assert paper_engine.cash < 100000.0
+    # Multi-currency isolation: BTC-USD settles strictly in USD ledger, leaving INR cash untouched
+    assert paper_engine.cash == 100000.0
+    assert paper_engine.cash_by_currency["USD"] < 500000.0
     assert "BTC-USD" in paper_engine.positions
     assert paper_engine.positions["BTC-USD"].quantity == 0.5
 

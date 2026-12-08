@@ -1,0 +1,223 @@
+{
+  "discrepancy_analysis": {
+    "reported_comment": "58 + 58 + 56 = 172 bars",
+    "actual_slice_execution": "58 + 58 + 57 = 173 bars per pair",
+    "total_observations": 519,
+    "math_reconciliation": "Slice [302:359] extracts 57 rows (indices 302..358 inclusive). Total = 58+58+57 = 173 bars. 173 * 3 pairs = 519 observations."
+  },
+  "aggregate_metrics": {
+    "total_bars": 519,
+    "active_trades": 220,
+    "coverage_pct": 42.39,
+    "raw_accuracy_pct": 28.32,
+    "balanced_accuracy_pct": 33.42,
+    "multiclass_brier": 0.6389,
+    "class_prior_brier": 0.6271,
+    "uniform_random_brier": 0.6667,
+    "multiclass_log_loss": 1.0542,
+    "ece_pct": 1.1,
+    "gross_win_rate_pct": 52.73,
+    "net_win_rate_realistic_pct": 51.36,
+    "net_return_baseline_pct": 1.64,
+    "net_return_realistic_pct": 0.53,
+    "net_return_adverse_pct": -2.73,
+    "max_drawdown_realistic_pct": 3.31
+  },
+  "confusion_matrix": {
+    "labels": [
+      "SELL (0)",
+      "NEUTRAL (1)",
+      "BUY (2)"
+    ],
+    "matrix": [
+      [
+        33,
+        123,
+        53
+      ],
+      [
+        18,
+        49,
+        22
+      ],
+      [
+        29,
+        127,
+        65
+      ]
+    ],
+    "row_sums_support": [
+      209,
+      89,
+      221
+    ],
+    "col_sums_predicted": [
+      80,
+      299,
+      140
+    ],
+    "precisions": [
+      0.4125,
+      0.1639,
+      0.4643
+    ],
+    "recalls": [
+      0.1579,
+      0.5506,
+      0.2941
+    ],
+    "f1_scores": [
+      0.2284,
+      0.2526,
+      0.3601
+    ]
+  },
+  "baselines": {
+    "majority_class": {
+      "class": 2,
+      "accuracy_pct": 42.58,
+      "balanced_acc_pct": 33.33
+    },
+    "persistence": {
+      "accuracy_pct": 62.04,
+      "balanced_acc_pct": 62.43
+    },
+    "class_prior": {
+      "brier": 0.6271,
+      "log_loss": 1.0322
+    },
+    "no_trade": {
+      "net_return_pct": 0.0,
+      "max_drawdown_pct": 0.0
+    }
+  },
+  "pair_breakdown": {
+    "EURAUD": {
+      "bars": 173,
+      "trades": 56,
+      "coverage_pct": 32.4,
+      "gross_win_rate_pct": 62.5,
+      "net_win_rate_pct": 60.7,
+      "raw_accuracy_pct": 26.59,
+      "balanced_accuracy_pct": 32.75,
+      "multiclass_brier": 0.6352,
+      "ece_pct": 4.52,
+      "net_return_baseline_pct": 1.84,
+      "net_return_realistic_pct": 1.55,
+      "net_return_adverse_pct": 0.7,
+      "max_drawdown_pct": 1.7
+    },
+    "EURCAD": {
+      "bars": 173,
+      "trades": 58,
+      "coverage_pct": 33.5,
+      "gross_win_rate_pct": 53.4,
+      "net_win_rate_pct": 53.4,
+      "raw_accuracy_pct": 23.7,
+      "balanced_accuracy_pct": 34.64,
+      "multiclass_brier": 0.6212,
+      "ece_pct": 6.59,
+      "net_return_baseline_pct": -0.36,
+      "net_return_realistic_pct": -0.64,
+      "net_return_adverse_pct": -1.51,
+      "max_drawdown_pct": 2.35
+    },
+    "EURCHF": {
+      "bars": 173,
+      "trades": 106,
+      "coverage_pct": 61.3,
+      "gross_win_rate_pct": 47.2,
+      "net_win_rate_pct": 45.3,
+      "raw_accuracy_pct": 34.68,
+      "balanced_accuracy_pct": 35.37,
+      "multiclass_brier": 0.6602,
+      "ece_pct": 8.73,
+      "net_return_baseline_pct": 0.17,
+      "net_return_realistic_pct": -0.36,
+      "net_return_adverse_pct": -1.93,
+      "max_drawdown_pct": 2.24
+    }
+  },
+  "ece_bins": [
+    {
+      "bin_low": 0.333,
+      "bin_high": 0.4,
+      "count": 160,
+      "confidence": 0.3764,
+      "accuracy": 0.3937,
+      "gap": 0.0174
+    },
+    {
+      "bin_low": 0.4,
+      "bin_high": 0.467,
+      "count": 273,
+      "confidence": 0.4332,
+      "accuracy": 0.4322,
+      "gap": 0.001
+    },
+    {
+      "bin_low": 0.467,
+      "bin_high": 0.533,
+      "count": 84,
+      "confidence": 0.4833,
+      "accuracy": 0.4643,
+      "gap": 0.019
+    },
+    {
+      "bin_low": 0.533,
+      "bin_high": 0.6,
+      "count": 2,
+      "confidence": 0.5394,
+      "accuracy": 0.0,
+      "gap": 0.5394
+    },
+    {
+      "bin_low": 0.6,
+      "bin_high": 0.667,
+      "count": 0,
+      "confidence": 0.0,
+      "accuracy": 0.0,
+      "gap": 0.0
+    },
+    {
+      "bin_low": 0.667,
+      "bin_high": 0.733,
+      "count": 0,
+      "confidence": 0.0,
+      "accuracy": 0.0,
+      "gap": 0.0
+    },
+    {
+      "bin_low": 0.733,
+      "bin_high": 0.8,
+      "count": 0,
+      "confidence": 0.0,
+      "accuracy": 0.0,
+      "gap": 0.0
+    },
+    {
+      "bin_low": 0.8,
+      "bin_high": 0.867,
+      "count": 0,
+      "confidence": 0.0,
+      "accuracy": 0.0,
+      "gap": 0.0
+    },
+    {
+      "bin_low": 0.867,
+      "bin_high": 0.933,
+      "count": 0,
+      "confidence": 0.0,
+      "accuracy": 0.0,
+      "gap": 0.0
+    },
+    {
+      "bin_low": 0.933,
+      "bin_high": 1.0,
+      "count": 0,
+      "confidence": 0.0,
+      "accuracy": 0.0,
+      "gap": 0.0
+    }
+  ]
+}

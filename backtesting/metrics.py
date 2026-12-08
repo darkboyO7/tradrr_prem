@@ -48,8 +48,9 @@ class PerformanceMetricsCalculator:
         cls,
         equity_curve: pd.Series,
         trades: list[dict[str, Any]],
-        periods_per_year: int = 252 * 24 * 60,  # Default for 1-minute bars in 24/7 crypto
+        periods_per_year: float = 252 * 24 * 60,  # Default for 1-minute bars in 24/7 crypto
         risk_free_rate: float = 0.0,
+        initial_equity: float | None = None,
     ) -> PerformanceReport:
         """Compute full suite of statistical and financial performance metrics.
 
@@ -58,16 +59,42 @@ class PerformanceMetricsCalculator:
             trades: List of trade dictionaries containing 'pnl', 'return_pct', 'duration_bars'.
             periods_per_year: Frequency scaling factor for annualization.
             risk_free_rate: Benchmark risk-free interest rate.
+            initial_equity: Optional pre-simulation balance so first-bar costs and moves are included.
         """
+        try:
+            periods_per_year = float(periods_per_year)
+            risk_free_rate = float(risk_free_rate)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Annualization periods and risk-free rate must be numeric.") from exc
+        if not np.isfinite(periods_per_year) or periods_per_year <= 0.0:
+            raise ValueError("Periods per year must be finite and positive.")
+        if not np.isfinite(risk_free_rate):
+            raise ValueError("Risk-free rate must be finite.")
+        if not isinstance(equity_curve, pd.Series):
+            raise ValueError("Equity curve must be a pandas Series.")
+        try:
+            equity_values = pd.to_numeric(equity_curve, errors="coerce").to_numpy(dtype=float)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Equity curve must contain numeric values.") from exc
+        if not np.isfinite(equity_values).all():
+            raise ValueError("Equity curve must contain only finite values.")
         if equity_curve.empty or len(equity_curve) < 2:
             return PerformanceReport()
 
-        initial_equity = float(equity_curve.iloc[0])
+        include_initial_baseline = initial_equity is not None
+        initial_equity = float(equity_curve.iloc[0]) if initial_equity is None else float(initial_equity)
+        if not np.isfinite(initial_equity) or initial_equity <= 0.0:
+            raise ValueError("Initial equity must be finite and positive when computing metrics.")
         final_equity = float(equity_curve.iloc[-1])
         total_return_pct = ((final_equity - initial_equity) / initial_equity) * 100.0
 
         # Returns series
-        bar_returns = equity_curve.pct_change().dropna()
+        metric_equity = pd.Series(equity_values)
+        if include_initial_baseline:
+            metric_equity = pd.concat([pd.Series([initial_equity]), metric_equity], ignore_index=True)
+        bar_returns = metric_equity.pct_change(fill_method=None).dropna()
+        if not np.isfinite(bar_returns.to_numpy(dtype=float)).all():
+            raise ValueError("Equity returns are undefined for a zero prior balance or non-finite result.")
         n_bars = len(bar_returns)
 
         # CAGR
@@ -78,7 +105,7 @@ class PerformanceMetricsCalculator:
             cagr = -100.0
 
         # Drawdown analysis
-        dd_series = cls.calculate_drawdown_series(equity_curve)
+        dd_series = cls.calculate_drawdown_series(metric_equity)
         max_dd_pct = float(abs(dd_series.min())) * 100.0
 
         # Drawdown duration in bars
@@ -115,8 +142,21 @@ class PerformanceMetricsCalculator:
         # Trade-level statistics
         n_trades = len(trades)
         if n_trades > 0:
-            pnls = np.array([t.get("pnl", 0.0) for t in trades])
-            ret_pcts = np.array([t.get("return_pct", 0.0) for t in trades])
+            if any(not isinstance(trade, dict) for trade in trades):
+                raise ValueError("Trade metrics require each trade record to be a dictionary.")
+            try:
+                pnls = np.asarray([float(trade.get("pnl", 0.0)) for trade in trades], dtype=float)
+                ret_pcts = np.asarray([float(trade.get("return_pct", 0.0)) for trade in trades], dtype=float)
+                trade_durations = np.asarray([float(trade.get("duration_bars", 1)) for trade in trades], dtype=float)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("Trade P&L, returns, and durations must be numeric.") from exc
+            if (
+                not np.isfinite(pnls).all()
+                or not np.isfinite(ret_pcts).all()
+                or not np.isfinite(trade_durations).all()
+                or np.any(trade_durations < 0.0)
+            ):
+                raise ValueError("Trade P&L, returns, and durations must be finite; durations cannot be negative.")
 
             wins = pnls[pnls > 0]
             losses = pnls[pnls < 0]
@@ -140,7 +180,7 @@ class PerformanceMetricsCalculator:
             expectancy = (p_win * mean_win) - (p_loss * mean_loss)
             avg_trade_ret = float(np.mean(ret_pcts))
 
-            total_trade_bars = sum(t.get("duration_bars", 1) for t in trades)
+            total_trade_bars = float(np.sum(trade_durations))
             exposure_time_pct = min(100.0, (total_trade_bars / n_bars) * 100.0) if n_bars > 0 else 0.0
         else:
             n_wins = 0

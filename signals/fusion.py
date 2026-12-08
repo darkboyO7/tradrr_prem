@@ -5,6 +5,7 @@ into a unified, explainable decision (BUY, SELL, NO-TRADE) with dynamic ATR-base
 """
 
 import math
+import threading
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -15,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from analysis.patterns import CandlestickPatternDetector, HistoricalPatternSimilarityEngine
 from analysis.regime import MarketRegimeDetector, MarketRegimeState, TrendRegime, VolatilityRegime
-from core.events import DataSourceState
+from core.events import DataSourceState, FeedState
 from core.logging import get_logger
 from features.incremental import IncrementalFeatureCalculator
 from features.pipeline import FeaturePipeline
@@ -25,6 +26,9 @@ from signals.microstructure import MicrostructureSignal
 from signals.technical import TechnicalSignal, TechnicalSignalGenerator
 
 logger = get_logger(__name__)
+
+# Thread-safety lock protecting shared pipeline caches across concurrent API/bridge/desktop calls
+_PIPELINE_CACHE_LOCK = threading.RLock()
 
 # Cache trained online ML predictors keyed by (canonical_symbol, timeframe) -> (bar_ts, predictor)
 _ML_PREDICTOR_CACHE: dict[tuple[str, str], tuple[str, LightGBMPredictor]] = {}
@@ -40,10 +44,10 @@ class FinalSignalDecision(BaseModel):
     symbol: str
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     action: SignalAction
-    confidence: float = Field(ge=0.0, le=1.0, description="Overall calibrated decision confidence")
-    buy_probability: float | None = Field(default=None)
-    sell_probability: float | None = Field(default=None)
-    no_trade_probability: float | None = Field(default=None)
+    confidence: float = Field(ge=0.0, le=1.0, description="Composite signal strength on a 0-1 scale; not a calibrated probability")
+    buy_probability: float | None = Field(default=None, description="Normalized composite score share; not an empirically calibrated probability")
+    sell_probability: float | None = Field(default=None, description="Normalized composite score share; not an empirically calibrated probability")
+    no_trade_probability: float | None = Field(default=None, description="Residual normalized composite score share; not an empirically calibrated probability")
     entry_price: float
     stop_loss: float
     take_profit: float
@@ -59,6 +63,7 @@ class FinalSignalDecision(BaseModel):
         description="Beginner-friendly plain-English reasons for the decision",
     )
     evidence: dict[str, Any] = Field(default_factory=dict, description="Raw contributing signal metrics")
+    critique_advisory: dict[str, Any] | None = Field(default=None, description="Shadow qualitative red-team critique advisory record")
 
 
 class SignalFusionEngine:
@@ -71,12 +76,14 @@ class SignalFusionEngine:
         weight_pattern: float = 0.25,
         min_confidence_threshold: float = 0.55,
         min_decision_margin: float = 0.06,
+        max_entropy_threshold: float = 0.92,
     ) -> None:
         self.weight_ml = weight_ml
         self.weight_technical = weight_technical
         self.weight_pattern = weight_pattern
         self.min_confidence_threshold = min_confidence_threshold
         self.min_decision_margin = min_decision_margin
+        self.max_entropy_threshold = max_entropy_threshold
 
     @staticmethod
     def _build_human_reasons(
@@ -183,6 +190,51 @@ class SignalFusionEngine:
     ) -> FinalSignalDecision:
         """Synthesize all available market evidence into a final deterministic decision."""
         dt = timestamp or datetime.now(UTC)
+
+        try:
+            price_is_valid = math.isfinite(float(current_price)) and float(current_price) > 0.0
+            atr_is_valid = math.isfinite(float(atr)) and float(atr) > 0.0
+        except (TypeError, ValueError, OverflowError):
+            price_is_valid = False
+            atr_is_valid = False
+
+        if not price_is_valid or not atr_is_valid:
+            invalid_fields = [
+                name for name, is_valid in (("current_price", price_is_valid), ("atr", atr_is_valid))
+                if not is_valid
+            ]
+            reason = "DATA_QUALITY_FAILURE: Invalid or non-finite " + ", ".join(invalid_fields)
+            return FinalSignalDecision(
+                symbol=symbol,
+                timestamp=dt,
+                action=SignalAction.NO_TRADE,
+                confidence=0.0,
+                entry_price=0.0,
+                stop_loss=0.0,
+                take_profit=0.0,
+                risk_reward_ratio=0.0,
+                regime_code=regime.regime_code,
+                status="INVALID_MARKET_INPUT",
+                component_status={
+                    "Technical": "SUPPRESSED",
+                    "Historical": "SUPPRESSED",
+                    "ML": "SUPPRESSED",
+                    "Regime": "AVAILABLE",
+                    "MarketInput": "INVALID",
+                },
+                reasons=[reason],
+                human_reasons=["Market price or volatility data is invalid, so trading is paused"],
+                evidence={
+                    "data_quality": {
+                        "passed": False,
+                        "failure_reason": "INVALID_MARKET_INPUT",
+                        "invalid_fields": invalid_fields,
+                    }
+                },
+            )
+
+        current_price = float(current_price)
+        atr = float(atr)
 
         # 0. Immediate Liquidity Vacuum Guard
         if microstructure_signal is not None and microstructure_signal.is_vacuum:
@@ -464,7 +516,7 @@ class SignalFusionEngine:
             threshold += 0.15
             reasons.append("Extreme Volatility Regime active: Raised conviction threshold")
 
-        # Compute calibrated directional probabilities (summing to 1.0)
+        # Normalize composite scores for display/contract compatibility; this is not calibration.
         raw_b = max(0.0, score_buy)
         raw_s = max(0.0, score_sell)
         raw_nt = max(0.10, 1.0 - (raw_b + raw_s))
@@ -472,6 +524,27 @@ class SignalFusionEngine:
         buy_prob = round(raw_b / prob_sum, 4) if prob_sum > 0 else 0.0
         sell_prob = round(raw_s / prob_sum, 4) if prob_sum > 0 else 0.0
         no_trade_prob = round(max(0.0, 1.0 - buy_prob - sell_prob), 4)
+
+        # Calculate directional Shannon entropy (uncertainty quantification)
+        # Normalized by ln(3) so H_norm is in [0.0, 1.0]
+        denom_entropy = math.log(3.0)
+        p_vec = [max(1e-12, buy_prob), max(1e-12, sell_prob), max(1e-12, no_trade_prob)]
+        shannon_entropy = -sum(p * math.log(p) for p in p_vec)
+        normalized_entropy = min(1.0, max(0.0, shannon_entropy / denom_entropy))
+
+        # Contradictory signals detection: ML vs Technical setup
+        ml_action = ml_prediction.action if ml_prediction else None
+        ml_prob = ml_prediction.probability if ml_prediction else 0.0
+        tech_strong_buy = any(s.action == SignalAction.BUY and s.strength >= 0.55 for s in technical_signals)
+        tech_strong_sell = any(s.action == SignalAction.SELL and s.strength >= 0.55 for s in technical_signals)
+        is_contradictory = False
+        contradiction_reason = ""
+        if ml_action == SignalAction.SELL and ml_prob >= 0.55 and tech_strong_buy:
+            is_contradictory = True
+            contradiction_reason = "CONTRADICTORY_SIGNALS: ML Model predicts SELL while Technical Setup indicates strong BUY"
+        elif ml_action == SignalAction.BUY and ml_prob >= 0.55 and tech_strong_sell:
+            is_contradictory = True
+            contradiction_reason = "CONTRADICTORY_SIGNALS: ML Model predicts BUY while Technical Setup indicates strong SELL"
 
         # 10. Final Directional Resolution (Horizon-scaled stop/target envelope)
         horizon_scale_map = {
@@ -491,15 +564,21 @@ class SignalFusionEngine:
             and current_price > 0.0
             and not (math.isnan(atr) or math.isinf(atr) or math.isnan(current_price) or math.isinf(current_price))
         )
+        is_high_entropy = normalized_entropy > self.max_entropy_threshold
+
         is_buy_conviction = (
             score_buy >= threshold
             and (score_buy - score_sell) >= self.min_decision_margin
             and valid_price_atr
+            and not is_contradictory
+            and not is_high_entropy
         )
         is_sell_conviction = (
             score_sell >= threshold
             and (score_sell - score_buy) >= self.min_decision_margin
             and valid_price_atr
+            and not is_contradictory
+            and not is_high_entropy
         )
 
         if is_buy_conviction:
@@ -541,7 +620,14 @@ class SignalFusionEngine:
                 take_profit = current_price
                 rr = 0.0
 
-            if (score_buy >= threshold or score_sell >= threshold) and score_margin < self.min_decision_margin:
+            if is_contradictory:
+                reasons.insert(0, f"NO-TRADE ({horizon}): Conflicting directional evidence (ABSTENTION: {contradiction_reason})")
+            elif is_high_entropy:
+                reasons.insert(
+                    0,
+                    f"NO-TRADE ({horizon}): Insufficient multi-source conviction (UNCERTAINTY_ABSTENTION: High directional entropy {normalized_entropy:.2f} > {self.max_entropy_threshold:.2f})"
+                )
+            elif (score_buy >= threshold or score_sell >= threshold) and score_margin < self.min_decision_margin:
                 reasons.insert(
                     0,
                     f"NO-TRADE ({horizon}): Conflicting directional evidence (Buy: {score_buy:.2f}, Sell: {score_sell:.2f}, Margin: {score_margin:.2f} < {self.min_decision_margin:.2f})"
@@ -586,6 +672,11 @@ class SignalFusionEngine:
         evidence["buy_probability"] = buy_prob
         evidence["sell_probability"] = sell_prob
         evidence["no_trade_probability"] = no_trade_prob
+        evidence["normalized_entropy"] = round(normalized_entropy, 4)
+        evidence["is_contradictory"] = is_contradictory
+        evidence["uncertainty_abstention"] = bool(is_high_entropy or is_contradictory)
+        evidence["accuracy_research_target"] = "95% accuracy is strictly an aspirational research target, not an achieved platform guarantee"
+        evidence["probability_calibration_status"] = "UNCALIBRATED_COMPOSITE_SCORE"
         evidence["component_status"] = component_status
         evidence["score_breakdown"] = score_breakdown
         evidence["human_reasons"] = human_reasons
@@ -619,6 +710,7 @@ def run_live_intelligence_pipeline(
     horizon: str = "1h",
     override_price: float | None = None,
     override_atr: float | None = None,
+    force_refresh: bool = False,
 ) -> dict[str, Any]:
     """Execute the complete synchronized live + developing-day + historical + MTF intelligence pipeline.
 
@@ -637,11 +729,13 @@ def run_live_intelligence_pipeline(
     from signals.forecast import ProbabilisticForecastingEngine
 
     t_start = time.perf_counter()
-    inst = _UNIVERSE_STOCK_CACHE.get(symbol_or_query)
+    with _PIPELINE_CACHE_LOCK:
+        inst = _UNIVERSE_STOCK_CACHE.get(symbol_or_query)
     if inst is None:
         inst = UniverseService.resolve_arbitrary_stock(symbol_or_query)
         if inst is not None:
-            _UNIVERSE_STOCK_CACHE[symbol_or_query] = inst
+            with _PIPELINE_CACHE_LOCK:
+                _UNIVERSE_STOCK_CACHE[symbol_or_query] = inst
     if not inst:
         now = datetime.now(UTC)
         empty_regime = MarketRegimeState(regime_code="INSTRUMENT_NOT_FOUND")
@@ -692,8 +786,18 @@ def run_live_intelligence_pipeline(
             "forecast": fc,
         }
 
-    # Check Quotex live data availability before fetching (Sections 4 & 18)
-    if inst.market.value == "QUOTEX" and inst.metadata.get("live_data_available") is False:
+    # Check Quotex data availability before fetching: allow ONLY genuine imported CSV/JSON datasets (never proxy/live)
+    has_imported_qx = False
+    if inst.market.value == "QUOTEX":
+        try:
+            from market_data.providers.quotex.provider import QuotexMarketDataProvider
+            has_imported_qx = QuotexMarketDataProvider.get_instance().has_imported_data(
+                inst.canonical_symbol, timeframe=timeframe
+            )
+        except Exception:
+            has_imported_qx = False
+
+    if inst.market.value == "QUOTEX" and inst.metadata.get("live_data_available") is False and not has_imported_qx:
         status_code = "QUOTEX_LIVE_DATA_UNAVAILABLE"
         comp_status = {
             "Technical": status_code,
@@ -755,12 +859,8 @@ def run_live_intelligence_pipeline(
         }
 
     state_svc = MarketStateService.get_instance()
-    state = state_svc.ensure_instrument_state(inst.canonical_symbol, timeframe=timeframe)
-    candles = state_svc.get_candles_list(state, timeframe) if state else []
-    if not candles and state and state.rolling_candles_5m:
-        candles = state.rolling_candles_5m
-    elif not candles and state and state.rolling_candles_1m:
-        candles = state.rolling_candles_1m
+    state = state_svc.ensure_instrument_state(inst.canonical_symbol, timeframe=timeframe, force_refresh=force_refresh)
+    candles = state_svc.get_candles_snapshot(state, timeframe) if state else []
 
     t_ingest = time.perf_counter()
 
@@ -841,16 +941,21 @@ def run_live_intelligence_pipeline(
     bar_jumps = np.abs(np.diff(closes_arr) / np.maximum(1e-8, closes_arr[:-1])) if len(closes_arr) > 1 else np.array([0.0])
     no_abnormal_gap = bool(np.max(bar_jumps) < 0.48)
     volume_valid = bool(np.all(vols_arr >= 0))
-    timestamp_current = not state.is_stale or not state.session_open
+    timestamp_current = not state.is_stale and state.feed_state != FeedState.STALE.value
 
     state_src = getattr(state, "source_state", None)
-    if state.is_stale:
+    feed_st_val = getattr(state, "feed_state", FeedState.UNAVAILABLE.value)
+    if state.is_stale or feed_st_val == FeedState.STALE.value:
         source_state_val = DataSourceState.STALE.value
     elif not candles or len(candles) == 0:
         source_state_val = DataSourceState.UNAVAILABLE.value
+    elif feed_st_val in (FeedState.ERROR.value, FeedState.UNAVAILABLE.value, FeedState.DISCONNECTED.value):
+        source_state_val = DataSourceState.UNAVAILABLE.value
+    elif feed_st_val == FeedState.DELAYED.value:
+        source_state_val = DataSourceState.DELAYED.value
     elif state_src == DataSourceState.REFERENCE_ONLY.value or "SCANNER" in (state.provider or "").upper():
         source_state_val = DataSourceState.REFERENCE_ONLY.value
-    elif state_src == DataSourceState.CACHED.value or any(
+    elif state_src == DataSourceState.CACHED.value or feed_st_val == FeedState.CACHED.value or any(
         (c.get("source_provider") if isinstance(c, dict) else getattr(c, "source_provider", "")) in (
             "CACHE_NSE", "CACHE_BSE", "GROWW_NSE_HISTORICAL_FALLBACK", "GROWW_BSE_HISTORICAL_FALLBACK"
         )
@@ -860,10 +965,18 @@ def run_live_intelligence_pipeline(
     else:
         source_state_val = DataSourceState.LIVE_VERIFIED.value
 
+    timestamp_valid = bool(getattr(state, "timestamp_valid", True))
+    skew_sec = float(getattr(state, "clock_skew_seconds", 0.0))
+    ts_invalid_reason = getattr(state, "timestamp_invalid_reason", None)
+
+    feed_healthy = feed_st_val not in (FeedState.ERROR.value, FeedState.DISCONNECTED.value, FeedState.UNAVAILABLE.value)
     data_quality_report = {
         "source_state": source_state_val,
+        "feed_state": feed_st_val,
         "data_available": True,
         "timestamp_current": timestamp_current,
+        "timestamp_valid": timestamp_valid,
+        "clock_skew_seconds": skew_sec,
         "candles_complete": candles_complete,
         "no_duplicate": no_duplicate,
         "no_abnormal_gap": no_abnormal_gap,
@@ -871,11 +984,22 @@ def run_live_intelligence_pipeline(
         "market_session_valid": True,
         "historical_data_sufficient": len(candles) >= 20,
         "features_complete": True,
-        "passed": bool(candles_complete and no_duplicate and no_abnormal_gap and volume_valid and timestamp_current),
+        "passed": bool(candles_complete and no_duplicate and no_abnormal_gap and volume_valid and timestamp_current and timestamp_valid and feed_healthy),
     }
 
     if not data_quality_report["passed"]:
-        dq_status = "DATA_QUALITY_FAILURE"
+        if not timestamp_valid:
+            dq_status = "INVALID_CLOCK_SKEW"
+            human_msg = f"Market data timestamp invalid: {ts_invalid_reason or 'Clock skew exceeds 5.0s tolerance'}"
+        elif not feed_healthy:
+            dq_status = f"MARKET_DATA_{feed_st_val}"
+            human_msg = f"Market data feed is {feed_st_val.lower()}; trading intelligence paused"
+        elif not timestamp_current:
+            dq_status = "DATA_STALE"
+            human_msg = f"Market data feed is stale ({state.data_age_seconds:.1f}s old); waiting for fresh update"
+        else:
+            dq_status = "DATA_QUALITY_FAILURE"
+            human_msg = "Data quality check detected incomplete or abnormal market bars; waiting for clean data"
         price = state.last_price
         decision = FinalSignalDecision(
             symbol=inst.canonical_symbol,
@@ -891,7 +1015,7 @@ def run_live_intelligence_pipeline(
             regime_code=dq_status,
             status=dq_status,
             reasons=[f"{dq_status}: Failed pre-prediction data quality gate ({data_quality_report})"],
-            human_reasons=["Data quality check detected incomplete or abnormal market bars; waiting for clean data"],
+            human_reasons=[human_msg],
             evidence={"data_quality": data_quality_report},
         )
         fc = ProbabilisticForecastingEngine().forecast_horizon(
@@ -937,14 +1061,20 @@ def run_live_intelligence_pipeline(
     # Stage 5: Feature Engineering + Candlestick Pattern Scanning
     bar_sig = f"{len(candles)}_{candles[-1].get('timestamp', '')}_{round(price, 4)}"
     base_sig = f"{len(candles)}_{candles[-1].get('timestamp', '')}"
-    cached_state = _PIPELINE_STATE_CACHE.get((inst.canonical_symbol, timeframe))
+    with _PIPELINE_CACHE_LOCK:
+        cached_state = _PIPELINE_STATE_CACHE.get((inst.canonical_symbol, timeframe))
     if cached_state is not None and cached_state[0] == bar_sig:
-        _, _, classified_df, latest_row, regime, pattern_consensus, feature_snapshot, atr = cached_state
+        _, _, cached_df, latest_row, regime, cached_pat, cached_feat, atr = cached_state
+        classified_df = cached_df.copy()
+        pattern_consensus = dict(cached_pat) if cached_pat else {}
+        feature_snapshot = dict(cached_feat) if cached_feat else None
         state.atr_14 = round(atr, 6)
         t_feat = time.perf_counter()
     elif cached_state is not None and cached_state[1] == base_sig and len(cached_state[2]) >= 2:
         # Ultra-low-latency incremental update for dynamic price ticks on the active candle
-        _, _, base_classified_df, _, prev_regime, pattern_consensus, _, prev_atr = cached_state
+        _, _, base_cached_df, _, prev_regime, cached_pat, _, prev_atr = cached_state
+        base_classified_df = base_cached_df.copy()
+        pattern_consensus = dict(cached_pat) if cached_pat else {}
         penultimate_row = base_classified_df.iloc[-2]
         open_price = float(df.loc[df.index[-1], "open"])
         high_price = float(df.loc[df.index[-1], "high"])
@@ -1008,12 +1138,15 @@ def run_live_intelligence_pipeline(
             "breakdown_20": int(latest_row.get("breakdown_20", 0)),
         }
 
-        _PIPELINE_STATE_CACHE[(inst.canonical_symbol, timeframe)] = (
-            bar_sig, base_sig, classified_df, latest_row, regime, pattern_consensus, feature_snapshot, atr
-        )
+        with _PIPELINE_CACHE_LOCK:
+            _PIPELINE_STATE_CACHE[(inst.canonical_symbol, timeframe)] = (
+                bar_sig, base_sig, classified_df.copy(), latest_row, regime, dict(pattern_consensus), dict(feature_snapshot), atr
+            )
     elif cached_state is not None and len(cached_state[2]) >= 20:
         # Ultra-low-latency incremental update for candle boundary rollover (candle N-1 finalized, candle N opens)
-        _, _, prev_classified_df, _, prev_regime, pattern_consensus, _, prev_atr = cached_state
+        _, _, prev_cached_df, _, prev_regime, cached_pat, _, prev_atr = cached_state
+        prev_classified_df = prev_cached_df.copy()
+        pattern_consensus = dict(cached_pat) if cached_pat else {}
         penultimate_row = prev_classified_df.iloc[-1]
         open_price = float(df.loc[df.index[-1], "open"])
         high_price = float(df.loc[df.index[-1], "high"])
@@ -1081,9 +1214,10 @@ def run_live_intelligence_pipeline(
             "breakdown_20": int(latest_row.get("breakdown_20", 0)),
         }
 
-        _PIPELINE_STATE_CACHE[(inst.canonical_symbol, timeframe)] = (
-            bar_sig, base_sig, classified_df, latest_row, regime, pattern_consensus, feature_snapshot, atr
-        )
+        with _PIPELINE_CACHE_LOCK:
+            _PIPELINE_STATE_CACHE[(inst.canonical_symbol, timeframe)] = (
+                bar_sig, base_sig, classified_df.copy(), latest_row, regime, dict(pattern_consensus), dict(feature_snapshot), atr
+            )
     else:
         feat_pipeline = FeaturePipeline()
         feat_df = feat_pipeline.compute_all_features(df)
@@ -1148,9 +1282,10 @@ def run_live_intelligence_pipeline(
             "breakdown_20": int(latest_row.get("breakdown_20", 0)),
         }
 
-        _PIPELINE_STATE_CACHE[(inst.canonical_symbol, timeframe)] = (
-            bar_sig, base_sig, classified_df, latest_row, regime, pattern_consensus, feature_snapshot, atr
-        )
+        with _PIPELINE_CACHE_LOCK:
+            _PIPELINE_STATE_CACHE[(inst.canonical_symbol, timeframe)] = (
+                bar_sig, base_sig, classified_df.copy(), latest_row, regime, dict(pattern_consensus), dict(feature_snapshot), atr
+            )
 
     # Stage 8: Hierarchical Model Strategy & Zero-Lookahead ML Inference (Section 13)
     # Hierarchy: INSTRUMENT_SPECIFIC (>=120 bars) -> REGIME_SPECIFIC (>=60 bars) -> SECTOR_SPECIFIC -> EXCHANGE_SPECIFIC -> GLOBAL_BASELINE
@@ -1177,7 +1312,8 @@ def run_live_intelligence_pipeline(
         ml_fwd_bars = min(ml_h_map.get(str(horizon).lower(), 5), max(2, len(classified_df) // 6))
         cache_key = (inst.canonical_symbol, f"{timeframe}_{horizon}")
         bar_sig = f"{len(classified_df)}_{classified_df.iloc[-2].get('timestamp', '')}"
-        cached = _ML_PREDICTOR_CACHE.get(cache_key)
+        with _PIPELINE_CACHE_LOCK:
+            cached = _ML_PREDICTOR_CACHE.get(cache_key)
         predictor: LightGBMPredictor | None = None
 
         # Priority 1: Check active champion model from ContinuousLearningController
@@ -1190,51 +1326,15 @@ def run_live_intelligence_pipeline(
         except Exception:
             pass
 
-        # Priority 2: Use cached online model or fit localized fallback
-        if predictor is None:
-            if cached and (cached[0] == bar_sig or getattr(cached[1], "is_fitted", False)):
-                predictor = cached[1]
-            else:
-                try:
-                    # Zero-lookahead target construction on bars [15 : -ml_fwd_bars] (strictly <= T - ml_fwd_bars)
-                    fwd_ret = classified_df["close"].shift(-ml_fwd_bars) / classified_df["close"] - 1.0
-                    atr_pct_s = (classified_df["atr_14"] / classified_df["close"]).fillna(0.005)
-                    thresh_s = np.maximum(0.0005, 0.25 * atr_pct_s)
-                    labels = np.where(fwd_ret > thresh_s, 2, np.where(fwd_ret < -thresh_s, 0, 1))
-
-                    train_slice = classified_df.iloc[15:-ml_fwd_bars]
-                    y_train = labels[15:-ml_fwd_bars]
-                    valid_fwd = fwd_ret.iloc[15:-ml_fwd_bars].dropna().values
-
-                    # Adaptive quantile fallback if fixed ATR threshold yielded fewer than 3 classes
-                    if len(np.unique(y_train)) < 3 and len(valid_fwd) >= 15 and np.std(valid_fwd) > 1e-8:
-                        q_low, q_high = np.quantile(valid_fwd, [0.33, 0.67])
-                        if q_high > q_low:
-                            y_train = np.where(
-                                fwd_ret.iloc[15:-ml_fwd_bars] > q_high,
-                                2,
-                                np.where(fwd_ret.iloc[15:-ml_fwd_bars] < q_low, 0, 1),
-                            )
-
-                    if len(train_slice) >= 15 and len(np.unique(y_train)) >= 2:
-                        predictor = LightGBMPredictor(
-                            model_id=selected_model_id,
-                            n_estimators=40,
-                            max_depth=3,
-                            num_leaves=7,
-                            min_child_samples=max(5, min(15, len(train_slice) // 6)),
-                        )
-                        predictor.fit(train_slice, y_train)
-                        if predictor.is_fitted:
-                            _ML_PREDICTOR_CACHE[cache_key] = (bar_sig, predictor)
-                except Exception as exc:
-                    logger.warning("Online ML predictor training skipped", symbol=inst.canonical_symbol, error=str(exc))
-
-        if predictor and predictor.is_fitted:
+        # FAIL-CLOSED: If approved champion model is unavailable, fail closed to None.
+        # Undocumented on-the-fly local fitting fallback is strictly disallowed.
+        if predictor is not None and predictor.is_fitted:
             ml_pred = predictor.predict(classified_df.iloc[[-1]])[0]
             ml_pred.horizon_bars = ml_fwd_bars
             ml_pred.metadata["model_id"] = predictor.metadata.model_id
             ml_pred.metadata["model_version"] = predictor.metadata.version
+        else:
+            ml_pred = None
 
     # Stage 9: Technical Setup Evaluation
     tech_gen = TechnicalSignalGenerator()
@@ -1284,6 +1384,54 @@ def run_live_intelligence_pipeline(
         mtf_context=state.mtf_context,
         horizon=horizon,
     )
+
+    # Capture pre-session analytical outlook before session/feed execution suppression
+    decision.evidence["analytical_outlook"] = {
+        "raw_action": decision.action.value if hasattr(decision.action, "value") else str(decision.action),
+        "confidence": float(getattr(decision, "confidence", 0.0) or 0.0),
+        "buy_probability": float(getattr(decision, "buy_probability", 0.0) or 0.0),
+        "sell_probability": float(getattr(decision, "sell_probability", 0.0) or 0.0),
+        "no_trade_probability": float(getattr(decision, "no_trade_probability", 1.0) or 1.0),
+    }
+
+    # Stage 10.1: Market Session & Feed Freshness Enforcement on Fused Decision
+    feed_st_str = getattr(state, "feed_state", "")
+    if hasattr(feed_st_str, "value"):
+        feed_st_str = feed_st_str.value
+    feed_st_str = str(feed_st_str)
+
+    if not state.session_open:
+        decision.action = SignalAction.NO_TRADE
+        decision.confidence = 0.0
+        decision.buy_probability = 0.0
+        decision.sell_probability = 0.0
+        decision.no_trade_probability = 1.0
+        decision.status = "MARKET_CLOSED"
+        decision.reasons.insert(0, "MARKET_CLOSED: Trading session is closed; active trade execution paused")
+    elif feed_st_str in (FeedState.DISCONNECTED.value, FeedState.ERROR.value, FeedState.UNAVAILABLE.value):
+        decision.action = SignalAction.NO_TRADE
+        decision.confidence = 0.0
+        decision.buy_probability = 0.0
+        decision.sell_probability = 0.0
+        decision.no_trade_probability = 1.0
+        decision.status = f"FEED_{feed_st_str}"
+        decision.reasons.insert(0, f"FEED_{feed_st_str}: Market data feed is {feed_st_str}; active trade signals paused")
+    elif feed_st_str == FeedState.DELAYED.value:
+        decision.action = SignalAction.NO_TRADE
+        decision.confidence = 0.0
+        decision.buy_probability = 0.0
+        decision.sell_probability = 0.0
+        decision.no_trade_probability = 1.0
+        decision.status = "FEED_DELAYED"
+        decision.reasons.insert(0, "FEED_DELAYED: Data is delayed by exchange/provider; active trade signals paused")
+    elif state.is_stale or feed_st_str == FeedState.STALE.value:
+        decision.action = SignalAction.NO_TRADE
+        decision.confidence = 0.0
+        decision.buy_probability = 0.0
+        decision.sell_probability = 0.0
+        decision.no_trade_probability = 1.0
+        decision.status = "DATA_STALE"
+        decision.reasons.insert(0, f"DATA_STALE: Feed age ({state.data_age_seconds:.1f}s) exceeded limit; active trade signals paused")
 
     # Stage 11: Multi-Horizon Probabilistic Forecast
     forecast_engine = ProbabilisticForecastingEngine()
@@ -1362,6 +1510,16 @@ def run_live_intelligence_pipeline(
         "data_age_seconds": round(state.data_age_seconds, 2),
         "candle_count": len(candles),
     }
+
+    if inst.market.value == "QUOTEX":
+        decision.status = "IMPORTED_HISTORICAL_ANALYSIS"
+        decision.evidence["quotex_imported_only"] = True
+        decision.evidence["execution_prohibited"] = True
+        decision.evidence["data_provenance_label"] = "IMPORTED_HISTORICAL_CSV_JSON"
+        if hasattr(decision, "reasons") and isinstance(decision.reasons, list):
+            decision.reasons.append(
+                "QUOTEX IMPORTED ANALYSIS ONLY: Computed strictly from imported CSV/JSON bars; direct feed unavailable & execution permanently prohibited."
+            )
 
     return {
         "status": "OK",

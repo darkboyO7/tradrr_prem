@@ -5,6 +5,7 @@ governance validation, and model promotion cycle.
 """
 
 import argparse
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -16,45 +17,65 @@ from models.ml_classifier import LightGBMPredictor
 logger = get_logger("learning_runner")
 
 
-def generate_market_data(count: int = 300, base_price: float = 65000.0) -> pd.DataFrame:
-    """Generate chronological synthetic OHLCV candle series for training & OOS testing."""
-    t_start = pd.Timestamp.now(tz="UTC") - pd.Timedelta(minutes=count)
-    timestamps = [t_start + pd.Timedelta(minutes=i) for i in range(count)]
+def load_historical_market_data(csv_path: str | Path, minimum_rows: int = 100) -> pd.DataFrame:
+    """Load and validate a user-supplied chronological OHLCV dataset without fetching data."""
+    source_path = Path(csv_path).expanduser()
+    if not source_path.is_file():
+        raise FileNotFoundError(f"Historical OHLCV CSV does not exist: {source_path}")
+    frame = pd.read_csv(source_path)
+    frame.columns = [str(column).strip().lower() for column in frame.columns]
+    if frame.columns.has_duplicates:
+        raise ValueError("Historical OHLCV CSV cannot contain duplicate column names.")
+    required = ("timestamp", "open", "high", "low", "close", "volume")
+    missing = [column for column in required if column not in frame.columns]
+    if missing:
+        raise ValueError(f"Historical OHLCV CSV is missing required columns: {', '.join(missing)}")
+    if len(frame) < minimum_rows:
+        raise ValueError(f"Historical OHLCV CSV requires at least {minimum_rows} rows.")
 
-    # Generate synthetic price path with autocorrelation and regimes
-    np.random.seed(42)
-    returns = np.random.normal(0.0002, 0.004, count)
-    prices = base_price * np.exp(np.cumsum(returns))
-
-    opens = prices * (1.0 + np.random.normal(0, 0.001, count))
-    closes = prices
-    highs = np.maximum(opens, closes) * (1.0 + np.abs(np.random.normal(0, 0.002, count)))
-    lows = np.minimum(opens, closes) * (1.0 - np.abs(np.random.normal(0, 0.002, count)))
-    volumes = np.random.uniform(10.0, 50.0, count)
-
-    df = pd.DataFrame({
-        "timestamp": timestamps,
-        "open": opens,
-        "high": highs,
-        "low": lows,
-        "close": closes,
-        "volume": volumes,
-    })
-    return df
+    timestamps = pd.to_datetime(frame["timestamp"], utc=True, errors="coerce")
+    if timestamps.isna().any() or not timestamps.is_monotonic_increasing or timestamps.has_duplicates:
+        raise ValueError("Historical timestamps must be valid, unique, and strictly increasing.")
+    frame["timestamp"] = timestamps
+    for column in ("open", "high", "low", "close", "volume"):
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+        if not np.isfinite(frame[column].to_numpy(dtype=float)).all():
+            raise ValueError(f"Historical OHLCV column '{column}' contains non-finite values.")
+    if (frame[["open", "high", "low", "close"]] <= 0.0).any().any():
+        raise ValueError("Historical OHLC prices must be positive.")
+    if (frame["volume"] < 0.0).any():
+        raise ValueError("Historical volume cannot be negative.")
+    if (
+        (frame["high"] < frame["low"]).any()
+        or ((frame["open"] < frame["low"]) | (frame["open"] > frame["high"])).any()
+        or ((frame["close"] < frame["low"]) | (frame["close"] > frame["high"])).any()
+    ):
+        raise ValueError("Historical OHLC values contain invalid candle ranges.")
+    return frame
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Trading Intelligence Platform - Continuous Learning Daemon")
+    parser = argparse.ArgumentParser(description="Trading Intelligence Platform - Gated Learning Research Runner")
     parser.add_argument("--symbol", type=str, default="BTC-USD", help="Target symbol")
-    parser.add_argument("--candles", type=int, default=300, help="Number of historical candles to analyze")
+    parser.add_argument("--data-csv", type=Path, help="User-supplied chronological OHLCV CSV")
+    parser.add_argument("--enable-learning", action="store_true", help="Explicitly allow a learning cycle")
+    parser.add_argument("--candles", type=int, default=300, help="Maximum trailing historical candles to analyze")
     parser.add_argument("--force", action="store_true", help="Force model retraining regardless of degradation status")
     args = parser.parse_args()
 
     setup_logging(level="INFO")
+    if not args.enable_learning:
+        print("Continuous learning is disabled. Pass --enable-learning and --data-csv to opt in.")
+        return
+    if args.data_csv is None:
+        parser.error("--data-csv is required when --enable-learning is supplied.")
+    if args.candles < 100:
+        parser.error("--candles must be at least 100 for chronological training and OOS evaluation.")
+
     logger.info("Initializing Autonomous Continuous Learning Cycle...", symbol=args.symbol, candles=args.candles)
 
-    # 1. Generate / load historical candles
-    df = generate_market_data(count=args.candles)
+    # Only authentic, user-supplied historical data is accepted; no synthetic fallback.
+    df = load_historical_market_data(args.data_csv).tail(args.candles).reset_index(drop=True)
 
     # 2. Coordinator
     coordinator = ContinuousLearningCoordinator()
@@ -71,7 +92,7 @@ def main() -> None:
     # 4. Execute Governance Cycle
     result = coordinator.execute_governance_cycle(
         historical_candles_df=df,
-        force_retrain=args.force or True,
+        force_retrain=args.force,
     )
 
     print("\n" + "=" * 65)

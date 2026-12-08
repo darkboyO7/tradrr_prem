@@ -11,8 +11,13 @@ from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 import joblib
 import numpy as np
@@ -24,10 +29,12 @@ from data.ingestion.bse import BSEDataProvider
 from features.pipeline import FeaturePipeline
 from learning.accuracy_evaluator import (
     AccuracyAcceptanceState,
+    INDIAN_EQUITY_TRANSACTION_COST_BPS,
     InstitutionalModelEvaluator,
     InstitutionalWalkForwardEvaluator,
     ModelAccuracyEvaluationReport,
     WalkForwardAccuracyReport,
+    persistence_class_predictions,
 )
 from models.ml_classifier import (
     CLASS_BUY,
@@ -60,8 +67,8 @@ def load_multi_instrument_candles(
     limit_per_sym: int = 240,
 ) -> dict[str, pd.DataFrame]:
     """Retrieve authentic historical candles across target instruments."""
-    nse = NSEDataProvider()
-    bse = BSEDataProvider()
+    nse = NSEDataProvider(persist_history_cache=False)
+    bse = BSEDataProvider(persist_history_cache=False)
     datasets: dict[str, pd.DataFrame] = {}
 
     for sym in symbols:
@@ -99,12 +106,18 @@ def build_labeled_features(
     return_threshold: float = 0.0015,
     use_atr_deadband: bool = False,
     atr_multiplier: float = 0.25,
-) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
+    include_metadata: bool = False,
+) -> (
+    tuple[pd.DataFrame, np.ndarray, np.ndarray]
+    | tuple[pd.DataFrame, np.ndarray, np.ndarray, np.ndarray, pd.DatetimeIndex]
+):
     """Compute features and forward 3-class target labels (0=SELL, 1=NEUTRAL, 2=BUY)."""
     pipe = FeaturePipeline()
     all_X_rows: list[pd.DataFrame] = []
     all_y_labels: list[np.ndarray] = []
     all_fwd_returns: list[np.ndarray] = []
+    all_series_ids: list[np.ndarray] = []
+    all_timestamps: list[pd.DatetimeIndex] = []
 
     for sym, raw_df in datasets.items():
         if len(raw_df) <= lookahead_bars + 15:
@@ -151,15 +164,67 @@ def build_labeled_features(
         all_X_rows.append(X_sub)
         all_y_labels.append(y_sub)
         all_fwd_returns.append(ret_sub)
+        if include_metadata:
+            if "timestamp" not in raw_df.columns:
+                raise ValueError(f"Timestamp metadata is required for chronological evaluation ({sym}).")
+            timestamps = pd.to_datetime(raw_df.loc[valid_mask, "timestamp"], utc=True, errors="coerce")
+            if timestamps.isna().any():
+                raise ValueError(f"Invalid timestamps prevent chronological evaluation ({sym}).")
+            all_series_ids.append(np.full(len(X_sub), sym, dtype=object))
+            all_timestamps.append(pd.DatetimeIndex(timestamps))
 
     if not all_X_rows:
-        return pd.DataFrame(), np.array([]), np.array([])
+        empty_result = (pd.DataFrame(), np.array([]), np.array([]))
+        if include_metadata:
+            return (*empty_result, np.array([], dtype=object), pd.DatetimeIndex([]))
+        return empty_result
 
     X_total = pd.concat(all_X_rows, ignore_index=True).fillna(0.0)
     y_total = np.concatenate(all_y_labels)
     ret_total = np.concatenate(all_fwd_returns)
 
+    if include_metadata:
+        series_ids = np.concatenate(all_series_ids)
+        timestamps_total = pd.DatetimeIndex(np.concatenate([ts.to_numpy() for ts in all_timestamps]))
+        chronological_order = np.argsort(timestamps_total.asi8, kind="stable")
+        X_total = X_total.iloc[chronological_order].reset_index(drop=True)
+        y_total = y_total[chronological_order]
+        ret_total = ret_total[chronological_order]
+        series_ids = series_ids[chronological_order]
+        timestamps_total = timestamps_total.take(chronological_order)
+        return X_total, y_total, ret_total, series_ids, timestamps_total
+
     return X_total, y_total, ret_total
+
+
+def chronological_purged_split(
+    timestamps: pd.DatetimeIndex | np.ndarray,
+    train_ratio: float,
+    embargo_bars: int,
+    lookahead_bars: int = 3,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Split complete timestamps across every instrument and embargo whole time steps."""
+    parsed = pd.to_datetime(pd.Series(timestamps), utc=True, errors="coerce")
+    if parsed.empty or parsed.isna().any():
+        raise ValueError("A valid timestamp is required for every observation in a chronological split.")
+    if not 0.0 < train_ratio < 1.0:
+        raise ValueError("Train ratio must be strictly between zero and one.")
+    if embargo_bars < lookahead_bars:
+        raise ValueError("Chronological split embargo must be at least as long as the forecast lookahead.")
+
+    unique_times = pd.DatetimeIndex(parsed.unique()).sort_values()
+    split_index = int(len(unique_times) * train_ratio)
+    split_index = max(1, min(split_index, len(unique_times) - embargo_bars - 1))
+    oos_start_index = split_index + embargo_bars
+    if len(unique_times) < 2 or oos_start_index >= len(unique_times):
+        raise ValueError("Insufficient distinct timestamps for the requested purged split.")
+
+    values = pd.DatetimeIndex(parsed)
+    train_indices = np.flatnonzero(values < unique_times[split_index])
+    oos_indices = np.flatnonzero(values >= unique_times[oos_start_index])
+    if train_indices.size == 0 or oos_indices.size == 0:
+        raise ValueError("Chronological split produced an empty training or out-of-sample partition.")
+    return train_indices, oos_indices
 
 
 def compute_multiclass_brier(probas: np.ndarray, y_true: np.ndarray) -> float:
@@ -176,6 +241,11 @@ def compute_multiclass_brier(probas: np.ndarray, y_true: np.ndarray) -> float:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Institutional 3-Class LightGBM Training Engine")
+    parser.add_argument(
+        "--enable-training",
+        action="store_true",
+        help="Explicitly allow model fitting and writing a candidate into models_store",
+    )
     parser.add_argument(
         "--symbols",
         type=str,
@@ -211,6 +281,10 @@ def main() -> None:
     parser.add_argument("--embargo-bars", type=int, default=3, help="Purged embargo gap bars")
     parser.add_argument("--model-id", type=str, default="lgbm_multiclass_candidate", help="Model identifier")
     args = parser.parse_args()
+    if not args.enable_training:
+        parser.error("Model training is disabled by default; pass --enable-training to opt in.")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", args.model_id):
+        parser.error("--model-id must be a simple identifier of 1-64 letters, digits, dots, underscores, or hyphens.")
 
     setup_logging(level="INFO")
 
@@ -236,12 +310,13 @@ def main() -> None:
         sys.exit(1)
 
     # 2. Extract features & 3-class target labels
-    X, y, fwd_returns = build_labeled_features(
+    X, y, fwd_returns, series_ids, timestamps = build_labeled_features(
         datasets,
         lookahead_bars=args.lookahead,
         return_threshold=args.threshold,
         use_atr_deadband=args.use_atr_deadband,
         atr_multiplier=args.atr_multiplier,
+        include_metadata=True,
     )
 
     n_samples = len(X)
@@ -261,20 +336,36 @@ def main() -> None:
         sys.exit(1)
 
     # 3. Chronological Purged Split with Embargo
-    split_idx = int(n_samples * args.train_ratio)
-    oos_start = min(n_samples - 4, split_idx + args.embargo_bars)
+    train_indices, oos_indices = chronological_purged_split(
+        timestamps=timestamps,
+        train_ratio=args.train_ratio,
+        embargo_bars=args.embargo_bars,
+        lookahead_bars=args.lookahead,
+    )
+    X_train = X.iloc[train_indices].copy()
+    y_train = y[train_indices]
 
-    X_train = X.iloc[:split_idx].copy()
-    y_train = y[:split_idx]
+    X_oos = X.iloc[oos_indices].copy()
+    y_oos = y[oos_indices]
+    ret_oos = fwd_returns[oos_indices]
+    timestamps_oos = timestamps.take(oos_indices)
+    train_metadata = pd.DataFrame({
+        "timestamp": timestamps.take(train_indices),
+        "instrument": series_ids[train_indices],
+    })
+    oos_metadata = pd.DataFrame({
+        "timestamp": timestamps_oos,
+        "instrument": series_ids[oos_indices],
+    })
 
-    X_oos = X.iloc[oos_start:].copy()
-    y_oos = y[oos_start:]
-    ret_oos = fwd_returns[oos_start:]
-
-    print(f"\nPartitions: Train={len(X_train)} bars, Embargo={oos_start - split_idx} bars, OOS={len(X_oos)} bars.")
+    embargoed_rows = n_samples - len(train_indices) - len(oos_indices)
+    print(
+        f"\nPartitions: Train={len(X_train)} observations, Embargo={embargoed_rows} observations "
+        f"across {args.embargo_bars} whole timestamps, OOS={len(X_oos)} observations."
+    )
 
     # 4. Train LightGBMPredictor with strict multiclass contract
-    ver_str = f"v{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}"
+    ver_str = f"v{datetime.now(UTC).strftime('%Y%m%d_%H%M%S_%f')}"
     candidate = LightGBMPredictor(
         model_id=args.model_id,
         version=ver_str,
@@ -309,11 +400,25 @@ def main() -> None:
         y_true=y_oos,
         probas=oos_probas,
         fwd_returns=ret_oos,
+        timestamps=timestamps_oos,
+        training_labels=y_train,
+        persistence_predictions=(
+            persistence_class_predictions(X_oos["return_1"].to_numpy(), args.threshold)
+            if not args.use_atr_deadband and "return_1" in X_oos.columns else None
+        ),
+        train_df=train_metadata,
+        oos_df=oos_metadata,
+        transaction_cost_bps=INDIAN_EQUITY_TRANSACTION_COST_BPS,
+        regime_values=X_oos["adx_14"].to_numpy() if "adx_14" in X_oos.columns else None,
         lookahead_bars=args.lookahead,
         embargo_bars=args.embargo_bars,
         forecast_horizon_label=f"{args.lookahead * 5}m",
         target_description=f"Forward {args.lookahead}-Bar Return 3-Class Target [0=SELL, 1=NEUTRAL, 2=BUY]",
     )
+    if args.use_atr_deadband:
+        eval_report.baseline_comparisons["persistence"] = {"status": "NOT_COMPUTED_ATR_ADAPTIVE_LABELS"}
+    elif "return_1" not in X_oos.columns:
+        eval_report.baseline_comparisons["persistence"] = {"status": "MISSING_RETURN_1_FEATURE"}
 
     print("\n" + "=" * 76)
     print("  INSTITUTIONAL OUT-OF-SAMPLE ACCURACY AUDIT (Section 8)")
@@ -325,13 +430,35 @@ def main() -> None:
         f"Wilson 95% Score CI:    [{eval_report.wilson_ci_lower_pct:.2f}%, {eval_report.wilson_ci_upper_pct:.2f}%] (Lower bound must >= 95.0%)"
     )
     print(f"Multiclass Brier Score: {eval_report.brier_score:.4f} (Uniform Baseline: 0.6667)")
+    print(f"Multiclass Log Loss:    {eval_report.log_loss if eval_report.log_loss is not None else 'unavailable'}")
+    print(f"Baseline Diagnostics:  {json.dumps(eval_report.baseline_comparisons, sort_keys=True)}")
     print(f"Expected Calib. Error:  {eval_report.expected_calibration_error:.4f}")
+    print(
+        "Calibration Policy Gate: "
+        f"{eval_report.calibration_policy_gate_status} "
+        f"(monotonicity={eval_report.confidence_accuracy_monotonicity_status})"
+    )
     print(
         f"Coverage / Abstention:  Coverage={eval_report.coverage_rate_pct:.1f}%, Abstention={eval_report.abstention_rate_pct:.1f}%"
     )
     print(f"Active Signals Count:   {eval_report.active_sample_count}/{eval_report.sample_size}")
-    print(f"Active Trade Win Rate:  {eval_report.active_trade_win_rate_pct:.2f}%")
-    print(f"Active Net Expectancy:  {eval_report.active_trade_expectancy_pct:+.4f}%")
+    print(f"Active Gross Win Rate (before transaction costs): {eval_report.active_trade_win_rate_pct:.2f}%")
+    print(f"Active Gross Expectancy (before transaction costs): {eval_report.active_trade_expectancy_pct:+.4f}%")
+    if eval_report.active_trade_net_expectancy_pct is not None:
+        print(
+            f"Active Net Win Rate ({INDIAN_EQUITY_TRANSACTION_COST_BPS:.1f} bps): "
+            f"{eval_report.active_trade_net_win_rate_pct:.2f}%"
+        )
+        print(
+            f"Active Net Expectancy ({INDIAN_EQUITY_TRANSACTION_COST_BPS:.1f} bps): "
+            f"{eval_report.active_trade_net_expectancy_pct:+.4f}%"
+        )
+        if eval_report.active_trade_net_expectancy_ci_lower_pct is not None:
+            print(
+                "Net Expectancy Stationary-Bootstrap 95% CI: "
+                f"[{eval_report.active_trade_net_expectancy_ci_lower_pct:+.4f}%, "
+                f"{eval_report.active_trade_net_expectancy_ci_upper_pct:+.4f}%]"
+            )
     print("\n3x3 Confusion Matrix (Rows=True, Cols=Predicted):")
     print("              Pred: SELL   Pred: NEUTRAL   Pred: BUY")
     cm = eval_report.confusion_matrix
@@ -365,6 +492,7 @@ def main() -> None:
             lookahead_bars=args.lookahead,
             target_accuracy=0.95,
             min_sample_size=30,
+            transaction_cost_bps=INDIAN_EQUITY_TRANSACTION_COST_BPS,
         )
 
         def make_fold_candidate():
@@ -385,6 +513,8 @@ def main() -> None:
                 X=X,
                 y=y,
                 fwd_returns=fwd_returns,
+                timestamps=timestamps,
+                regime_values=X["adx_14"].to_numpy() if "adx_14" in X.columns else None,
                 model_id=args.model_id,
                 horizon_label=f"{args.lookahead * 5}m",
             )
@@ -393,11 +523,13 @@ def main() -> None:
                 r = f.eval_report
                 print(
                     f"  Fold {f.fold_index}: Train={f.train_bars:4d} bars | OOS={f.oos_bars:3d} bars | "
-                    f"Acc={r.overall_accuracy_pct:5.1f}% | WinRate={r.active_trade_win_rate_pct:5.1f}% | Exp={r.active_trade_expectancy_pct:+.4f}%"
+                    f"Acc={r.overall_accuracy_pct:5.1f}% | GrossWin={r.active_trade_win_rate_pct:5.1f}% | "
+                    f"GrossExp={r.active_trade_expectancy_pct:+.4f}% | "
+                    f"NetExp={r.active_trade_net_expectancy_pct if r.active_trade_net_expectancy_pct is not None else 'N/A'}"
                 )
             print(f"\nMean Fold Accuracy:     {wf_report.mean_fold_accuracy_pct:.2f}% (+/- {wf_report.std_fold_accuracy_pct:.2f}%)")
-            print(f"Mean Fold Win Rate:     {wf_report.mean_fold_win_rate_pct:.2f}%")
-            print(f"Mean Fold Expectancy:   {wf_report.mean_fold_expectancy_pct:+.4f}%")
+            print(f"Mean Fold Gross Win Rate (before transaction costs): {wf_report.mean_fold_win_rate_pct:.2f}%")
+            print(f"Mean Fold Gross Expectancy (before transaction costs): {wf_report.mean_fold_expectancy_pct:+.4f}%")
             print(
                 f"Aggregate OOS Acc:      {wf_report.aggregate_report.overall_accuracy_pct:.2f}% "
                 f"(Wilson 95% CI: [{wf_report.aggregate_report.wilson_ci_lower_pct:.2f}%, {wf_report.aggregate_report.wilson_ci_upper_pct:.2f}%])"
@@ -407,8 +539,8 @@ def main() -> None:
             logger.warning("Walk-forward cross-validation skipped or failed", error=str(exc))
 
     # 7. Save Candidate Model to Staging Store
-    out_dir = Path("models_store") / args.model_id / ver_str
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = PROJECT_ROOT / "models_store" / args.model_id / ver_str
+    out_dir.mkdir(parents=True, exist_ok=False)
 
     model_path = out_dir / "model.joblib"
     meta_path = out_dir / "metadata.json"
@@ -425,6 +557,7 @@ def main() -> None:
         "is_production_ready": False,  # Governed: must satisfy 60-day prospective evidence
         "multiclass_classes": candidate.fitted_classes_,
         "class_names": list(CLASS_NAMES),
+        "class_prior_probabilities": candidate.class_prior_probabilities_,
         "is_fully_supported": candidate.is_fully_supported,
         "alpha_dirichlet_smoothing": 0.15,
         "feature_names": candidate.metadata.feature_names,
@@ -438,6 +571,15 @@ def main() -> None:
             "acceptance_state": eval_report.acceptance_state.value,
             "multiclass_brier_score": eval_report.brier_score,
             "expected_calibration_error": eval_report.expected_calibration_error,
+            "transaction_cost_bps_assumed": eval_report.transaction_cost_bps_assumed,
+            "active_gross_win_rate_pct": eval_report.active_trade_win_rate_pct,
+            "active_gross_expectancy_pct": eval_report.active_trade_expectancy_pct,
+            "active_net_win_rate_pct": eval_report.active_trade_net_win_rate_pct,
+            "active_net_expectancy_pct": eval_report.active_trade_net_expectancy_pct,
+            "active_net_expectancy_ci_lower_pct": eval_report.active_trade_net_expectancy_ci_lower_pct,
+            "active_net_expectancy_ci_upper_pct": eval_report.active_trade_net_expectancy_ci_upper_pct,
+            "regime_net_metrics": eval_report.regime_net_metrics,
+            # Retained aliases for readers of older candidate metadata.
             "active_win_rate_pct": eval_report.active_trade_win_rate_pct,
             "active_expectancy_pct": eval_report.active_trade_expectancy_pct,
         },
@@ -451,6 +593,7 @@ def main() -> None:
                 "aggregate_oos_accuracy_pct": wf_report.aggregate_report.overall_accuracy_pct,
                 "aggregate_wilson_ci_lower_pct": wf_report.aggregate_report.wilson_ci_lower_pct,
                 "aggregate_wilson_ci_upper_pct": wf_report.aggregate_report.wilson_ci_upper_pct,
+                "chronology_basis": wf_report.chronology_basis,
             }
             if wf_report
             else None

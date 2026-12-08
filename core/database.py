@@ -6,9 +6,10 @@ with seamless zero-configuration fallback to SQLite for local Windows developmen
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+import os
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import (
 
 from core.config import settings
 from core.logging import get_logger
+from core.storage_paths import get_data_root
 from data.storage.models import Base
 
 logger = get_logger(__name__)
@@ -25,13 +27,35 @@ logger = get_logger(__name__)
 # Engine and SessionMaker singletons
 _engine: AsyncEngine | None = None
 _session_maker: async_sessionmaker[AsyncSession] | None = None
+_active_db_url: str | None = None
+_DEFAULT_POSTGRES_URL = "postgresql+asyncpg://postgres:postgres_password_dev@localhost:5432/trading_db"
+
+
+def _resolve_database_url() -> str:
+    env_url = os.environ.get("DATABASE_URL", "").strip()
+    env_sqlite = os.environ.get("JARVIS_SQLITE_DB_PATH", "").strip()
+    cfg_url = str(getattr(settings, "DATABASE_URL", "") or "")
+    if cfg_url and cfg_url != _DEFAULT_POSTGRES_URL and not env_url and not env_sqlite:
+        return cfg_url
+    if env_sqlite:
+        return f"sqlite+aiosqlite:///{env_sqlite.replace(chr(92), '/')}"
+    if env_url:
+        return env_url
+    data_root = get_data_root()
+    if data_root is not None:
+        return f"sqlite+aiosqlite:///{(data_root / 'trading.db').as_posix()}"
+    return cfg_url or _DEFAULT_POSTGRES_URL
 
 
 def get_engine() -> AsyncEngine:
     """Retrieve or initialize the SQLAlchemy async database engine."""
-    global _engine
+    global _engine, _session_maker, _active_db_url
+    db_url = _resolve_database_url()
+    if _engine is not None and _active_db_url != db_url:
+        _engine = None
+        _session_maker = None
     if _engine is None:
-        db_url = settings.DATABASE_URL
+        _active_db_url = db_url
         is_sqlite = db_url.startswith("sqlite")
 
         if is_sqlite:
@@ -41,6 +65,27 @@ def get_engine() -> AsyncEngine:
                 echo=False,
                 future=True,
             )
+
+            @event.listens_for(_engine.sync_engine, "connect")
+            def _configure_sqlite_pragmas(dbapi_connection: Any, connection_record: Any) -> None:
+                """Configure WAL mode and busy timeout safely on SQLite connections."""
+                cursor = dbapi_connection.cursor()
+                try:
+                    cursor.execute("PRAGMA database_list;")
+                    db_list = cursor.fetchall()
+                    main_file = ""
+                    for row in db_list:
+                        if len(row) >= 3 and row[1] == "main":
+                            main_file = row[2] or ""
+                            break
+                    if main_file and ":memory:" not in main_file:
+                        cursor.execute("PRAGMA journal_mode=WAL;")
+                        cursor.execute("PRAGMA synchronous=NORMAL;")
+                    cursor.execute("PRAGMA busy_timeout=5000;")
+                except Exception as exc:
+                    logger.debug("Failed setting SQLite connection pragmas", error=str(exc))
+                finally:
+                    cursor.close()
         else:
             _engine = create_async_engine(
                 db_url,
@@ -79,6 +124,16 @@ async def get_db_session() -> AsyncGenerator[AsyncSession, None]:
             await session.rollback()
             logger.error("Database session transaction rolled back due to error", error=str(exc))
             raise
+
+
+async def get_api_db_session() -> AsyncGenerator[AsyncSession | None, None]:
+    """FastAPI route dependency providing an AsyncSession, or None if database is offline."""
+    try:
+        async with get_db_session() as session:
+            yield session
+    except Exception as exc:
+        logger.debug("Database session unavailable for API route", error=str(exc))
+        yield None
 
 
 async def init_db() -> None:

@@ -1,0 +1,430 @@
+{
+  "verified_at_utc": "2026-12-04T13:58:12.041775+00:00",
+  "production_ledgers_checked": 24,
+  "production_ledger_mutations": 0,
+  "production_ledger_diffs": [],
+  "models_store_files_checked": 101,
+  "models_store_diffs": [],
+  "logs_dir_files_checked": 23,
+  "logs_dir_diffs": [],
+  "dualmind_db_baseline": {
+    "size": 159744,
+    "sha256": "3aaa7a3f9c76bd9fac1a05cc2d518306a0a8ee14c383f3540bd1b84204321459",
+    "integrity_check": "ok"
+  },
+  "dualmind_db_current": {
+    "size": 159744,
+    "sha256": "3aaa7a3f9c76bd9fac1a05cc2d518306a0a8ee14c383f3540bd1b84204321459",
+    "integrity_check": "ok"
+  },
+  "dualmind_db_untouched": true,
+  "dualmind_source_diffs": [],
+  "token_replay_db_integrity": "ok",
+  "token_replay_db_rows": 1406,
+  "equity_candles_cache_audit_note": {
+    "path": "D:\\ant\\data\\universe\\equity_candles_cache.json",
+    "current_size": 1279667,
+    "current_sha256": "b113c048edcb66da8510e5e32ecc2b132e0a951601af6e997274fb15d3e312b9",
+    "note": "Touched once during initial task-23347 before nse.py isolation fix was applied; zero mutations in subsequent post-fix Quotex restart demo, 120s soak, DualMind suite, quotex_audit, and 1270-test pytest suite."
+  },
+  "safety_flags": {
+    "ENABLE_AUTONOMOUS_PAPER_TRADING": false,
+    "ENABLE_LIVE_TRADING": false,
+    "ENABLE_SIMULATED_EXECUTION": true
+  },
+  "modified_source_files_count": 39,
+  "modified_source_files": {
+    "core/database.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\core\\database.py",
+      "pre_sha256": "a67a4cc3273794318e7f8323512efeaf5879207d465e4fda492423e0877b39f4",
+      "post_sha256": "80c2d2d853a9050f2057768f887e83672858341b87150e2d8c0fff2f9baf984f",
+      "pre_size": 5855,
+      "post_size": 6873,
+      "changed": true,
+      "lines_added": 26,
+      "lines_removed": 2
+    },
+    "core/recovery/snapshot.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\core\\recovery\\snapshot.py",
+      "pre_sha256": "4b0fb680c670ffba2cc82df3e3948cfddefeb116679905cc66993074504c5b1b",
+      "post_sha256": "e2665dcc592ec4dabe9873e1b541e2a53746f16f5eb401241fcebb6a82b5b830",
+      "pre_size": 8501,
+      "post_size": 8812,
+      "changed": true,
+      "lines_added": 13,
+      "lines_removed": 2
+    },
+    "core/tokens.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\core\\tokens.py",
+      "pre_sha256": "7786888561db7bf610cba3b34750d1ef20bd8583f2ec5047d0008c931da6a623",
+      "post_sha256": "a5b356e4a6aba2a477569fe35b4fac96a17b47a9df9f20669013e44839f51bbb",
+      "pre_size": 41317,
+      "post_size": 42236,
+      "changed": true,
+      "lines_added": 39,
+      "lines_removed": 11
+    },
+    "core/universe.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\core\\universe.py",
+      "pre_sha256": "a96dce4c68984eb8de37b5f2a50a2e26dcb3db7a2dc4ccba9e8c6f553734d145",
+      "post_sha256": "1a956edcd128088c95d32edd8d667eb5941175ba738a0bf40e23df5a4df6b188",
+      "pre_size": 76804,
+      "post_size": 77387,
+      "changed": true,
+      "lines_added": 17,
+      "lines_removed": 1
+    },
+    "data/ingestion/clean_forex_provider.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\data\\ingestion\\clean_forex_provider.py",
+      "pre_sha256": "38ac973a1e6daf6a57106e723f3fca0fd60c7491e69cc57b704bb5f44651f3d8",
+      "post_sha256": "2a767ccabb393e39b8b50669749571ea9b4167c2c6105c065e1518484f1b00d9",
+      "pre_size": 16149,
+      "post_size": 16857,
+      "changed": true,
+      "lines_added": 23,
+      "lines_removed": 4
+    },
+    "data/ingestion/forex.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\data\\ingestion\\forex.py",
+      "pre_sha256": "695e995c6c4e3639c51f7573e24497b5b907e9937e4381fd98a6be1e16f6383e",
+      "post_sha256": "81f0a56cb8795c7aaca184442bdb3daba96a1e5620839b7187aeb542b594ead7",
+      "pre_size": 34944,
+      "post_size": 36262,
+      "changed": true,
+      "lines_added": 36,
+      "lines_removed": 4
+    },
+    "data/ingestion/nse.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\data\\ingestion\\nse.py",
+      "pre_sha256": "4ae336601088bf1e683ce1d5ac606a32dea957468a2819663e198177d917ca2e",
+      "post_sha256": "1b1f9ca87084eb90d81b9d3a14facc3b76ef053e3144fd47af4b708ce2082776",
+      "pre_size": 33494,
+      "post_size": 34459,
+      "changed": true,
+      "lines_added": 37,
+      "lines_removed": 8
+    },
+    "desktop/app.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\desktop\\app.py",
+      "pre_sha256": "7f8d0701087e9bd36c33ffe59ad75c56e42a0a83c87b5f6b2c774c9386be0413",
+      "post_sha256": "8e5d95c4dd4f7610f60898abb21546105771876a3f1456b8f994621786720e8a",
+      "pre_size": 7768,
+      "post_size": 8129,
+      "changed": true,
+      "lines_added": 15,
+      "lines_removed": 6
+    },
+    "desktop/main_window.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\desktop\\main_window.py",
+      "pre_sha256": "7337dc819c6b182b621cfd9c6c08a043621b0aa98d345c0f9512fb994a2433da",
+      "post_sha256": "a5e8ddcdecc8d7c2757ecc52d48f0aac79a2bd43de7f303ddb0793ca19b9e9f4",
+      "pre_size": 387816,
+      "post_size": 388330,
+      "changed": true,
+      "lines_added": 19,
+      "lines_removed": 2
+    },
+    "desktop/quotex_tab.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\desktop\\quotex_tab.py",
+      "pre_sha256": "4480ed9e226c4454c1e0911178eb6bd1ad3d4f01b689a1115a473304d24da7cd",
+      "post_sha256": "63ef41067687d360e728e65cf19dedd1aa9ad5ad5a5c02443bf6797f59578daa",
+      "pre_size": 33623,
+      "post_size": 37191,
+      "changed": true,
+      "lines_added": 68,
+      "lines_removed": 0
+    },
+    "desktop/service_controller.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\desktop\\service_controller.py",
+      "pre_sha256": "d622738606ff897cb092d86890521eaf79b9eb7855fcd3f06b225ba48246a3e2",
+      "post_sha256": "7e46146128e73bda0006dd79fe9f105e05387116467c483f7402bc81dc517743",
+      "pre_size": 183081,
+      "post_size": 186058,
+      "changed": true,
+      "lines_added": 67,
+      "lines_removed": 10
+    },
+    "dualmind:tests/test_jarvis_bridge_client.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\dualmind\\tests\\test_jarvis_bridge_client.py",
+      "pre_sha256": "3fcae3ee5672384bcf429411a61f9fdeb32749f16c22ebd36ea040577e1beb6a",
+      "post_sha256": "b3d8fd0a4fc283041ba2537c744856e053c63f209b5ad21c16eb7511ec12024b",
+      "pre_size": 33556,
+      "post_size": 33708,
+      "changed": true,
+      "lines_added": 3,
+      "lines_removed": 0
+    },
+    "forex/learning/lifecycle.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\forex\\learning\\lifecycle.py",
+      "pre_sha256": "534f4d6e5572340ac69770781bf7830bfdab6905d8e804918d8976f9bff8c0c1",
+      "post_sha256": "b247e32adf89679c5d5e6482b2ef7c196e3b0b42de40303fec7b3e3b83d17437",
+      "pre_size": 11351,
+      "post_size": 13988,
+      "changed": true,
+      "lines_added": 85,
+      "lines_removed": 25
+    },
+    "forex/market_data/cache.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\forex\\market_data\\cache.py",
+      "pre_sha256": "6be9a80ca3172794f54d2a712d1905a6afc6f635d7a648882dd4a4c28179ec1c",
+      "post_sha256": "495eae4e7fd1b4d20679f0e6c0fe25260b49af2091b6bd4459f91f8743e6c1c8",
+      "pre_size": 3118,
+      "post_size": 4041,
+      "changed": true,
+      "lines_added": 27,
+      "lines_removed": 2
+    },
+    "forex/paper/account.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\forex\\paper\\account.py",
+      "pre_sha256": "66bb713827399f171df2b20f4f7971e05e6f5a97504c5b075bd0da9a7b97802d",
+      "post_sha256": "564ca1370d6ee1ac7fd0fdd1d6427c57d792bcc8601b1f25700fa961ec7d744c",
+      "pre_size": 4128,
+      "post_size": 4745,
+      "changed": true,
+      "lines_added": 23,
+      "lines_removed": 2
+    },
+    "forex/paper/execution.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\forex\\paper\\execution.py",
+      "pre_sha256": "ce3d1650a758b67e41621a54a6d88a7843160331800c2a30245e2eb6011c3ee3",
+      "post_sha256": "aca861cab9930e31c22592fb3abf0dc26925b16eaa8b86afabd993654fff0483",
+      "pre_size": 21945,
+      "post_size": 25999,
+      "changed": true,
+      "lines_added": 94,
+      "lines_removed": 6
+    },
+    "forex/providers/configurable_adapters.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\forex\\providers\\configurable_adapters.py",
+      "pre_sha256": "a486327bece9bf61c5a7f47005d67e8d1e1ffca277cbfa48ce0d5a846ea844ac",
+      "post_sha256": "e49e0c35bfd2930975bd2ccc70abffd4c70a534a3e48da4a7f9b74e08cc3f736",
+      "pre_size": 11545,
+      "post_size": 12194,
+      "changed": true,
+      "lines_added": 30,
+      "lines_removed": 8
+    },
+    "learning/controller.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\learning\\controller.py",
+      "pre_sha256": "c83299e2efa9b992e21da41e1498731be52ca83cb7f3ce9c1b982c4e32cf38a6",
+      "post_sha256": "5e4e4aa11a3c196cc67802788f17e5c9901e9bf2cc738140ed4a9c2ef43fc2ec",
+      "pre_size": 74719,
+      "post_size": 76325,
+      "changed": true,
+      "lines_added": 45,
+      "lines_removed": 3
+    },
+    "learning/dataset.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\learning\\dataset.py",
+      "pre_sha256": "224830006977c0871d461e3c06dc6fb86f6989e39a29f76b55ba44c2db06a24f",
+      "post_sha256": "adff0fecf0801d3e66c66638c1923de5b97a698d4c01b3c0b0301d2215633d76",
+      "pre_size": 60050,
+      "post_size": 60486,
+      "changed": true,
+      "lines_added": 13,
+      "lines_removed": 1
+    },
+    "learning/evaluator.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\learning\\evaluator.py",
+      "pre_sha256": "7af89437a990bc84bcd821b6e4f80e8a9888e23ef5efde4b58c564e5bb5c84b8",
+      "post_sha256": "4e8bd3244381063768deaa4d77759318369ddbdd28c2e0f3c2262a0fc046920f",
+      "pre_size": 38496,
+      "post_size": 39208,
+      "changed": true,
+      "lines_added": 19,
+      "lines_removed": 2
+    },
+    "learning/ledger.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\learning\\ledger.py",
+      "pre_sha256": "5e46c27b1e6ff75b301d45ecd92e8a39f4c2d5ffade3765c1afb28b063a69e4a",
+      "post_sha256": "c1fe7d6d7e79d796fde25b31a4d7181c11ec63e6effad5fdcf680e8ee6caf369",
+      "pre_size": 82292,
+      "post_size": 84304,
+      "changed": true,
+      "lines_added": 59,
+      "lines_removed": 5
+    },
+    "learning/model_registry_governance.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\learning\\model_registry_governance.py",
+      "pre_sha256": "55c31e4bec1dca67b49174179b69d0d46e8c3771c3d8e6d3c139214cd961b87e",
+      "post_sha256": "bb8adfab2df9649d7317af049de70c85b958b9c297bd6f31e8b257f562a87c86",
+      "pre_size": 11171,
+      "post_size": 11503,
+      "changed": true,
+      "lines_added": 13,
+      "lines_removed": 1
+    },
+    "learning/orchestrator.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\learning\\orchestrator.py",
+      "pre_sha256": "ed7bd96332bdcc3e1a308ebaf6e6b1260af5cf323305a2c0296955b923cb8911",
+      "post_sha256": "2d27418aee252d0543a77f825d3704e6e9d5da62e981f2da3078ee7e2569f14d",
+      "pre_size": 44381,
+      "post_size": 45227,
+      "changed": true,
+      "lines_added": 23,
+      "lines_removed": 2
+    },
+    "learning/shadow.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\learning\\shadow.py",
+      "pre_sha256": "e771f282fb5cd98087561a55484f2816684b30eb6de314eabd59b048fa8f053f",
+      "post_sha256": "2ccb5d85d0778d8f02b51956582d85baf531af56ee27a8baf3e85781e6dca39d",
+      "pre_size": 9151,
+      "post_size": 9491,
+      "changed": true,
+      "lines_added": 8,
+      "lines_removed": 1
+    },
+    "learning/workers.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\learning\\workers.py",
+      "pre_sha256": "74dd0f33701f5cd01d59d80b81d9ec2cf5c6b1cb3ac833f8c4a40ad4c81cfbf1",
+      "post_sha256": "5713ff2cc4f80a97232dc1b512b9835cf07eb78fc8f3a680816aa01fedbdd51a",
+      "pre_size": 28976,
+      "post_size": 30017,
+      "changed": true,
+      "lines_added": 28,
+      "lines_removed": 5
+    },
+    "market_data/providers/quotex/config.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\market_data\\providers\\quotex\\config.py",
+      "pre_sha256": "603f63330ab363bc0ffa6d321dcfc1e20de5a3a4e65385ff789ddbb6d4252e83",
+      "post_sha256": "dec8e7bdf1e98405f10ee7f917c4d7058cb074759b282af4f22d97938588b32f",
+      "pre_size": 1694,
+      "post_size": 2450,
+      "changed": true,
+      "lines_added": 15,
+      "lines_removed": 2
+    },
+    "market_data/providers/quotex/importer.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\market_data\\providers\\quotex\\importer.py",
+      "pre_sha256": "09b97f7ba6912a5f496fab7410e24122853648544d180b2a27664b57978f4680",
+      "post_sha256": "bbe8547f3aeb7cdf9954d699792702e6793a1690e28d19d05cd7f2922010212f",
+      "pre_size": 28273,
+      "post_size": 30924,
+      "changed": true,
+      "lines_added": 63,
+      "lines_removed": 2
+    },
+    "market_data/providers/quotex/provider.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\market_data\\providers\\quotex\\provider.py",
+      "pre_sha256": "1a44b6bb33036eb9bf68e82d54ffcf2457d9ad5b2feb0d70d4b0bc0a924c8dab",
+      "post_sha256": "1d5a66f873572c3667d39cfa5fe89bf16cff6b6cf90b91bc18388e4fc5064d94",
+      "pre_size": 13192,
+      "post_size": 14592,
+      "changed": true,
+      "lines_added": 27,
+      "lines_removed": 0
+    },
+    "models/registry.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\models\\registry.py",
+      "pre_sha256": "1a4b44eb03ef4c980d63b108f9316ff186f07d7bf033eb4a6eda07fd56274f00",
+      "post_sha256": "c27eb33058f986be3d1b4f9d216553ceab899d7a3cdbb52441ec28977e709b49",
+      "pre_size": 4958,
+      "post_size": 5355,
+      "changed": true,
+      "lines_added": 10,
+      "lines_removed": 2
+    },
+    "paper_trading/engine.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\paper_trading\\engine.py",
+      "pre_sha256": "5552ea80bca47d3c945b79bac00d45d5464fe95102f9823fe637cb522459fd8c",
+      "post_sha256": "ca03564db291021b0dc9f6de1fff51ae1a3cc172c361f25cf61120f6b84aecae",
+      "pre_size": 114816,
+      "post_size": 117636,
+      "changed": true,
+      "lines_added": 68,
+      "lines_removed": 7
+    },
+    "paper_trading/evaluator.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\paper_trading\\evaluator.py",
+      "pre_sha256": "ec6a6eefd3ff6778f5ef8bc4d3b9ad973d3053571b42623364e8c5a501f66535",
+      "post_sha256": "bed301eb1a68a239770e40fd57ff8b9d3ccc3d2286082461034dc05fc2a508f8",
+      "pre_size": 21348,
+      "post_size": 21479,
+      "changed": true,
+      "lines_added": 7,
+      "lines_removed": 2
+    },
+    "paper_trading/fsm.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\paper_trading\\fsm.py",
+      "pre_sha256": "14e4f7a158a2a378e9de5dc5732887af7dde3717254bcfb8bd6480047fdae209",
+      "post_sha256": "aba6612c30ef1fe6bd8a374e160bbce9629458f46939bd82faaf2d9f212facdd",
+      "pre_size": 21772,
+      "post_size": 22173,
+      "changed": true,
+      "lines_added": 14,
+      "lines_removed": 1
+    },
+    "paper_trading/ledger.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\paper_trading\\ledger.py",
+      "pre_sha256": "e7717193387338b40cb97009496c7e39ab61645e6dc42394541e3814a90ce8d6",
+      "post_sha256": "02aa5556a0c81a7658ba719de7b676b956157fcec939de70e54e9782306daefc",
+      "pre_size": 20190,
+      "post_size": 22279,
+      "changed": true,
+      "lines_added": 63,
+      "lines_removed": 10
+    },
+    "paper_trading/prediction_store.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\paper_trading\\prediction_store.py",
+      "pre_sha256": "911ba8e615a07936a79cc6af84d1b4c596484aa9c44d329c1aa25575e3eb3bf8",
+      "post_sha256": "7379874639cb879ad2b016f2bbbcecb2cb76037bd7f80d88e24a1f7815b1ee3e",
+      "pre_size": 15524,
+      "post_size": 15655,
+      "changed": true,
+      "lines_added": 7,
+      "lines_removed": 2
+    },
+    "paper_trading/reporting.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\paper_trading\\reporting.py",
+      "pre_sha256": "37c5c1a58156e519bb5272a1235847d9bdde98f782596eeef71fc493783a4eca",
+      "post_sha256": "d8b030b37459f204a580d858bb234d6976a04a2fdb0b6fa3bc525096bf39ece2",
+      "pre_size": 10330,
+      "post_size": 10833,
+      "changed": true,
+      "lines_added": 14,
+      "lines_removed": 3
+    },
+    "paper_trading/worker.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\paper_trading\\worker.py",
+      "pre_sha256": "51dcd2ae5d608c60b9c11cdb4d6e4e046e89a6ccc041fe5eaed3afdba19296be",
+      "post_sha256": "d3d978aac5f0d012553701b70433d3589337c93006c6d10666a05aee80f59e0b",
+      "pre_size": 63231,
+      "post_size": 63771,
+      "changed": true,
+      "lines_added": 26,
+      "lines_removed": 8
+    },
+    "research/forex_research_pipeline.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\research\\forex_research_pipeline.py",
+      "pre_sha256": "f0f23d72e74a5971c2aa2f5740b325ed709087311e8e292add635be67a798ae8",
+      "post_sha256": "cd70c6846796a0895f54a3b57db6dd55b5c66e7cf999e1e3113535dc70fcaa29",
+      "pre_size": 23125,
+      "post_size": 23504,
+      "changed": true,
+      "lines_added": 14,
+      "lines_removed": 2
+    },
+    "signals/scanner.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\signals\\scanner.py",
+      "pre_sha256": "cabe7ec0867f6d8b2fdddf0891744434cc06367f9343437bc95c9ac0e6a26458",
+      "post_sha256": "a08324b12fafcea5efada6845be8b3e3b1f572cadba61bf459ffa9dd395542dc",
+      "pre_size": 41287,
+      "post_size": 41835,
+      "changed": true,
+      "lines_added": 13,
+      "lines_removed": 1
+    },
+    "tests/conftest.py": {
+      "backup_path": "D:\\ant\\backups\\phase14_6\\ant\\tests\\conftest.py",
+      "pre_sha256": "c8a531b6f695493bd4bb18d1a70caf9ddb659621129bc21ab3c0a08cae1ca20d",
+      "post_sha256": "f1194bba6363a65dec4617cc004bd556c2fec5f3b5e7a19d2d91a049c3fb9f80",
+      "pre_size": 25136,
+      "post_size": 27293,
+      "changed": true,
+      "lines_added": 40,
+      "lines_removed": 2
+    }
+  },
+  "unified_patch_path": "D:\\ant\\reports\\phase14_6\\phase14_6_all_edits.patch",
+  "dualmind_source_files_checked": 36
+}

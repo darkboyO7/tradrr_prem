@@ -1,0 +1,96 @@
+{
+  "dedicated_persistent_storage_root": "D:\\ant\\scratch\\phase14_6\\persistent_soak_store",
+  "target_duration_seconds": 120.0,
+  "actual_duration_seconds": 120.21,
+  "meets_24h_requirement": false,
+  "soak_status": "INCOMPLETE_24H_BOUNDED_RUN",
+  "production_storage_100pct_untouched": true,
+  "continuous_storage_watchdog_checks": 72,
+  "storage_violations": [],
+  "isolated_files_created": {
+    "data\\paper_trading\\forex_account_state.json": 443,
+    "data\\paper_trading\\forex_paper_ledger.jsonl": 452880,
+    "data\\paper_trading\\forex_paper_positions.json": 2,
+    "data\\paper_trading\\fsm_state.json": 161,
+    "data\\paper_trading\\paper_order_ledger.jsonl": 1696460,
+    "data\\paper_trading\\paper_positions.jsonl": 1166072,
+    "data\\paper_trading\\paper_risk_state.json": 455,
+    "data\\paper_trading\\paper_session_state.json": 597,
+    "data\\paper_trading\\paper_trade_outcomes.jsonl": 531017,
+    "data\\paper_trading\\session_fsm.json": 177,
+    "data\\paper_trading\\token_replay.db": 364544,
+    "data\\security\\risk_token.key": 127,
+    "data\\trading.db": 4096,
+    "logs\\desktop_app.log": 549477
+  },
+  "cycles_completed": 720,
+  "throughput_cycles_per_min": 359.37,
+  "duplicate_order_ids": 0,
+  "error_count": 0,
+  "errors_sample": [],
+  "latency_ms": {
+    "min": 73.86,
+    "mean": 116.42,
+    "p95": 250.4,
+    "max": 529.4
+  },
+  "rss_mb": {
+    "start": 325.4,
+    "end": 355.51,
+    "min": 325.4,
+    "max": 355.48,
+    "delta": 30.11
+  },
+  "cpu": {
+    "process_cpu_seconds": 60.44,
+    "avg_process_cpu_pct_of_single_core": 50.28,
+    "interval_samples_pct": [
+      56.98,
+      53.71,
+      57.42,
+      56.99,
+      52.28,
+      56.4,
+      53.56,
+      56.44,
+      54.87,
+      54.72,
+      54.37,
+      58.53,
+      54.86,
+      55.13,
+      54.12,
+      48.31,
+      46.5,
+      49.37,
+      43.83,
+      45.06
+    ]
+  },
+  "queues": {
+    "orders_recorded": 1657,
+    "open_positions_end": 0,
+    "pending_orders_end": 0,
+    "fx_open_positions_end": 0,
+    "api_rate_bucket_keys": 0
+  },
+  "checklist_verifications": {
+    "duplicate_client_id_blocked": 720,
+    "stale_data_rejected": 72,
+    "missing_token_rejected": 144,
+    "replay_token_rejected": 720,
+    "quotex_quarantined": 144,
+    "provider_failure_handled": 48,
+    "market_session_checks_ok": 72,
+    "recovery_checks_ok": 28,
+    "emergency_stop_verified": true,
+    "multi_currency_inr_usd_isolated": true
+  },
+  "final_balances": {
+    "paper_equity_inr": 118279.6,
+    "paper_cash_inr": 118408.89,
+    "paper_cash_usd": 49998.47,
+    "forex_balance_usd": 105040.0,
+    "forex_total_commission_usd": 432.0
+  }
+}

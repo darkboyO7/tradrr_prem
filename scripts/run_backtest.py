@@ -5,58 +5,79 @@ institutional risk-adjusted performance metrics.
 """
 
 import argparse
+from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from backtesting.engine import BacktestEngine
 from data.historical.parquet_store import ParquetCandleStore
 
 
-def generate_sample_data(bars: int = 500) -> pd.DataFrame:
-    """Generate synthetic market data if local historical store has no partition."""
-    np.random.seed(42)
-    returns = np.random.normal(0.0004, 0.008, bars)
-    # Inject momentum and cyclical trend segments
-    returns[50:120] = 0.003
-    returns[200:260] = -0.002
-    returns[350:420] = 0.004
-
-    closes = 65000.0 * np.exp(np.cumsum(returns))
-    highs = closes * 1.004
-    lows = closes * 0.996
-    opens = closes * 0.999
-    volumes = np.random.uniform(50, 500, bars)
-
-    return pd.DataFrame({
-        "timestamp": pd.date_range("2026-01-01", periods=bars, freq="1h", tz="UTC"),
-        "open": opens,
-        "high": highs,
-        "low": lows,
-        "close": closes,
-        "volume": volumes,
-    })
-
-
-generate_synthetic_candles = generate_sample_data
+def load_backtest_data(
+    symbol: str,
+    timeframe: str,
+    candles_count: int,
+    data_csv: str | Path | None = None,
+) -> tuple[pd.DataFrame, str]:
+    """Load authentic user-supplied CSV or existing local Parquet history; never fabricate bars."""
+    if data_csv is not None:
+        source_path = Path(data_csv).expanduser()
+        if not source_path.is_file():
+            raise FileNotFoundError(f"Backtest CSV does not exist: {source_path}")
+        frame = pd.read_csv(source_path)
+        provenance = f"USER_SUPPLIED_CSV:{source_path}"
+    else:
+        frame = ParquetCandleStore().read_candles(symbol, timeframe)
+        provenance = "LOCAL_PARQUET_STORE"
+    if frame is None or frame.empty:
+        raise ValueError("No historical candles available; provide --data-csv or populate the local Parquet store.")
+    if candles_count < 20:
+        raise ValueError("Backtest requires at least 20 candles.")
+    frame.columns = [str(column).strip().lower() for column in frame.columns]
+    frame = BacktestEngine._validated_candles(frame, minimum_rows=20).tail(candles_count)
+    frame = BacktestEngine._validated_candles(frame, minimum_rows=20)
+    return frame, provenance
 
 
-def run_backtest_cli(symbol: str = "BTC-USD", candles_count: int = 150, initial_capital: float = 100000.0) -> None:
+def run_backtest_cli(
+    symbol: str = "BTC-USD",
+    candles_count: int = 150,
+    initial_capital: float = 100000.0,
+    timeframe: str = "1h",
+    data_csv: str | Path | None = None,
+) -> None:
     """Programmatic entry point for running backtests via CLI."""
-    df = generate_sample_data(candles_count)
+    df, provenance = load_backtest_data(symbol, timeframe, candles_count, data_csv)
     print("\n========================================================")
     print("  EVENT-DRIVEN BACKTEST EXECUTION SUMMARY")
     print("========================================================")
     print(f"Symbol:           {symbol}")
     print(f"Bars Processed:   {len(df)}")
+    print(f"Data Provenance:  {provenance}")
     print(f"Initial Capital:  ${initial_capital:,.2f}")
     print("========================================================\n")
 
     engine = BacktestEngine(initial_capital=initial_capital)
-    result = engine.run(df, symbol=symbol)
+    result = engine.run(df, symbol=symbol, timeframe=timeframe)
     m = result["metrics"]
+    costs = result.get("execution_cost_assumptions_bps", {})
+    annualization = result.get("annualization_policy", {})
 
     print("---------------- PERFORMANCE REPORT ----------------")
+    print(f"Execution Timing:              {result.get('execution_timing', 'unspecified')}")
+    print(f"Entries Skipped After Gaps:    {result.get('skipped_gap_entries', 0)}")
+    print(
+        "Annualization:                 "
+        f"{annualization.get('periods_per_year', 0):.2f} periods/year "
+        f"({annualization.get('resolved_market', 'unknown')})"
+    )
+    print(f"Annualization Basis:           {annualization.get('assumption', 'unspecified')}")
+    print(
+        "Cost per market order (bps):   "
+        f"spread={costs.get('half_spread_per_order', 0):.2f}, "
+        f"slippage={costs.get('base_slippage_per_order', 0):.2f}, "
+        f"fee={costs.get('taker_fee_per_order', 0):.2f}"
+    )
     print(f"Total Cumulative Return:     {m.total_return_pct:+.2f}%")
     print(f"Sharpe Ratio:                 {m.sharpe_ratio:.2f}")
     print(f"Win Rate:                     {m.win_rate:.1f}%")
@@ -69,54 +90,16 @@ def main():
     parser.add_argument("--symbol", type=str, default="NSE:TCS", help="Market symbol to backtest (e.g. NSE:TCS, BSE:RELIANCE, BTC-USD)")
     parser.add_argument("--timeframe", type=str, default="5m", help="Candle timeframe (e.g. 5m, 15m, 1h, 1d)")
     parser.add_argument("--capital", type=float, default=500000.0, help="Initial portfolio capital")
+    parser.add_argument("--data-csv", type=str, help="User-supplied chronological OHLCV CSV; otherwise use existing local Parquet history")
     parser.add_argument("--walk-forward", action="store_true", help="Execute chronological walk-forward validation with embargo splits")
     parser.add_argument("--folds", type=int, default=4, help="Number of walk-forward folds (default: 4)")
     args = parser.parse_args()
 
-    df = pd.DataFrame()
-    data_source_provenance = "UNKNOWN"
-
-    # Priority 1: Query authentic exchange historical feeds for NSE/BSE symbols
     clean_sym = args.symbol.strip().upper()
-    if clean_sym.startswith("NSE:"):
-        try:
-            from data.ingestion.nse import NSEDataProvider
-            nse = NSEDataProvider()
-            candles = nse.fetch_historical_candles_sync(clean_sym, timeframe=args.timeframe, limit=240)
-            if candles:
-                df = pd.DataFrame([c.model_dump() if hasattr(c, "model_dump") else c.__dict__ for c in candles])
-                data_source_provenance = f"GROWW_NSE (Real historical feed, {len(candles)} bars)"
-        except Exception as exc:
-            print(f"Warning: could not fetch live NSE historical feed for {clean_sym}: {exc}")
-    elif clean_sym.startswith("BSE:"):
-        try:
-            from data.ingestion.bse import BSEDataProvider
-            bse = BSEDataProvider()
-            candles = bse.fetch_historical_candles_sync(clean_sym, timeframe=args.timeframe, limit=240)
-            if candles:
-                df = pd.DataFrame([c.model_dump() if hasattr(c, "model_dump") else c.__dict__ for c in candles])
-                data_source_provenance = f"BSE_FEED (Real historical feed, {len(candles)} bars)"
-        except Exception as exc:
-            print(f"Warning: could not fetch live BSE historical feed for {clean_sym}: {exc}")
-
-    # Priority 2: Query local Parquet store if not found from live exchange feeds
-    if df.empty:
-        store = ParquetCandleStore()
-        df = store.read_candles(args.symbol, args.timeframe)
-        if not df.empty:
-            data_source_provenance = f"LOCAL_PARQUET_STORE ({len(df)} bars)"
-
-    # Priority 3: Transparent synthetic benchmark with honest disclosure
-    if df.empty or len(df) < 30:
-        print(f"Notice: No historical partition found for {args.symbol} {args.timeframe}.")
-        print("Generating 300 synthetic benchmark bars for offline algorithm verification (zero live data claim).")
-        df = generate_sample_data(300)
-        data_source_provenance = "SYNTHETIC_BENCHMARK_SIMULATION"
-
-    # Ensure required columns
-    for col in ("open", "high", "low", "close", "volume"):
-        if col in df.columns:
-            df[col] = pd.to_numeric(df[col], errors="coerce").ffill().bfill()
+    try:
+        df, data_source_provenance = load_backtest_data(args.symbol, args.timeframe, 240, args.data_csv)
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        parser.error(str(exc))
 
     print("\n========================================================")
     print("  TRADING INTELLIGENCE PLATFORM -- BACKTEST EXECUTION")
@@ -136,7 +119,23 @@ def main():
         wfv = WalkForwardValidator(n_splits=min(args.folds, max(2, len(df) // 40)), train_ratio=0.60, embargo_bars=3)
         res = wfv.run_walk_forward(df, symbol=args.symbol, timeframe=args.timeframe)
         m = res["oos_metrics"]
+        costs = res.get("execution_cost_assumptions_bps", {})
+        annualization = res.get("annualization_policy", {})
         print("\n---------------- WALK-FORWARD OOS PERFORMANCE REPORT ----------------")
+        print(f"Execution Timing:              {res.get('execution_timing', 'unspecified')}")
+        print(f"Entries Skipped After Gaps:    {res.get('skipped_gap_entries', 0)}")
+        print(
+            "Annualization:                 "
+            f"{annualization.get('periods_per_year', 0):.2f} periods/year "
+            f"({annualization.get('resolved_market', 'unknown')})"
+        )
+        print(f"Annualization Basis:           {annualization.get('assumption', 'unspecified')}")
+        print(
+            "Cost per market order (bps):   "
+            f"spread={costs.get('half_spread_per_order', 0):.2f}, "
+            f"slippage={costs.get('base_slippage_per_order', 0):.2f}, "
+            f"fee={costs.get('taker_fee_per_order', 0):.2f}"
+        )
         print(f"Walk-Forward Folds:           {res.get('n_folds', 0)}")
         print(f"OOS Cumulative Return:        {m.total_return_pct:+.2f}%")
         print(f"OOS Sharpe Ratio:             {m.sharpe_ratio:.2f}")
@@ -149,8 +148,24 @@ def main():
         engine = BacktestEngine(initial_capital=args.capital)
         result = engine.run(df, symbol=args.symbol, timeframe=args.timeframe)
         m = result["metrics"]
+        costs = result.get("execution_cost_assumptions_bps", {})
+        annualization = result.get("annualization_policy", {})
 
         print("---------------- PERFORMANCE REPORT ----------------")
+        print(f"Execution Timing:              {result.get('execution_timing', 'unspecified')}")
+        print(f"Entries Skipped After Gaps:    {result.get('skipped_gap_entries', 0)}")
+        print(
+            "Annualization:                 "
+            f"{annualization.get('periods_per_year', 0):.2f} periods/year "
+            f"({annualization.get('resolved_market', 'unknown')})"
+        )
+        print(f"Annualization Basis:           {annualization.get('assumption', 'unspecified')}")
+        print(
+            "Cost per market order (bps):   "
+            f"spread={costs.get('half_spread_per_order', 0):.2f}, "
+            f"slippage={costs.get('base_slippage_per_order', 0):.2f}, "
+            f"fee={costs.get('taker_fee_per_order', 0):.2f}"
+        )
         print(f"Total Cumulative Return:     {m.total_return_pct:+.2f}%")
         print(f"Annualized Return (CAGR):     {m.annualized_return_pct:+.2f}%")
         print(f"Sharpe Ratio:                 {m.sharpe_ratio:.2f}")

@@ -1,0 +1,11 @@
+{
+  "memory_rss_mb": 935.6,
+  "memory_peak_rss_mb": 7277.89,
+  "startup_time_ms": 5.41,
+  "scanner_latency_ms": 13494.0,
+  "scanner_opportunities_found": 40,
+  "prediction_latency_ms": 129.37,
+  "dualmind_critique_latency_ms": 242.38,
+  "ledger_throughput_records_per_sec": 372.5,
+  "ledger_latency_per_record_us": 2684.46
+}

@@ -24,7 +24,11 @@ class WalkForwardFold(BaseModel):
 
 
 class WalkForwardValidator:
-    """Orchestrates chronological walk-forward validation without data leakage."""
+    """Runs a fixed rule-based strategy over sequential chronological test segments.
+
+    This validator does not fit or update an ML model. Earlier candles provide
+    rolling-feature warm-up only; the backtest strategy and parameters remain fixed.
+    """
 
     def __init__(
         self,
@@ -71,14 +75,22 @@ class WalkForwardValidator:
 
             train_df = df.iloc[train_start:train_end]
             test_df = df.iloc[test_start:test_end]
+            warmup_start = train_start
+            fold_input = df.iloc[warmup_start:test_end]
+            simulation_start_index = test_start - warmup_start
 
-            # Run backtest strictly on out-of-sample test_df
+            # Use prior candles only to warm features; trades and equity start at test_start.
             fold_engine = BacktestEngine(
                 initial_capital=current_cash,
                 limits=self.engine.limits,
                 simulator=self.engine.simulator,
             )
-            result = fold_engine.run(test_df, symbol=symbol, timeframe=timeframe)
+            result = fold_engine.run(
+                fold_input,
+                symbol=symbol,
+                timeframe=timeframe,
+                simulation_start_index=simulation_start_index,
+            )
 
             fold_equity = result["equity_curve"]
             fold_trades = result["trades"]
@@ -92,22 +104,39 @@ class WalkForwardValidator:
                 "fold": fold_idx + 1,
                 "train_bars": len(train_df),
                 "test_bars": len(test_df),
+                "warmup_bars": simulation_start_index,
+                "skipped_gap_entries": result.get("skipped_gap_entries", 0),
                 "metrics": fold_metrics,
             })
 
         # Stitch together out-of-sample equity curve
         if oos_equity_segments:
             combined_oos_equity = pd.concat(oos_equity_segments)
+            annualization = BacktestEngine.annualization_policy(symbol, timeframe)
             combined_metrics = PerformanceMetricsCalculator.calculate_metrics(
                 equity_curve=combined_oos_equity,
                 trades=all_oos_trades,
+                periods_per_year=annualization["periods_per_year"],
+                initial_equity=self.engine.initial_capital,
             )
         else:
             combined_oos_equity = pd.Series()
             combined_metrics = PerformanceReport()
+            annualization = BacktestEngine.annualization_policy(symbol, timeframe)
 
         return {
+            "validation_method": "segmented_rule_based_backtest",
+            "model_training_performed": False,
+            "execution_timing": "signal_at_close_fill_at_next_open",
+            "feature_warmup_policy": "full_pre_fold_history_no_pre_fold_trades",
+            "annualization_policy": annualization,
+            "execution_cost_assumptions_bps": {
+                "half_spread_per_order": float(self.engine.simulator.half_spread_bps),
+                "base_slippage_per_order": float(self.engine.simulator.slippage_base_bps),
+                "taker_fee_per_order": float(self.engine.simulator.taker_fee_pct) * 10000.0,
+            },
             "n_folds": len(folds),
+            "skipped_gap_entries": sum(fold["skipped_gap_entries"] for fold in folds),
             "folds": folds,
             "oos_equity_curve": combined_oos_equity,
             "oos_trades": all_oos_trades,

@@ -1,0 +1,215 @@
+--- backup/D:/ant/tests/test_critical_acceptance_audit.py
++++ current/D:/ant/tests/test_critical_acceptance_audit.py
+@@ -139,34 +139,46 @@
+ 
+ 
+ def test_04_paper_trading_ledger_reconciliation(tmp_path: Path) -> None:
+-    """Verify exact count and status of open and closed paper trading positions using isolated temporary copy."""
++    """Verify exact count and status of open and closed paper trading positions using a frozen deterministic fixture."""
+     import shutil
++    fixture_dir = Path(__file__).resolve().parent / "fixtures" / "paper_ledger_snapshot"
++    assert fixture_dir.is_dir(), f"Missing frozen paper ledger fixture directory: {fixture_dir}"
++
+     iso_orders = tmp_path / "paper_orders.jsonl"
+     iso_positions = tmp_path / "paper_positions.jsonl"
+     iso_outcomes = tmp_path / "paper_outcomes.jsonl"
+     iso_risk = tmp_path / "paper_risk_state.json"
+ 
+-    shutil.copy("data/paper_trading/paper_order_ledger.jsonl", iso_orders)
+-    shutil.copy("data/paper_trading/paper_positions.jsonl", iso_positions)
+-    shutil.copy("data/paper_trading/paper_trade_outcomes.jsonl", iso_outcomes)
+-
+-    prod_ledger = PaperOrderLedger(
++    shutil.copy(fixture_dir / "paper_order_ledger.jsonl", iso_orders)
++    shutil.copy(fixture_dir / "paper_positions.jsonl", iso_positions)
++    shutil.copy(fixture_dir / "paper_trade_outcomes.jsonl", iso_outcomes)
++
++    frozen_ledger = PaperOrderLedger(
+         ledger_path=iso_orders,
+         positions_path=iso_positions,
+         outcomes_path=iso_outcomes,
+         risk_state_path=iso_risk,
+     )
+-    engine = PaperTradingEngine(ledger=prod_ledger)
++    engine = PaperTradingEngine(ledger=frozen_ledger)
+ 
+     open_syms = set(engine.positions.keys())
+-    assert "NSE:TCS" in open_syms or "TCS" in open_syms
+-    assert "NSE:INFY" in open_syms or "INFY" in open_syms or any(p.symbol in ("NSE:INFY", "INFY") for p in engine.closed_positions)
+-    # BTC-USD was either open or resolved via take-profit
+-    assert "BTC-USD" in open_syms or any(p.symbol == "BTC-USD" for p in engine.closed_positions)
+-
+-    # SBIN is closed
++    assert open_syms == {"NSE:TCS", "NSE:INFY", "BTC-USD"}
+     assert "SBIN" not in engine.positions
+     assert "NSE:SBIN" not in engine.positions
++
++    # Closed fixture reconciliation
++    assert len(engine.closed_positions) == 1
++    closed_sbin = engine.closed_positions[0]
++    assert closed_sbin.canonical_symbol == "NSE:SBIN"
++    assert closed_sbin.realized_pnl == pytest.approx(135.0)
++    assert len(engine.orders) == 5
++    assert len(frozen_ledger.load_all_trade_outcomes()) == 1
++
++    # Multi-currency recovered cash math:
++    # INR: initial 100000 + SBIN realized 135.0 - open INR fees (15.01 + 10.81 = 25.82) = 100109.18
++    # USD: initial 100000 - open BTC-USD fee (18.00) = 99982.00
++    assert engine.cash_by_currency["INR"] == pytest.approx(100109.18)
++    assert engine.cash_by_currency["USD"] == pytest.approx(99982.00)
+ 
+ 
+ def test_05_multi_asset_risk_segregation(tmp_path: Path) -> None:
+--- backup/D:/ant/desktop/service_controller.py
++++ current/D:/ant/desktop/service_controller.py
+@@ -726,7 +726,11 @@
+         data_age = float(_get_st_field(st_obj, "data_age_seconds", 0.0) or 0.0)
+         is_delayed = (data_age >= 15.0 and is_open) or "delayed" in (provider or "").lower()
+         is_live_verified = session_badge == "LIVE"
+-        if not is_open:
++        if session_badge == "IMPORTED HISTORICAL (NON-LIVE)":
++            freshness_label = "IMPORTED_HISTORICAL"
++        elif session_badge == "QUOTEX DATA UNAVAILABLE":
++            freshness_label = "QUOTEX DATA UNAVAILABLE"
++        elif not is_open:
+             freshness_label = f"CLOSED (LAST: {data_ts_iso[11:19]} UTC)" if data_ts_iso else "MARKET CLOSED"
+         elif is_live_verified:
+             freshness_label = f"LIVE ({data_age:.1f}s)"
+--- backup/D:/DualMind/app/session_manager.py
++++ current/D:/DualMind/app/session_manager.py
+@@ -582,7 +582,7 @@
+ 
+     async def inspect_system_resources(self, *, check_ollama: bool = True) -> SystemResourceSnapshot:
+         snap = await self.resource_monitor.capture_snapshot(check_ollama=check_ollama)
+-        if check_ollama and snap.ollama_reachable and (snap.installed_models or self.cached_ollama_models is None):
++        if check_ollama and snap.ollama_reachable and snap.installed_models:
+             self.cached_ollama_models = list(snap.installed_models)
+         return snap
+ 
+--- backup/D:/DualMind/ui/ollama_models.py
++++ current/D:/DualMind/ui/ollama_models.py
+@@ -51,12 +51,14 @@
+         synthesizer_model=synth_target,
+     )
+ 
++    # Preserve currently selected installed model if a fallback occurred and previous selection remains installed
+     pairs = (
+-        (primary_combo, res.primary_model),
+-        (critic_combo, res.critic_model),
+-        (synth_combo, res.synthesizer_model),
++        (primary_combo, res.primary_model, primary_target.strip()),
++        (critic_combo, res.critic_model, critic_target.strip()),
++        (synth_combo, res.synthesizer_model, synth_target.strip()),
+     )
+-    for combo, selected in pairs:
++    for combo, resolved, raw_target in pairs:
++        prev_text = combo.currentText().strip()
+         was_blocked = combo.signalsBlocked()
+         combo.blockSignals(True)
+         try:
+@@ -66,8 +68,16 @@
+                 combo.setPlaceholderText("Select installed Ollama model")
+                 for model_id in res.installed_models:
+                     combo.addItem(model_id)
+-                idx = combo.findText(selected)
+-                combo.setCurrentIndex(idx if idx >= 0 else 0)
++                resolved_idx = combo.findText(resolved)
++                target_installed = bool(raw_target) and (
++                    combo.findText(raw_target) >= 0
++                    or (":" not in raw_target and combo.findText(f"{raw_target}:latest") >= 0)
++                )
++                prev_idx = combo.findText(prev_text) if prev_text else -1
++                if not target_installed and prev_idx >= 0:
++                    combo.setCurrentIndex(prev_idx)
++                else:
++                    combo.setCurrentIndex(resolved_idx if resolved_idx >= 0 else 0)
+             else:
+                 combo.setPlaceholderText("No local Ollama models installed")
+                 combo.setCurrentIndex(-1)
+--- backup/D:/DualMind/tests/test_ollama_dynamic_models.py
++++ current/D:/DualMind/tests/test_ollama_dynamic_models.py
+@@ -266,3 +266,84 @@
+         win.shutdown_cleanly()
+         if win.logging_mgr is not None:
+             win.logging_mgr.shutdown()
++
++
++def test_navigation_preserves_selected_fallback_when_new_model_pulled_before_load(
++    qtbot,
++    tmp_path: Path,
++    monkeypatch: pytest.MonkeyPatch,
++) -> None:
++    """Regression: navigating back to Settings after /api/tags sees a new model must not yank selected fallback."""
++    monkeypatch.setenv("DUALMIND_HOME", str(tmp_path))
++    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
++    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
++    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
++
++    state: dict[str, list[str]] = {"tags": ["qwen3:1.7b"]}
++
++    def handler(request: httpx.Request) -> httpx.Response:
++        if request.url.path == "/api/tags":
++            return httpx.Response(
++                200,
++                json={"models": [{"name": n, "model": n, "size": 1_000_000_000} for n in state["tags"]]},
++            )
++        if request.url.path == "/api/ps":
++            return httpx.Response(200, json={"models": []})
++        return httpx.Response(404, json={"error": "not found"})
++
++    transport = httpx.MockTransport(handler)
++    adapter = OllamaAdapter(
++        base_url="http://localhost:11434",
++        client_factory=lambda url, timeout: httpx.AsyncClient(base_url=url, timeout=timeout, transport=transport),
++    )
++    paths = get_app_paths(tmp_path)
++    logging_mgr = LoggingManager(paths.logs_dir, level="INFO")
++    logging_mgr.configure()
++    cred_store = CredentialStore(backend=InMemoryKeyringBackend())
++    cfg_mgr = ConfigManager(paths=paths, credential_store=cred_store)
++    cfg_mgr.settings = AppSettings(
++        execution_mode="local_only",
++        zero_spend_mode=True,
++        ollama=OllamaConfig(
++            base_url="http://localhost:11434",
++            allow_remote_host=False,
++            primary_model="qwen3:4b",
++            critic_model="gemma3:4b",
++            synthesizer_model="qwen3:4b",
++        ),
++    )
++    db = DatabaseManager(paths.db_path)
++    repo = DualMindRepository(db)
++    mgr = SessionManager(
++        config_manager=cfg_mgr,
++        db_manager=db,
++        repository=repo,
++        ollama_provider=adapter,
++        resource_monitor=_NoopMonitor(),
++    )
++    bridge = AsyncWorkerBridge()
++    bridge.run_coroutine_blocking(mgr.initialize(), timeout=15.0)
++    win = MainWindow(session_manager=mgr, bridge=bridge, logging_manager=logging_mgr)
++    qtbot.addWidget(win)
++    win.show()
++
++    try:
++        win.navigate_to("settings")
++        st = win.settings_screen
++        qtbot.waitUntil(lambda: _combo_items(st.primary_model_combo) == ["qwen3:1.7b"], timeout=5000)
++
++        # Simulate background cache updating before navigate_to("settings") fires load_from_manager()
++        state["tags"] = ["llama3.2:3b", "qwen3:1.7b"]
++        mgr.cached_ollama_models = ["llama3.2:3b", "qwen3:1.7b"]
++        win.navigate_to("settings")
++        st.btn_ollama_refresh.click()
++        qtbot.waitUntil(
++            lambda: _combo_items(st.critic_model_combo) == ["llama3.2:3b", "qwen3:1.7b"],
++            timeout=5000,
++        )
++        for combo in (st.primary_model_combo, st.critic_model_combo, st.synth_local_model_combo):
++            assert combo.currentText() == "qwen3:1.7b"
++    finally:
++        win.shutdown_cleanly()
++        if win.logging_mgr is not None:
++            win.logging_mgr.shutdown()

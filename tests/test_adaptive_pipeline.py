@@ -215,10 +215,19 @@ async def test_acceptance_test_g_paper_trading_pipeline():
     assert decision.status.value in ("APPROVED", "RESIZED")
     assert decision.approved_quantity > 0.0
 
-    # 2. Paper Execution
+    # 2. Paper Execution (must reject without RiskApprovalToken, then fill with valid token)
     exec_client = NSEExecutionClient()
     await exec_client.connect()
     exec_client.set_market_price("NSE:RELIANCE", 2940.0)
+
+    unauth_result = await exec_client.place_order(
+        symbol=decision.symbol,
+        side="BUY",
+        order_type="MARKET",
+        quantity=decision.approved_quantity,
+        price=decision.entry_price,
+    )
+    assert unauth_result["status"] == "REJECTED"
 
     order_result = await exec_client.place_order(
         symbol=decision.symbol,
@@ -226,6 +235,7 @@ async def test_acceptance_test_g_paper_trading_pipeline():
         order_type="MARKET",
         quantity=decision.approved_quantity,
         price=decision.entry_price,
+        risk_token=decision.approval_token,
     )
 
     assert order_result["status"] == "FILLED"
@@ -237,28 +247,33 @@ async def test_acceptance_test_g_paper_trading_pipeline():
 async def test_acceptance_test_api_scanner_and_universe():
     """Verify live API endpoints for universe search, market scanner, and ledger status."""
     transport = ASGITransport(app=app)
+    auth_headers = {"Authorization": "Bearer jarvis-test-admin-token"}
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # Unauthenticated request fails closed with 401
+        res_unauth = await client.get("/universe/search?q=RELIANCE")
+        assert res_unauth.status_code == 401
+
         # 1. Universe Search
-        res_u = await client.get("/universe/search?q=RELIANCE")
+        res_u = await client.get("/universe/search?q=RELIANCE", headers=auth_headers)
         assert res_u.status_code == 200
         assert len(res_u.json()) > 0
 
         # 2. Scanner Opportunities
-        res_s = await client.get("/scanner/opportunities?limit=5")
+        res_s = await client.get("/scanner/opportunities?limit=5", headers=auth_headers)
         assert res_s.status_code == 200
         scan_data = res_s.json()
         assert "top_opportunities" in scan_data
         assert "total_scanned" in scan_data
 
         # 3. Forecast Endpoint
-        res_f = await client.get("/forecast/NSE:RELIANCE?horizon=1h")
+        res_f = await client.get("/forecast/NSE:RELIANCE?horizon=1h", headers=auth_headers)
         assert res_f.status_code == 200
         fc_data = res_f.json()
         assert "prob_up" in fc_data
         assert "prob_down" in fc_data
 
         # 4. Ledger Status
-        res_l = await client.get("/learning/ledger/status")
+        res_l = await client.get("/learning/ledger/status", headers=auth_headers)
         assert res_l.status_code == 200
         l_data = res_l.json()
         assert "total_recorded" in l_data

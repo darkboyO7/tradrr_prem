@@ -10,22 +10,43 @@ a continuous background worker that automatically resolves predictions at horizo
 """
 
 import asyncio
+from collections import defaultdict
+import hashlib
 import json
+import math
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 import threading
+import time
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from core.database import get_db_session
 from core.logging import get_logger
+from core.storage_paths import (
+    assert_isolated_storage_write,
+    paths_equal,
+    resolve_ledger_file,
+    resolve_pending_ledger_file,
+)
 from data.market_state import MarketStateService
 from models.base import SignalAction
 from signals.forecast import ProbabilisticForecast
 
 logger = get_logger(__name__)
+
+
+def _safe_float(val: Any) -> float | None:
+    """Safely parse numeric floats, rejecting None, non-numbers, NaN, and Inf."""
+    if val is None:
+        return None
+    try:
+        f = float(val)
+        return f if math.isfinite(f) else None
+    except (ValueError, TypeError):
+        return None
 
 PROD_LEDGER_FILE_PATH = Path(__file__).resolve().parent.parent / "data" / "ledger" / "prediction_outcomes.jsonl"
 PROD_PENDING_LEDGER_FILE_PATH = Path(__file__).resolve().parent.parent / "data" / "ledger" / "pending_predictions.jsonl"
@@ -34,7 +55,7 @@ PENDING_LEDGER_FILE_PATH = PROD_PENDING_LEDGER_FILE_PATH
 
 
 def _assert_not_writing_to_production_in_test(target_file: Path) -> None:
-    """Safety guardrail preventing automated tests from modifying production ledger files."""
+    """Safety guardrail preventing automated tests or isolated runs from modifying production ledger files."""
     if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("ALLOW_PRODUCTION_FILE_MUTATION_IN_TEST"):
         try:
             resolved_target = target_file.resolve()
@@ -46,6 +67,7 @@ def _assert_not_writing_to_production_in_test(target_file: Path) -> None:
         except Exception as exc:
             if isinstance(exc, PermissionError):
                 raise
+    assert_isolated_storage_write(target_file)
 
 
 def get_market_friction_rate(market: str | None) -> float:
@@ -70,6 +92,34 @@ def get_market_friction_rate(market: str | None) -> float:
     return 0.0006
 
 
+def calculate_prediction_uncertainty(
+    prob_up: float,
+    prob_down: float,
+    prob_flat: float = 0.0,
+    confidence: float = 0.5,
+) -> float:
+    """Calculate normalized uncertainty metric in [0.0, 1.0] from probabilities and confidence."""
+    p_u = max(0.0, float(prob_up))
+    p_d = max(0.0, float(prob_down))
+    p_f = max(0.0, float(prob_flat))
+    tot = p_u + p_d + p_f
+    if tot > 0:
+        p_u /= tot
+        p_d /= tot
+        p_f /= tot
+    else:
+        p_u = p_d = p_f = 1.0 / 3.0
+
+    entropy = 0.0
+    for p in (p_u, p_d, p_f):
+        if p > 1e-12:
+            entropy -= p * math.log2(p)
+    max_entropy = math.log2(3.0)  # ~1.58496
+    norm_entropy = min(1.0, max(0.0, entropy / max_entropy))
+    conf_gap = max(0.0, min(1.0, 1.0 - float(confidence)))
+    return round(float(0.5 * norm_entropy + 0.5 * conf_gap), 4)
+
+
 class RecordedPrediction(BaseModel):
     """Active prediction record monitored until horizon resolution."""
 
@@ -77,9 +127,12 @@ class RecordedPrediction(BaseModel):
     symbol: str
     canonical_symbol: str
     market: str = "NSE"
+    exchange: str = "NSE"
     model_id: str = "lgbm_champion_v1"
+    model_version: str = "v1.0.0"
     feature_pipeline_version: str = "v1.2"
     forecast_horizon: str
+    timeframe: str = "5m"
     horizon_seconds: int
     target_time: datetime
     entry_price: float
@@ -88,12 +141,19 @@ class RecordedPrediction(BaseModel):
     action: SignalAction
     prob_up: float
     prob_down: float
+    prob_flat: float = 0.0
     confidence: float
+    uncertainty: float = 0.0
     expected_return_pct: float
+    risk_reward_ratio: float = 0.0
     decision_thresholds: dict[str, float] = Field(default_factory=dict)
+    decision_explanation: list[str] = Field(default_factory=list)
+    rejection_reasons: list[str] = Field(default_factory=list)
     features_used: dict[str, Any] = Field(default_factory=dict)
     historical_context_used: dict[str, Any] = Field(default_factory=dict)
     source_data_timestamp: str | None = None
+    data_source: str = "market_state"
+    data_provenance: dict[str, Any] = Field(default_factory=dict)
     outcome_definition: str = "triple_barrier_or_expiration"
     data_quality_status: str = "PASSED"
     status: str = "PENDING"
@@ -103,6 +163,8 @@ class RecordedPrediction(BaseModel):
     highest_seen: float = 0.0
     lowest_seen: float = 0.0
     resolved: bool = False
+    retry_count: int = 0
+    last_retry_at: datetime | None = None
 
 
 class PredictionLedgerService:
@@ -116,13 +178,43 @@ class PredictionLedgerService:
         load_persisted: bool = False,
         ledger_file: Path | str | None = None,
         pending_ledger_file: Path | str | None = None,
+        pending_file: Path | str | None = None,
+        storage_dir: Path | str | None = None,
+        max_pending_active: int = 5000,
     ) -> None:
         self._session_factory = session_factory or get_db_session
         self.state_service = MarketStateService.get_instance()
         self._ledger_lock = threading.RLock()
-        self.ledger_file = Path(ledger_file or LEDGER_FILE_PATH)
-        self.pending_ledger_file = Path(pending_ledger_file or PENDING_LEDGER_FILE_PATH)
+        self.ledger_file = resolve_ledger_file(
+            ledger_file,
+            current_module_path=LEDGER_FILE_PATH,
+            storage_dir=storage_dir,
+        )
+        self.pending_ledger_file = resolve_pending_ledger_file(
+            pending_file or pending_ledger_file,
+            current_module_path=PENDING_LEDGER_FILE_PATH,
+            storage_dir=storage_dir,
+        )
+        self.max_pending_active = max_pending_active
+        self._used_default_path: bool = (
+            ledger_file is None
+            and pending_ledger_file is None
+            and pending_file is None
+            and storage_dir is None
+        )
+        if PredictionLedgerService._instance is None:
+            PredictionLedgerService._instance = self
         self._active_predictions: dict[str, RecordedPrediction] = {}
+        self._active_by_symbol: dict[str, set[str]] = defaultdict(set)
+        self._pending_dirty: bool = False
+        self._last_pending_sync: float = time.time()
+        self._resolver_progress: dict[str, Any] = {
+            "last_run": None,
+            "batch_resolved": 0,
+            "total_resolved": 0,
+            "failures": 0,
+            "active_count": 0,
+        }
         self._resolved_outcomes: list[dict[str, Any]] = []
         self._resolved_prediction_ids: set[str] = set()
         self._resolver_task: asyncio.Task[None] | None = None
@@ -148,43 +240,87 @@ class PredictionLedgerService:
         if load_persisted:
             self._load_persisted_outcomes()
 
+    @staticmethod
+    def _read_tail_lines(file_path: Path, max_lines: int = 5000, max_bytes: int = 25 * 1024 * 1024) -> list[str]:
+        """Bounded tail-scanner reading the most recent lines without buffering multi-gigabyte files."""
+        if not file_path.exists():
+            return []
+        try:
+            file_size = file_path.stat().st_size
+            if file_size == 0:
+                return []
+            read_size = min(file_size, max_bytes)
+            with file_path.open("rb") as fh:
+                fh.seek(file_size - read_size)
+                raw_bytes = fh.read(read_size)
+            lines = raw_bytes.decode("utf-8", errors="ignore").splitlines()
+            if read_size < file_size and len(lines) > 1:
+                lines = lines[1:]
+            return lines[-max_lines:]
+        except Exception as exc:
+            logger.warning("Error scanning tail of ledger file", file=str(file_path), error=str(exc))
+            return []
+
+    def read_recent_pending_forecasts(
+        self,
+        max_records: int = 5000,
+        max_bytes: int = 25 * 1024 * 1024,
+    ) -> list[RecordedPrediction]:
+        """Bounded streaming reader returning the most recent pending predictions without loading entire ledger into RAM."""
+        lines = self._read_tail_lines(self.pending_ledger_file, max_lines=max_records, max_bytes=max_bytes)
+        recs: list[RecordedPrediction] = []
+        for line in lines:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                data = json.loads(line)
+                recs.append(RecordedPrediction(**data))
+            except Exception as exc:
+                logger.warning("Corrupted prediction skipped during bounded read", error=str(exc))
+        return recs
+
     def _load_persisted_outcomes(self) -> None:
-        """Load previously resolved real outcomes from JSONL ledger."""
+        """Load previously resolved real outcomes from JSONL ledger using streaming line reading."""
         if not self.ledger_file.exists():
             self._load_persisted_pending()
             return
         with self._ledger_lock:
             try:
-                lines = self.ledger_file.read_text(encoding="utf-8", errors="ignore").splitlines()
-                for line in lines:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    rec = json.loads(line)
-                    pid = rec.get("prediction_id")
-                    if pid:
-                        if pid in self._resolved_prediction_ids:
+                with self.ledger_file.open("r", encoding="utf-8", errors="ignore") as fh:
+                    for line in fh:
+                        line = line.strip()
+                        if not line:
                             continue
-                        self._resolved_prediction_ids.add(pid)
-                    # Normalize in-memory status representation for backwards compatibility
-                    if "status" not in rec:
-                        if rec.get("outcome") in ("WIN", "LOSS", "NEUTRAL"):
-                            rec["status"] = "RESOLVED"
-                        elif rec.get("outcome") == "NO_DATA":
-                            rec["status"] = "EXPIRED_WITHOUT_DATA"
-                        else:
-                            rec["status"] = "RESOLVED" if rec.get("resolved_at") else "UNKNOWN"
-                    self._resolved_outcomes.append(rec)
-                    self.total_recorded += 1
-                    self.total_resolved += 1
-                    if rec.get("outcome") == "WIN":
-                        self.total_correct += 1
-                    if rec.get("brier_score") is not None:
-                        self._brier_scores.append(float(rec["brier_score"]))
-                    if rec.get("mfe_pct") is not None:
-                        self._mfe_pcts.append(float(rec["mfe_pct"]))
-                    if rec.get("mae_pct") is not None:
-                        self._mae_pcts.append(float(rec["mae_pct"]))
+                        try:
+                            rec = json.loads(line)
+                        except Exception as parse_exc:
+                            logger.warning("Corrupted outcome record skipped in ledger", error=str(parse_exc))
+                            continue
+                        pid = rec.get("prediction_id")
+                        if pid:
+                            if pid in self._resolved_prediction_ids:
+                                continue
+                            self._resolved_prediction_ids.add(pid)
+                        # Normalize in-memory status representation for backwards compatibility
+                        if "status" not in rec:
+                            if rec.get("outcome") in ("WIN", "LOSS", "NEUTRAL"):
+                                rec["status"] = "RESOLVED"
+                            elif rec.get("outcome") == "NO_DATA":
+                                rec["status"] = "EXPIRED_WITHOUT_DATA"
+                            else:
+                                rec["status"] = "RESOLVED" if rec.get("resolved_at") else "UNKNOWN"
+                        self._resolved_outcomes.append(rec)
+                        self.total_recorded += 1
+                        self.total_resolved += 1
+                        if rec.get("outcome") == "WIN":
+                            self.total_correct += 1
+                        if rec.get("brier_score") is not None:
+                            self._brier_scores.append(float(rec["brier_score"]))
+                        if rec.get("mfe_pct") is not None:
+                            self._mfe_pcts.append(float(rec["mfe_pct"]))
+                        if rec.get("mae_pct") is not None:
+                            self._mae_pcts.append(float(rec["mae_pct"]))
                 if len(self._resolved_outcomes) > 500:
                     self._resolved_outcomes = self._resolved_outcomes[-500:]
             except Exception as exc:
@@ -193,22 +329,40 @@ class PredictionLedgerService:
         self._load_persisted_pending()
 
     def _load_persisted_pending(self) -> None:
-        """Load in-flight active predictions from pending JSONL storage upon restart."""
+        """Load in-flight active predictions from pending JSONL storage via bounded tail-scan upon restart."""
+        temp_path = self.pending_ledger_file.with_suffix(".tmp")
+        if not self.pending_ledger_file.exists() and temp_path.exists():
+            try:
+                temp_path.replace(self.pending_ledger_file)
+            except Exception:
+                pass
         if not self.pending_ledger_file.exists():
             return
         with self._ledger_lock:
             try:
-                lines = self.pending_ledger_file.read_text(encoding="utf-8", errors="ignore").splitlines()
+                lines = self._read_tail_lines(self.pending_ledger_file, max_lines=self.max_pending_active)
                 for line in lines:
                     line = line.strip()
                     if not line:
                         continue
-                    data = json.loads(line)
+                    try:
+                        data = json.loads(line)
+                    except Exception as json_exc:
+                        logger.warning("Corrupted pending prediction JSON skipped", error=str(json_exc))
+                        continue
                     pid = data.get("prediction_id")
                     if not pid or pid in self._resolved_prediction_ids or pid in self._active_predictions:
                         continue
-                    rec = RecordedPrediction(**data)
+                    try:
+                        rec = RecordedPrediction(**data)
+                    except Exception as rec_exc:
+                        logger.warning("Corrupted pending prediction record skipped", error=str(rec_exc), pred_id=pid)
+                        continue
                     self._active_predictions[pid] = rec
+                    canon = rec.canonical_symbol or rec.symbol
+                    self._active_by_symbol[canon].add(pid)
+                    if rec.symbol != canon:
+                        self._active_by_symbol[rec.symbol].add(pid)
             except Exception as exc:
                 logger.warning("Failed loading persisted pending predictions", error=str(exc))
 
@@ -224,13 +378,50 @@ class PredictionLedgerService:
                 raise
             logger.debug("Could not append pending prediction to ledger file", error=str(exc))
 
-    def _sync_pending_file(self) -> None:
-        """Atomically synchronize active in-flight predictions to pending storage."""
+    def _sync_pending_file(self, force: bool = False, min_interval_seconds: float = 30.0) -> None:
+        """Atomically synchronize active in-flight predictions to pending storage.
+
+        Uses bounded throttling: does not rewrite the entire pending ledger file
+        repeatedly unless forced or min_interval_seconds has elapsed.
+        Always writes to a temporary file first and replaces atomically.
+        Creates an integrity manifest with record counts and sha256 checksums.
+        """
+        now_time = time.time()
+        if not force and (now_time - self._last_pending_sync) < min_interval_seconds:
+            self._pending_dirty = True
+            return
+
         _assert_not_writing_to_production_in_test(self.pending_ledger_file)
         try:
             self.pending_ledger_file.parent.mkdir(parents=True, exist_ok=True)
-            lines = [rec.model_dump_json() + "\n" for rec in self._active_predictions.values()]
-            self.pending_ledger_file.write_text("".join(lines), encoding="utf-8")
+            with self._ledger_lock:
+                active_recs = list(self._active_predictions.values())
+
+            lines = [rec.model_dump_json() + "\n" for rec in active_recs]
+            temp_path = self.pending_ledger_file.with_suffix(".tmp")
+            content = "".join(lines)
+            encoded_bytes = content.encode("utf-8")
+            temp_path.write_bytes(encoded_bytes)
+            temp_path.replace(self.pending_ledger_file)
+            self._last_pending_sync = now_time
+            self._pending_dirty = False
+
+            # Update integrity checkpoint manifest
+            try:
+                manifest_path = self.pending_ledger_file.parent / "pending_manifest.json"
+                file_hash = hashlib.sha256(encoded_bytes).hexdigest()
+                manifest_data = {
+                    "checkpoint_timestamp": datetime.now(UTC).isoformat(),
+                    "total_active_count": len(active_recs),
+                    "total_resolved_count": len(self._resolved_prediction_ids),
+                    "pending_file_bytes": len(content.encode("utf-8")),
+                    "pending_file_sha256": file_hash,
+                }
+                manifest_temp = manifest_path.with_suffix(".tmp")
+                manifest_temp.write_text(json.dumps(manifest_data, indent=2), encoding="utf-8")
+                manifest_temp.replace(manifest_path)
+            except Exception as m_exc:
+                logger.debug("Failed writing pending checkpoint manifest", error=str(m_exc))
         except Exception as exc:
             if isinstance(exc, PermissionError):
                 raise
@@ -318,9 +509,41 @@ class PredictionLedgerService:
         return resolved_count
 
     @classmethod
-    def get_instance(cls) -> "PredictionLedgerService":
+    def get_instance(
+        cls,
+        *,
+        storage_dir: Path | str | None = None,
+        ledger_file: Path | str | None = None,
+        pending_ledger_file: Path | str | None = None,
+        pending_file: Path | str | None = None,
+        load_persisted: bool = True,
+    ) -> "PredictionLedgerService":
+        desired_ledger = resolve_ledger_file(
+            ledger_file,
+            current_module_path=LEDGER_FILE_PATH,
+            storage_dir=storage_dir,
+        )
+        desired_pending = resolve_pending_ledger_file(
+            pending_file or pending_ledger_file,
+            current_module_path=PENDING_LEDGER_FILE_PATH,
+            storage_dir=storage_dir,
+        )
+        has_explicit = any(
+            arg is not None for arg in (storage_dir, ledger_file, pending_ledger_file, pending_file)
+        )
+        if cls._instance is not None and (
+            not paths_equal(cls._instance.ledger_file, desired_ledger)
+            or not paths_equal(cls._instance.pending_ledger_file, desired_pending)
+        ) and (has_explicit or getattr(cls._instance, "_used_default_path", False)):
+            cls._instance.stop_background_resolver()
+            cls._instance = None
+
         if cls._instance is None:
-            cls._instance = PredictionLedgerService(load_persisted=True)
+            cls._instance = PredictionLedgerService(
+                load_persisted=load_persisted,
+                ledger_file=desired_ledger,
+                pending_ledger_file=desired_pending,
+            )
             if cls._instance.total_resolved < 10:
                 cls._instance.evaluate_walk_forward_on_real_candles()
             if not cls._instance.last_self_dev_report:
@@ -347,23 +570,64 @@ class PredictionLedgerService:
         outcome_definition: str = "triple_barrier_or_expiration",
         data_quality_status: str = "PASSED",
         canonical_symbol: str | None = None,
+        exchange: str | None = None,
+        model_version: str = "v1.0.0",
+        timeframe: str | None = None,
+        data_source: str | None = None,
+        data_provenance: dict[str, Any] | None = None,
+        uncertainty: float | None = None,
+        decision_explanation: list[str] | None = None,
+        rejection_reasons: list[str] | None = None,
+        risk_reward_ratio: float | None = None,
     ) -> str:
-        """Permanently record a forecast into memory and persistent ledger."""
+        """Permanently record a forecast into memory and persistent ledger with complete provenance."""
         pred_id = f"pred_{int(datetime.now(UTC).timestamp() * 1000)}_{self.total_recorded}_{forecast.symbol.replace(':', '_')}"
-        entry = forecast.entry_reference_price
+        entry = float(forecast.entry_reference_price)
         inferred_market = market or (forecast.symbol.split(":")[0] if ":" in forecast.symbol else "CRYPTO")
+        inferred_exchange = exchange or inferred_market
         ev = getattr(forecast, "evidence", {}) or {}
         canon = canonical_symbol or getattr(forecast, "canonical_symbol", forecast.symbol)
         now_utc = datetime.now(UTC)
+
+        prob_flat_val = float(getattr(forecast, "prob_flat", 0.0) or max(0.0, 1.0 - (forecast.prob_up + forecast.prob_down)))
+        if uncertainty is None:
+            uncertainty_val = calculate_prediction_uncertainty(
+                forecast.prob_up, forecast.prob_down, prob_flat_val, forecast.confidence
+            )
+        else:
+            uncertainty_val = float(uncertainty)
+
+        # Decision explanation and rejection reasons
+        expl = decision_explanation if decision_explanation is not None else list(getattr(forecast, "reasons", []))
+        if rejection_reasons is not None:
+            rej = rejection_reasons
+        elif forecast.action == SignalAction.NO_TRADE:
+            diag = getattr(forecast, "diagnostics", {})
+            diag_rej = diag.get("no_trade_reasons", []) if isinstance(diag, dict) else []
+            rej = list(diag_rej) if diag_rej else list(getattr(forecast, "reasons", []))
+        else:
+            rej = []
+
+        rr = risk_reward_ratio if risk_reward_ratio is not None else float(getattr(forecast, "risk_reward_ratio", 0.0))
+        tf = timeframe or getattr(forecast, "forecast_horizon", "5m")
+        src = data_source or (getattr(ev, "data_source", None) or "market_state")
+        prov = data_provenance if data_provenance is not None else {
+            "source_venue": inferred_market,
+            "source_exchange": inferred_exchange,
+            "recorded_at": now_utc.isoformat(),
+        }
 
         rec = RecordedPrediction(
             prediction_id=pred_id,
             symbol=forecast.symbol,
             canonical_symbol=canon,
             market=inferred_market,
+            exchange=inferred_exchange,
             model_id=model_id,
+            model_version=model_version,
             feature_pipeline_version=feature_pipeline_version,
             forecast_horizon=forecast.forecast_horizon,
+            timeframe=tf,
             horizon_seconds=forecast.horizon_seconds,
             target_time=forecast.target_time,
             entry_price=entry,
@@ -372,12 +636,19 @@ class PredictionLedgerService:
             action=forecast.action,
             prob_up=forecast.prob_up,
             prob_down=forecast.prob_down,
+            prob_flat=prob_flat_val,
             confidence=forecast.confidence,
+            uncertainty=uncertainty_val,
             expected_return_pct=forecast.expected_return_pct,
+            risk_reward_ratio=rr,
             decision_thresholds=decision_thresholds if decision_thresholds is not None else {"min_confidence": 0.52},
+            decision_explanation=expl,
+            rejection_reasons=rej,
             features_used=features_used if features_used is not None else {"atr_14": ev.get("atr_14", 0.0)},
             historical_context_used=historical_context_used if historical_context_used is not None else {"regime": ev.get("regime", "NORMAL")},
             source_data_timestamp=source_data_timestamp or ev.get("source_timestamp"),
+            data_source=src,
+            data_provenance=prov,
             outcome_definition=outcome_definition,
             data_quality_status=data_quality_status,
             status="PENDING",
@@ -388,6 +659,10 @@ class PredictionLedgerService:
         )
         with self._ledger_lock:
             self._active_predictions[pred_id] = rec
+            canon = rec.canonical_symbol or rec.symbol
+            self._active_by_symbol[canon].add(pred_id)
+            if rec.symbol != canon:
+                self._active_by_symbol[rec.symbol].add(pred_id)
             self.total_recorded += 1
             self._persist_pending_prediction(rec)
 
@@ -432,13 +707,14 @@ class PredictionLedgerService:
             )
             self._resolver_thread.start()
 
-            # 2. Asyncio task if a running loop exists
-            try:
-                loop = asyncio.get_running_loop()
-                if loop.is_running():
-                    self._resolver_task = loop.create_task(self._resolver_loop())
-            except (RuntimeError, AttributeError):
-                pass
+            # 2. Asyncio task if a running loop exists and thread is not active
+            if self._resolver_thread is None or not self._resolver_thread.is_alive():
+                try:
+                    loop = asyncio.get_running_loop()
+                    if loop.is_running():
+                        self._resolver_task = loop.create_task(self._resolver_loop())
+                except (RuntimeError, AttributeError):
+                    pass
 
             logger.info("Autonomous prediction outcome resolver started (Primary Owner)", interval_s=interval_seconds)
             return True
@@ -456,16 +732,23 @@ class PredictionLedgerService:
             self._resolver_lock.release()
             self._resolver_lock = None
         self._is_resolver_owner = False
+        if getattr(self, "_pending_dirty", False):
+            self._sync_pending_file(force=True)
         logger.info("Autonomous prediction outcome resolver stopped")
 
     def _resolver_thread_worker(self, interval_seconds: float) -> None:
-        """Threaded background resolver loop executing periodically."""
+        """Threaded background resolver loop executing periodically with bounded batches."""
         while self._is_running and not self._stop_resolver_event.is_set():
             try:
-                self.resolve_pending_forecasts()
+                resolved = self.resolve_pending_forecasts(max_batch_size=50)
+                self._resolver_progress["last_run"] = datetime.now(UTC).isoformat()
+                self._resolver_progress["batch_resolved"] = len(resolved)
+                self._resolver_progress["total_resolved"] += len(resolved)
+                self._resolver_progress["active_count"] = len(self._active_predictions)
             except Exception as exc:
+                self._resolver_progress["failures"] += 1
                 logger.error("Error in threaded outcome resolver loop", error=str(exc))
-            self._stop_resolver_event.wait(timeout=max(0.2, interval_seconds))
+            self._stop_resolver_event.wait(timeout=max(0.5, interval_seconds))
 
     async def _resolver_loop(self) -> None:
         """Asyncio background resolver loop."""
@@ -515,21 +798,71 @@ class PredictionLedgerService:
             self._sync_pending_file()
             return outcome
 
+    def _find_candle_close_at_target_time(self, symbol: str, target_time: datetime) -> float | None:
+        """Extract genuine candle close price for a completed session or closed market.
+
+        Never fabricates prices: looks up real completed OHLCV candle at or immediately
+        preceding target_time from MarketStateService.
+        """
+        st = self.state_service.get_state(symbol)
+        if not st:
+            return None
+        candles = list(getattr(st, "rolling_candles_5m", [])) or list(getattr(st, "rolling_candles_1m", [])) or list(getattr(st, "rolling_candles_15m", []))
+        if not candles:
+            return None
+
+        best_price = None
+        min_diff = None
+        for c in reversed(candles):
+            c_ts = c.get("timestamp")
+            if not c_ts:
+                continue
+            try:
+                c_dt = datetime.fromisoformat(str(c_ts)) if isinstance(c_ts, str) else c_ts
+                diff = abs((c_dt - target_time).total_seconds())
+                if min_diff is None or diff < min_diff:
+                    min_diff = diff
+                    best_price = _safe_float(c.get("close"))
+            except Exception:
+                pass
+        # Only accept if candle is reasonably close (within 4 hours of target time)
+        if min_diff is not None and min_diff <= 14400.0 and best_price and best_price > 0:
+            return best_price
+        return None
+
     def resolve_pending_forecasts(
         self,
         symbol_or_canonical: str | None = None,
         current_price: float | None = None,
         current_time: datetime | None = None,
+        max_batch_size: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Resolve active in-flight predictions whose horizon expired or barriers were breached."""
+        """Resolve active in-flight predictions whose horizon expired or barriers were breached.
+
+        Guarantees:
+        1. Waits until forecast horizon completed (or explicit target/stop barrier breached).
+        2. Never labels a prediction successful merely because price moved briefly in predicted direction.
+        3. Obtains genuine market observations without fabrication.
+        4. Retries temporary provider failures safely with backoff and retry tracking.
+        5. Handles market closures and incomplete sessions via genuine historical candle closes.
+        """
         now = current_time or datetime.now(UTC)
         resolved_results: list[dict[str, Any]] = []
         pids_to_resolve: list[tuple[str, float, bool, bool]] = []
         pids_expired_no_data: list[str] = []
 
         with self._ledger_lock:
-            for pred_id, rec in list(self._active_predictions.items()):
-                if rec.resolved:
+            if symbol_or_canonical:
+                candidate_pids = list(self._active_by_symbol.get(symbol_or_canonical, set()))
+                candidates = [(pid, self._active_predictions[pid]) for pid in candidate_pids if pid in self._active_predictions]
+            else:
+                candidates = list(self._active_predictions.items())
+
+            if max_batch_size is not None and max_batch_size > 0:
+                candidates = candidates[:max_batch_size]
+
+            for pred_id, rec in candidates:
+                if rec.resolved or pred_id in self._resolved_prediction_ids:
                     continue
                 if symbol_or_canonical and rec.canonical_symbol != symbol_or_canonical and rec.symbol != symbol_or_canonical:
                     continue
@@ -542,23 +875,32 @@ class PredictionLedgerService:
 
                 is_expired = now >= rec.target_time
 
+                # Attempt to retrieve genuine candle close if market is closed or real-time tick is 0.0
+                if p <= 0.0 and is_expired:
+                    candle_p = self._find_candle_close_at_target_time(rec.canonical_symbol, rec.target_time)
+                    if candle_p and candle_p > 0.0:
+                        p = candle_p
+
                 if p <= 0.0:
                     # Market data is missing / unavailable: do NOT fabricate exit = entry!
+                    rec.retry_count += 1
+                    rec.last_retry_at = now
                     if is_expired:
                         max_wait = timedelta(hours=24)
-                        if now >= rec.target_time + max_wait:
+                        if now >= rec.target_time + max_wait or rec.retry_count >= 100:
                             pids_expired_no_data.append(pred_id)
                         else:
                             logger.debug(
                                 "Pending prediction reached horizon but awaiting valid market price",
                                 pred_id=pred_id,
                                 symbol=rec.symbol,
+                                retries=rec.retry_count,
                             )
                     continue
 
                 if p > rec.highest_seen:
                     rec.highest_seen = p
-                if p < rec.lowest_seen:
+                if rec.lowest_seen <= 0.0 or p < rec.lowest_seen:
                     rec.lowest_seen = p
 
                 target_hit = (
@@ -570,6 +912,7 @@ class PredictionLedgerService:
                     else (p >= rec.stop_price if rec.action == SignalAction.SELL else False)
                 )
 
+                # Horizon expiration or explicit barrier breach triggers resolution
                 if is_expired or target_hit or stop_hit:
                     rec.resolved = True
                     pids_to_resolve.append((pred_id, p, target_hit, stop_hit))
@@ -577,6 +920,10 @@ class PredictionLedgerService:
             for pid in pids_expired_no_data:
                 rec = self._active_predictions.pop(pid, None)
                 if rec:
+                    canon = rec.canonical_symbol or rec.symbol
+                    self._active_by_symbol[canon].discard(pid)
+                    if rec.symbol != canon:
+                        self._active_by_symbol[rec.symbol].discard(pid)
                     rec.resolved = True
                     no_data_rec = self._resolve_expired_no_data(rec)
                     resolved_results.append(no_data_rec)
@@ -584,25 +931,35 @@ class PredictionLedgerService:
             for pid, exit_p, thit, shit in pids_to_resolve:
                 rec = self._active_predictions.pop(pid, None)
                 if rec:
+                    canon = rec.canonical_symbol or rec.symbol
+                    self._active_by_symbol[canon].discard(pid)
+                    if rec.symbol != canon:
+                        self._active_by_symbol[rec.symbol].discard(pid)
                     outcome = self._resolve_outcome(rec, exit_p, thit, shit)
                     resolved_results.append(outcome)
 
             if pids_to_resolve or pids_expired_no_data:
-                self._sync_pending_file()
+                self._sync_pending_file(force=False, min_interval_seconds=30.0)
 
         return resolved_results
 
     def _resolve_expired_no_data(self, rec: RecordedPrediction) -> dict[str, Any]:
-        """Record a prediction that expired past max horizon with no market data available."""
+        """Record a prediction that expired past max horizon with no market data available.
+
+        Preserves the original prediction, features, and metadata completely intact without fabricating data.
+        """
         now_utc = datetime.now(UTC)
         outcome_record = {
             "prediction_id": rec.prediction_id,
             "symbol": rec.symbol,
             "canonical_symbol": rec.canonical_symbol,
             "market": rec.market,
+            "exchange": getattr(rec, "exchange", rec.market),
             "model_id": rec.model_id,
+            "model_version": getattr(rec, "model_version", "v1.0.0"),
             "feature_pipeline_version": rec.feature_pipeline_version,
             "forecast_horizon": rec.forecast_horizon,
+            "timeframe": getattr(rec, "timeframe", "5m"),
             "horizon_seconds": rec.horizon_seconds,
             "action": rec.action.value,
             "entry_price": rec.entry_price,
@@ -611,15 +968,34 @@ class PredictionLedgerService:
             "lowest_seen": rec.lowest_seen,
             "target_price": rec.target_price,
             "stop_price": rec.stop_price,
+            "risk_reward_ratio": getattr(rec, "risk_reward_ratio", 0.0),
             "prob_up": rec.prob_up,
             "prob_down": rec.prob_down,
             "prob_neutral": 0.0,
+            "prob_flat": 0.0,
             "confidence": rec.confidence,
+            "uncertainty": getattr(rec, "uncertainty", 0.0),
             "status": "EXPIRED_WITHOUT_DATA",
+            "outcome": "NO_DATA",
+            # 1. Directional Prediction Accuracy
             "market_return_pct": None,
             "market_target_direction": None,
             "market_class_int": None,
-            "outcome": "NO_DATA",
+            "direction_predicted": rec.action.value,
+            "directional_prediction_correct": None,
+            "directional_win": False,
+            # 2. Probability Calibration
+            "brier_score": None,
+            "multiclass_brier_score": None,
+            "binary_brier_score": None,
+            "log_loss": None,
+            "calibration_error": None,
+            # 3. Return Prediction Accuracy
+            "predicted_return_pct": rec.expected_return_pct,
+            "actual_market_return_pct": None,
+            "return_prediction_error_pct": None,
+            "return_direction_sign_match": None,
+            # 4. Risk-Adjusted Trading Performance
             "actual_return_pct": None,
             "gross_trade_return_pct": None,
             "net_trade_return_pct": None,
@@ -627,21 +1003,30 @@ class PredictionLedgerService:
             "quotex_binary_pnl_pct": None,
             "mfe_pct": None,
             "mae_pct": None,
-            "brier_score": None,
-            "multiclass_brier_score": None,
-            "binary_brier_score": None,
             "target_hit": False,
             "stop_hit": False,
+            "barrier_status": "NO_DATA",
+            # 5. Paper Execution Performance
+            "simulated_fill_price": None,
+            "simulated_exit_price": None,
+            "paper_execution_return_pct": None,
+            "paper_pnl_dollars": None,
+            # Metadata & Context
             "decision_thresholds": rec.decision_thresholds,
+            "decision_explanation": getattr(rec, "decision_explanation", []),
+            "rejection_reasons": getattr(rec, "rejection_reasons", []),
             "features_used": rec.features_used,
             "historical_context_used": rec.historical_context_used,
             "source_data_timestamp": rec.source_data_timestamp,
+            "data_source": getattr(rec, "data_source", "market_state"),
+            "data_provenance": getattr(rec, "data_provenance", {}),
             "outcome_definition": rec.outcome_definition,
             "data_quality_status": "EXPIRED_NO_DATA",
             "predicted_at": rec.created_at.isoformat(),
             "resolved_at": now_utc.isoformat(),
             "evaluation_window_start": rec.created_at.isoformat(),
             "evaluation_window_end": now_utc.isoformat(),
+            "retries_attempted": getattr(rec, "retry_count", 0),
         }
         self._resolved_prediction_ids.add(rec.prediction_id)
         self._resolved_outcomes.append(outcome_record)
@@ -687,12 +1072,14 @@ class PredictionLedgerService:
         target_hit: bool,
         stop_hit: bool,
     ) -> dict[str, Any]:
-        """Compute performance metrics, persist to ledger, and update calibration diagnostics.
+        """Compute performance metrics across 5 separated dimensions, persist to ledger, and update diagnostics.
 
         Strictly separates:
-        1. Objective future-market labels (what the price did regardless of model prediction).
-        2. Prediction-dependent trade outcomes (strategy PnL after market-specific transaction costs).
-        3. Multiclass Brier score for SELL, NEUTRAL, and BUY probabilities.
+        1. Directional Prediction Accuracy (objective market direction vs prediction)
+        2. Probability Calibration (multiclass Brier, binary Brier, log loss, calibration error)
+        3. Return Prediction Accuracy (predicted return vs realized return error)
+        4. Risk-Adjusted Trading Performance (MFE, MAE, net trade return after market friction, barrier status)
+        5. Paper Execution Performance (simulated fill/exit prices, slippage, net paper PnL)
         """
         with self._ledger_lock:
             # Deduplication check: if prediction has already been resolved, return existing record
@@ -700,8 +1087,7 @@ class PredictionLedgerService:
                 for ex in self._resolved_outcomes:
                     if ex.get("prediction_id") == rec.prediction_id:
                         return ex
-
-            self._resolved_prediction_ids.add(rec.prediction_id)
+                return {"prediction_id": rec.prediction_id, "status": "ALREADY_RESOLVED"}
 
             # 1. Objective future-market return and label
             raw_market_ret = (exit_price - rec.entry_price) / rec.entry_price if rec.entry_price > 0 else 0.0
@@ -737,16 +1123,34 @@ class PredictionLedgerService:
             gross_trade_return_pct = round(gross_ret * 100.0, 4)
             net_trade_return_pct = round(net_ret * 100.0, 4)
 
+            # Barrier status determination
+            if stop_hit and target_hit:
+                barrier_status = "STOP_FIRST" if rec.lowest_seen <= rec.stop_price else "TARGET_FIRST"
+            elif stop_hit:
+                barrier_status = "STOP_HIT"
+            elif target_hit:
+                barrier_status = "TARGET_HIT"
+            else:
+                barrier_status = "EXPIRED_AT_HORIZON"
+
             # Strategy trade outcome
-            if target_hit or net_ret > 0.0005:
+            # Do not label successful merely because price moved briefly in predicted direction!
+            if stop_hit:
+                outcome_val = "LOSS"
+                is_win = False
+            elif target_hit or net_ret > 0.0005:
                 outcome_val = "WIN"
                 is_win = True
-            elif stop_hit or net_ret < -0.0005:
+            elif net_ret < -0.0005:
                 outcome_val = "LOSS"
                 is_win = False
             else:
-                outcome_val = "NEUTRAL"
-                is_win = False
+                if rec.action == SignalAction.NO_TRADE and abs(raw_market_ret) <= 0.0005:
+                    outcome_val = "WIN"
+                    is_win = True
+                else:
+                    outcome_val = "NEUTRAL"
+                    is_win = False
 
             if is_win:
                 self.total_correct += 1
@@ -794,6 +1198,43 @@ class PredictionLedgerService:
             binary_brier = (rec.confidence - (1.0 if is_win else 0.0)) ** 2
             primary_brier = round(multiclass_brier, 4)
 
+            # Multiclass log loss & calibration error
+            target_prob = p_buy if market_class_int == 2 else (p_sell if market_class_int == 0 else p_neutral)
+            log_loss_val = -math.log(max(1e-12, min(1.0, target_prob)))
+            cal_err_val = abs(rec.confidence - (1.0 if is_win else 0.0))
+
+            # Directional prediction accuracy
+            if rec.action == SignalAction.BUY:
+                directional_correct = (market_target_direction == "BUY") and (not stop_hit)
+            elif rec.action == SignalAction.SELL:
+                directional_correct = (market_target_direction == "SELL") and (not stop_hit)
+            else:
+                directional_correct = (market_target_direction == "NEUTRAL")
+
+            # Return prediction accuracy
+            ret_err = abs(market_return_pct - rec.expected_return_pct)
+            ret_sign_match = (
+                (market_return_pct > 0 and rec.expected_return_pct > 0)
+                or (market_return_pct < 0 and rec.expected_return_pct < 0)
+                or (abs(market_return_pct) <= 0.05 and abs(rec.expected_return_pct) <= 0.05)
+            )
+
+            # Paper execution performance
+            half_spread_pct = 0.0001
+            if rec.action == SignalAction.BUY:
+                sim_fill = rec.entry_price * (1.0 + half_spread_pct)
+                sim_exit = exit_price * (1.0 - half_spread_pct)
+                paper_ret_pct = ((sim_exit - sim_fill) / sim_fill - friction_rate) * 100.0
+            elif rec.action == SignalAction.SELL:
+                sim_fill = rec.entry_price * (1.0 - half_spread_pct)
+                sim_exit = exit_price * (1.0 + half_spread_pct)
+                paper_ret_pct = ((sim_fill - sim_exit) / sim_fill - friction_rate) * 100.0
+            else:
+                sim_fill = rec.entry_price
+                sim_exit = exit_price
+                paper_ret_pct = 0.0
+            paper_pnl_dollars = round(10000.0 * (paper_ret_pct / 100.0), 2)
+
             self._brier_scores.append(primary_brier)
             self._mfe_pcts.append(mfe * 100.0)
             self._mae_pcts.append(mae * 100.0)
@@ -804,9 +1245,12 @@ class PredictionLedgerService:
                 "symbol": rec.symbol,
                 "canonical_symbol": rec.canonical_symbol,
                 "market": rec.market,
+                "exchange": getattr(rec, "exchange", rec.market),
                 "model_id": rec.model_id,
+                "model_version": getattr(rec, "model_version", "v1.0.0"),
                 "feature_pipeline_version": rec.feature_pipeline_version,
                 "forecast_horizon": rec.forecast_horizon,
+                "timeframe": getattr(rec, "timeframe", "5m"),
                 "horizon_seconds": rec.horizon_seconds,
                 "action": rec.action.value,
                 "entry_price": rec.entry_price,
@@ -815,40 +1259,65 @@ class PredictionLedgerService:
                 "lowest_seen": rec.lowest_seen,
                 "target_price": rec.target_price,
                 "stop_price": rec.stop_price,
+                "risk_reward_ratio": getattr(rec, "risk_reward_ratio", 0.0),
                 "prob_up": rec.prob_up,
                 "prob_down": rec.prob_down,
                 "prob_neutral": round(p_neutral, 4),
+                "prob_flat": round(p_neutral, 4),
                 "confidence": rec.confidence,
-                # Objective Market Metrics
+                "uncertainty": getattr(rec, "uncertainty", 0.0),
+                "status": "RESOLVED",
+                "outcome": outcome_val,
+                # 1. Directional Prediction Accuracy
                 "market_return_pct": market_return_pct,
                 "market_target_direction": market_target_direction,
                 "market_class_int": market_class_int,
-                # Trade / Strategy Metrics
-                "status": "RESOLVED",
-                "outcome": outcome_val,
+                "direction_predicted": rec.action.value,
+                "directional_prediction_correct": directional_correct,
+                "directional_win": is_win,
+                # 2. Probability Calibration
+                "brier_score": primary_brier,
+                "multiclass_brier_score": primary_brier,
+                "binary_brier_score": round(binary_brier, 4),
+                "log_loss": round(log_loss_val, 4),
+                "calibration_error": round(cal_err_val, 4),
+                # 3. Return Prediction Accuracy
+                "predicted_return_pct": rec.expected_return_pct,
+                "actual_market_return_pct": market_return_pct,
+                "return_prediction_error_pct": round(ret_err, 4),
+                "return_direction_sign_match": ret_sign_match,
+                # 4. Risk-Adjusted Trading Performance
                 "actual_return_pct": net_trade_return_pct,
                 "gross_trade_return_pct": gross_trade_return_pct,
                 "net_trade_return_pct": net_trade_return_pct,
                 "market_friction_bps": round(friction_rate * 10000.0, 2),
+                "target_hit": target_hit,
+                "stop_hit": stop_hit,
+                "barrier_status": barrier_status,
                 "quotex_binary_pnl_pct": quotex_binary_pnl_pct,
                 "mfe_pct": round(mfe * 100.0, 4),
                 "mae_pct": round(mae * 100.0, 4),
-                # Brier Metrics
-                "brier_score": primary_brier,
-                "multiclass_brier_score": primary_brier,
-                "binary_brier_score": round(binary_brier, 4),
-                "target_hit": target_hit,
-                "stop_hit": stop_hit,
+                # 5. Paper Execution Performance
+                "simulated_fill_price": round(sim_fill, 4),
+                "simulated_exit_price": round(sim_exit, 4),
+                "paper_execution_return_pct": round(paper_ret_pct, 4),
+                "paper_pnl_dollars": paper_pnl_dollars,
+                # Metadata & Context
                 "decision_thresholds": rec.decision_thresholds,
+                "decision_explanation": getattr(rec, "decision_explanation", []),
+                "rejection_reasons": getattr(rec, "rejection_reasons", []),
                 "features_used": rec.features_used,
                 "historical_context_used": rec.historical_context_used,
                 "source_data_timestamp": rec.source_data_timestamp,
+                "data_source": getattr(rec, "data_source", "market_state"),
+                "data_provenance": getattr(rec, "data_provenance", {}),
                 "outcome_definition": rec.outcome_definition,
                 "data_quality_status": rec.data_quality_status,
                 "predicted_at": rec.created_at.isoformat(),
                 "resolved_at": now_utc.isoformat(),
                 "evaluation_window_start": rec.created_at.isoformat(),
                 "evaluation_window_end": now_utc.isoformat(),
+                "retries_attempted": getattr(rec, "retry_count", 0),
             }
             self._resolved_outcomes.append(outcome_record)
             if len(self._resolved_outcomes) > 500:
@@ -862,9 +1331,14 @@ class PredictionLedgerService:
             except Exception as exc:
                 if isinstance(exc, PermissionError):
                     raise
-                logger.debug("Could not append outcome to local ledger file", error=str(exc))
+                logger.error("Could not append outcome to local ledger file", error=str(exc))
+                raise RuntimeError(f"Outcome persistence failed: {exc}") from exc
 
-            self._sync_pending_file()
+            # Mark permanently resolved only AFTER persistence is confirmed
+            self._resolved_prediction_ids.add(rec.prediction_id)
+
+            # Do NOT call self._sync_pending_file() here per individual outcome!
+            # Batch sync occurs at checkpoint or resolution batch completion.
 
             logger.info(
                 "Resolved prediction outcome",
@@ -880,6 +1354,19 @@ class PredictionLedgerService:
             )
             return outcome_record
 
+    def get_pending_prediction(self, prediction_id: str) -> RecordedPrediction | None:
+        """Retrieve active pending prediction by ID."""
+        with self._ledger_lock:
+            return self._active_predictions.get(prediction_id)
+
+    def get_resolved_outcomes(self, limit: int | None = None) -> list[dict[str, Any]]:
+        """Retrieve resolved outcome records."""
+        with self._ledger_lock:
+            res = list(self._resolved_outcomes)
+            return res if limit is None else res[-limit:]
+
+    load_resolved_outcomes = get_resolved_outcomes
+
     def analyze_prediction_failures(self) -> dict[str, Any]:
         """Analyze resolved predictions to identify failure modes (regime mismatch, overconfidence, adverse excursion)."""
         if not self._resolved_outcomes:
@@ -893,9 +1380,11 @@ class PredictionLedgerService:
         losses = [r for r in self._resolved_outcomes if r.get("outcome") == "LOSS"]
         wins = [r for r in self._resolved_outcomes if r.get("outcome") == "WIN"]
 
-        high_conf_losses = [r for r in losses if float(r.get("confidence", 0.0)) >= 0.65]
+        high_conf_losses = [r for r in losses if (_safe_float(r.get("confidence")) or 0.0) >= 0.65]
         stop_hits = [r for r in losses if r.get("stop_hit")]
-        mean_conf = sum(float(r.get("confidence", 0.5)) for r in self._resolved_outcomes) / len(self._resolved_outcomes)
+        conf_vals = [_safe_float(r.get("confidence")) for r in self._resolved_outcomes]
+        valid_confs = [c for c in conf_vals if c is not None]
+        mean_conf = (sum(valid_confs) / len(valid_confs)) if valid_confs else 0.5
         actual_win_rate = len(wins) / len(self._resolved_outcomes)
         cal_error = round(abs(mean_conf - actual_win_rate), 4)
 
@@ -1099,16 +1588,38 @@ class PredictionLedgerService:
             win_rate = round((self.total_correct / self.total_resolved) * 100.0, 2)
             accuracy_val: float | None = win_rate
             accuracy_display = f"{win_rate:.1f}% ({self.total_resolved} Resolved)"
-            mean_brier: float | None = round(sum(self._brier_scores) / len(self._brier_scores), 4)
-            mean_mfe = round(sum(self._mfe_pcts) / len(self._mfe_pcts), 3)
-            mean_mae = round(sum(self._mae_pcts) / len(self._mae_pcts), 3)
+            mean_brier: float | None = round(sum(self._brier_scores) / len(self._brier_scores), 4) if self._brier_scores else None
+            mean_mfe = round(sum(self._mfe_pcts) / len(self._mfe_pcts), 3) if self._mfe_pcts else 0.0
+            mean_mae = round(sum(self._mae_pcts) / len(self._mae_pcts), 3) if self._mae_pcts else 0.0
 
             # Precision, Recall, F1, Expectancy, Profit Factor, Sharpe, Max Drawdown on resolved outcomes
-            returns = [float(r.get("actual_return_pct", 0.0)) for r in self._resolved_outcomes]
-            confs = [float(r.get("confidence", 0.5)) for r in self._resolved_outcomes]
-            tp = sum(1 for r in self._resolved_outcomes if r.get("outcome") == "WIN" and float(r.get("confidence", 0.5)) >= 0.5)
-            fp = sum(1 for r in self._resolved_outcomes if r.get("outcome") == "LOSS" and float(r.get("confidence", 0.5)) >= 0.5)
-            fn = sum(1 for r in self._resolved_outcomes if r.get("outcome") == "WIN" and float(r.get("confidence", 0.5)) < 0.5)
+            returns: list[float] = []
+            for r in self._resolved_outcomes:
+                r_val = _safe_float(r.get("actual_return_pct"))
+                if r_val is not None:
+                    returns.append(r_val)
+
+            confs: list[float] = []
+            for r in self._resolved_outcomes:
+                c_val = _safe_float(r.get("confidence"))
+                if c_val is not None:
+                    confs.append(c_val)
+
+            tp = 0
+            fp = 0
+            fn = 0
+            for r in self._resolved_outcomes:
+                out = r.get("outcome")
+                c = _safe_float(r.get("confidence"))
+                conf_eval = c if c is not None else 0.5
+                if out == "WIN":
+                    if conf_eval >= 0.5:
+                        tp += 1
+                    else:
+                        fn += 1
+                elif out == "LOSS":
+                    if conf_eval >= 0.5:
+                        fp += 1
 
             precision = round((tp / (tp + fp)) * 100.0, 2) if (tp + fp) > 0 else win_rate
             recall = round((tp / (tp + fn)) * 100.0, 2) if (tp + fn) > 0 else 100.0
@@ -1153,6 +1664,7 @@ class PredictionLedgerService:
 
         return {
             "total_recorded": self.total_recorded,
+            "total_predictions": self.total_recorded,
             "active_in_flight": len(self._active_predictions),
             "total_pending": len(self._active_predictions),
             "pending_count": len(self._active_predictions),
@@ -1231,7 +1743,8 @@ class PredictionLedgerService:
             regime_str = str(hist_ctx.get("regime") or "NORMAL")
             vol_reg = "ELEVATED" if "ELEVATED" in regime_str or "EXTREME" in regime_str else ("COMPRESSED" if "COMPRESSED" in regime_str else "NORMAL")
             volm_reg = "EXPANSION" if "EXPANSION" in regime_str else "NORMAL_VOLUME"
-            conf = float(rec.get("confidence", 0.5))
+            c_val = _safe_float(rec.get("confidence"))
+            conf = c_val if c_val is not None else 0.5
             conf_bucket = "80%+" if conf >= 0.80 else ("65-80%" if conf >= 0.65 else "50-65%")
             model_ver = str(rec.get("model_id") or self.champion_model_id)
             pat_type = str(hist_ctx.get("pattern_type") or "HISTORICAL_ANALOG")

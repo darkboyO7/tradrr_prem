@@ -6,11 +6,14 @@ merging for multi-timeframe feature sets.
 """
 
 from datetime import timedelta
+from typing import Any
 
+import numpy as np
 import pandas as pd
 
 from core.logging import get_logger
 from data.candle.resampler import parse_timeframe_to_minutes
+from features.contracts import CompositeFeatureVector
 from features.microstructure import compute_microstructure_features
 from features.momentum import compute_momentum_features
 from features.price import compute_price_features
@@ -69,7 +72,30 @@ class FeaturePipeline:
         result = pd.concat(feature_blocks, axis=1)
         # Drop any duplicated column names if they occur
         result = result.loc[:, ~result.columns.duplicated()]
+        # Numerical hygiene: replace infinite values and fill NaNs
+        numeric_cols = result.select_dtypes(include=[np.number]).columns
+        result[numeric_cols] = result[numeric_cols].replace([np.inf, -np.inf], 0.0).fillna(0.0)
         return result
+
+    def to_feature_vectors(
+        self,
+        df: pd.DataFrame,
+        symbol: str,
+        timeframe: str,
+    ) -> list[CompositeFeatureVector]:
+        """Convert a feature DataFrame into a sequence of strongly-typed CompositeFeatureVector instances."""
+        if df.empty:
+            return []
+        vectors: list[CompositeFeatureVector] = []
+        for _, row in df.iterrows():
+            vectors.append(
+                CompositeFeatureVector.from_dataframe_row(
+                    row=row,
+                    symbol=symbol,
+                    timeframe=timeframe,
+                )
+            )
+        return vectors
 
     def merge_multi_timeframe_features(
         self,

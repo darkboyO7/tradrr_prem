@@ -78,5 +78,5 @@ def test_binary_options_backtest_execution():
 def test_binary_options_insufficient_bars():
     df = create_synthetic_candle_df(10)
     engine = BacktestEngine()
-    with pytest.raises(ValueError, match="Insufficient bars"):
+    with pytest.raises(ValueError, match="(?i)insufficient bars"):
         engine.run_binary_options(df=df, expiry_bars=5)

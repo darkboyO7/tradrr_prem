@@ -21,6 +21,7 @@ from analysis.regime import MarketRegimeDetector
 from core.events import DataSourceState, NormalizedQuoteEvent
 from core.instrument import MarketType
 from core.logging import get_logger
+from core.storage_paths import PROD_DATA_DIR, get_universe_dir, resolve_storage_path
 from core.symbol_resolver import SymbolResolver
 from core.universe import QuotexDiscoveryAdapter, UniverseService
 from data.ingestion.nse import _get_http_client
@@ -62,6 +63,10 @@ class ScannedOpportunity(BaseModel):
     model_quality: str = "REGIME_CALIBRATED_ENSEMBLE"
     signal_timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
     reasons: list[str] = Field(default_factory=list)
+
+    @property
+    def prob_neutral(self) -> float:
+        return self.prob_flat
 
 
 class MarketScannerReport(BaseModel):
@@ -320,30 +325,14 @@ class MarketScannerService:
                             )
                         )
                     else:
-                        # Fallback for unqueried/offline FX pair
-                        default_fx_ref = {
-                            "EURUSD": 1.115, "GBPUSD": 1.305, "USDJPY": 152.5, "USDCHF": 0.865,
-                            "AUDUSD": 0.665, "USDCAD": 1.385, "EURGBP": 0.855, "EURJPY": 170.2,
-                            "GBPJPY": 199.1, "AUDJPY": 101.4, "NZDUSD": 0.602, "CHFJPY": 176.3,
-                            "EURAUD": 1.677, "EURCAD": 1.544, "GBPAUD": 1.962, "GBPCAD": 1.807,
-                            "GBPCHF": 1.129, "CADJPY": 110.1, "NZDJPY": 91.8, "EURCHF": 0.935,
-                        }
-                        if fx_cache_data is None:
-                            fx_cache_file = Path(__file__).resolve().parent.parent / "data" / "universe" / "fx_candles_cache.json"
-                            if fx_cache_file.exists():
-                                try:
-                                    fx_cache_data = json.loads(fx_cache_file.read_text(encoding="utf-8"))
-                                except Exception:
-                                    fx_cache_data = {}
-                            else:
-                                fx_cache_data = {}
-                        if fx_cache_data and und_fx in fx_cache_data and fx_cache_data[und_fx]:
-                            c_last = fx_cache_data[und_fx][-1]
-                            c_p = float(c_last.get("close", 1.0))
-                        else:
-                            c_p = float(default_fx_ref.get(und_fx, 1.0))
-                        synth_d = [c_p, c_p, c_p * 1.001, c_p * 0.999, 100000.0, 50.0, c_p * 0.005, 18.0, 20.0, 20.0, 0.0, 0.0, c_p, c_p, c_p * 1.01, c_p * 0.99, 0.0, 0.0]
-                        snapshots.append(self._parse_tv_row(qx_rec.quotex_symbol, qx_rec.canonical_symbol, MarketType.QUOTEX, synth_d, now))
+                        snapshots.append({
+                            "symbol": qx_rec.quotex_symbol,
+                            "canonical_symbol": qx_rec.canonical_symbol,
+                            "market": MarketType.QUOTEX,
+                            "close": 0.0,
+                            "live_data_unavailable": True,
+                            "is_stale": True,
+                        })
                 elif qx_rec.underlying_instrument.startswith("CRYPTO:"):
                     und_crypto = qx_rec.underlying_instrument.split(":", 1)[1]
                     if und_crypto in crypto_by_sym:
@@ -357,14 +346,14 @@ class MarketScannerService:
                             )
                         )
                     else:
-                        und_inst = SymbolResolver.resolve(qx_rec.underlying_instrument)
-                        if und_inst:
-                            c_list, _ = self.state_service._fetch_crypto_candles_and_quote(und_inst, timeframe="5m", limit=80)
-                            if c_list:
-                                c_last = c_list[-1]
-                                c_p = float(c_last.close)
-                                synth_d = [c_p, float(c_last.open), float(c_last.high), float(c_last.low), float(c_last.volume), 50.0, c_p * 0.01, 18.0, 20.0, 20.0, 0.0, 0.0, c_p, c_p, c_p * 1.02, c_p * 0.98, 0.0, 0.0]
-                                snapshots.append(self._parse_tv_row(qx_rec.quotex_symbol, qx_rec.canonical_symbol, MarketType.QUOTEX, synth_d, now))
+                        snapshots.append({
+                            "symbol": qx_rec.quotex_symbol,
+                            "canonical_symbol": qx_rec.canonical_symbol,
+                            "market": MarketType.QUOTEX,
+                            "close": 0.0,
+                            "live_data_unavailable": True,
+                            "is_stale": True,
+                        })
 
         return snapshots
 
@@ -372,7 +361,18 @@ class MarketScannerService:
         self, now: datetime, search_query: str | None = None
     ) -> list[dict[str, Any]]:
         """Fallback to authentic cached equity candles if exchange scan is offline or blocked."""
-        cache_file = Path(__file__).resolve().parent.parent / "data" / "universe" / "equity_candles_cache.json"
+        cache_file = resolve_storage_path(
+            None,
+            repo_default_path=PROD_DATA_DIR / "universe" / "equity_candles_cache.json",
+            priority_env_file_vars=("JARVIS_EQUITY_CACHE_PATH",),
+            env_dir_resolver=get_universe_dir,
+            filename="equity_candles_cache.json",
+        )
+        if not cache_file.exists():
+            import os as _os
+            seed_env = _os.environ.get("JARVIS_EQUITY_CACHE_SEED", "").strip()
+            if seed_env and Path(seed_env).exists():
+                cache_file = Path(seed_env)
         if not cache_file.exists():
             return []
         try:
@@ -401,6 +401,13 @@ class MarketScannerService:
                 chg = ((close - c_first) / c_first * 100.0) if c_first > 0 else 0.0
 
                 half_spread = max(0.05, round(close * 0.0001, 2))
+                c_ts_str = c_last.get("timestamp")
+                c_ts = datetime.fromisoformat(c_ts_str) if c_ts_str else now
+                if c_ts.tzinfo is None:
+                    c_ts = c_ts.replace(tzinfo=UTC)
+                snap_age = max(0.0, (now - c_ts).total_seconds())
+                snap_stale = snap_age > 30.0
+
                 snapshots.append({
                     "symbol": sym,
                     "canonical_symbol": canon,
@@ -427,8 +434,8 @@ class MarketScannerService:
                     "change_pct": round(chg, 2),
                     "tv_recommend": 0.1 if chg >= 0 else -0.1,
                     "spread": round(half_spread * 2, 5),
-                    "data_age_seconds": 0.5,
-                    "is_stale": False,
+                    "data_age_seconds": round(snap_age, 1),
+                    "is_stale": snap_stale,
                 })
             return snapshots
         except Exception as exc:
@@ -531,23 +538,45 @@ class MarketScannerService:
         signal_filter: str | None = None,
         sort_by: str = "rank",
         include_no_trade: bool = False,
+        record_predictions: bool = True,
     ) -> MarketScannerReport:
         """Scan active market universe using real live exchange telemetry and rank opportunities."""
+        # Normalize market argument if passed as string
+        if isinstance(market, str):
+            m_str = market.strip().upper()
+            if m_str in ("ALL", "", "NONE"):
+                market = None
+            else:
+                try:
+                    market = MarketType(m_str)
+                except Exception:
+                    market = None
+
         all_universe = SymbolResolver.get_all_instruments(market)
         total_universe_size = len(all_universe)
+
+        champ_model = None
+        try:
+            from learning.controller import ContinuousLearningController
+            learning_ctrl = ContinuousLearningController.get_instance()
+            c_cand = learning_ctrl.get_active_champion_model()
+            if c_cand is not None and getattr(c_cand, "is_fitted", False):
+                champ_model = c_cand
+        except Exception:
+            pass
 
         snapshots = self._fetch_live_batch_telemetry(market=market, search_query=search_query)
         seen_canons = {s["canonical_symbol"] for s in snapshots}
 
-        # Also include any instruments already active in MarketStateService
+        # Also include or refresh any instruments actively maintained in MarketStateService
         for st in self.state_service.get_all_states(market=market):
-            if st.canonical_symbol not in seen_canons and st.last_price > 0:
+            if st.last_price > 0:
                 if search_query and search_query.strip().upper() not in st.canonical_symbol.upper():
                     continue
                 candles = st.rolling_candles_5m or st.rolling_candles_1m
                 open_p = float(candles[0]["close"]) if candles else st.last_price
                 chg = ((st.last_price - open_p) / open_p * 100.0) if open_p > 0 else 0.0
-                snapshots.append({
+                st_snap = {
                     "symbol": st.symbol,
                     "canonical_symbol": st.canonical_symbol,
                     "market": st.market,
@@ -575,7 +604,16 @@ class MarketScannerService:
                     "spread": st.spread,
                     "data_age_seconds": st.data_age_seconds,
                     "is_stale": st.is_stale,
-                })
+                }
+                if st.canonical_symbol not in seen_canons:
+                    snapshots.append(st_snap)
+                    seen_canons.add(st.canonical_symbol)
+                elif not st.is_stale:
+                    # Fresh state from MarketStateService supersedes stale cache snapshot
+                    for idx_s, ex_s in enumerate(snapshots):
+                        if ex_s.get("canonical_symbol") == st.canonical_symbol:
+                            snapshots[idx_s] = st_snap
+                            break
 
         opportunities: list[ScannedOpportunity] = []
         all_evaluated: list[ScannedOpportunity] = []
@@ -624,6 +662,38 @@ class MarketScannerService:
             if price <= 0 or bool(snap.get("is_stale")):
                 dq_label = "STALE_DATA" if snap.get("is_stale") else "DATA_QUALITY_FAILURE"
                 no_trade_reasons_counter[dq_label] = no_trade_reasons_counter.get(dq_label, 0) + 1
+                if include_no_trade and price > 0:
+                    stale_item = ScannedOpportunity(
+                        rank=0,
+                        symbol=snap["symbol"],
+                        canonical_symbol=snap["canonical_symbol"],
+                        company_name=comp_name,
+                        market=mkt_str,
+                        exchange=mkt_str,
+                        action=SignalAction.NO_TRADE,
+                        confidence=0.0,
+                        prob_up=0.0,
+                        prob_down=0.0,
+                        prob_flat=1.0,
+                        expected_return_pct=0.0,
+                        risk_reward_ratio=0.0,
+                        current_price=price,
+                        target_price=price,
+                        stop_price=price,
+                        atr_14=round(atr, 4),
+                        rsi_14=round(float(snap.get("rsi_14", 50.0)), 1),
+                        adx_14=round(float(snap.get("adx_14", 20.0)), 1),
+                        spread=float(snap.get("spread", 0.0) or 0.0),
+                        data_age_seconds=round(float(snap.get("data_age_seconds", 0.0) or 0.0), 1),
+                        regime_code="STALE_DATA",
+                        forecast_horizon=horizon,
+                        data_quality="STALE_DATA",
+                        data_is_stale=True,
+                        reasons=["STALE_DATA: Market data update delayed or disconnected; actionable signals disabled"],
+                    )
+                    all_evaluated.append(stale_item)
+                    if not signal_filter or signal_filter.upper() in ("ALL", "NO_TRADE", "NO-TRADE"):
+                        opportunities.append(stale_item)
                 continue
 
             # TIER 2: Real 3D Regime Classification
@@ -648,8 +718,36 @@ class MarketScannerService:
                 elif len(c_hist) >= 35:
                     model_qual = "REGIME_SPECIFIC_LGBM"
 
-            tv_rec = float(snap.get("tv_recommend", 0.0))
-            prior_prob_up = max(0.15, min(0.85, 0.50 + (tv_rec * 0.35)))
+            ml_prob_up = 0.50
+            if champ_model is not None:
+                try:
+                    chg_val = float(snap.get("change_pct", 0.0))
+                    h_val = float(snap.get("high", price))
+                    l_val = float(snap.get("low", price))
+                    o_val = float(snap.get("open", price))
+                    feat_row = pd.DataFrame([{
+                        "return_1": chg_val / 100.0,
+                        "log_return_5": chg_val / 100.0,
+                        "candle_range_pct": (h_val - l_val) / price if price > 0 else 0.0,
+                        "candle_body_ratio": abs(price - o_val) / max(1e-6, h_val - l_val),
+                        "rsi_14": float(snap.get("rsi_14", 50.0)),
+                        "macd_hist": float(snap.get("macd_hist", 0.0)),
+                        "adx_14": float(snap.get("adx_14", 18.0)),
+                        "atr_14": atr,
+                        "rvol_20": float(snap.get("rvol_20", 1.0)),
+                        "volatility_regime": 1 if (atr / price > 0.015 if price > 0 else False) else 0,
+                    }])
+                    probs = champ_model.predict_proba(feat_row)[0]
+                    # Class contract: 0=SELL, 1=NEUTRAL, 2=BUY
+                    ml_prob_up = float(probs[2])
+                    model_qual = "LGBM_CHAMPION_V1.0"
+                except Exception:
+                    tv_rec = float(snap.get("tv_recommend", 0.0))
+                    ml_prob_up = max(0.15, min(0.85, 0.50 + (tv_rec * 0.35)))
+            else:
+                tv_rec = float(snap.get("tv_recommend", 0.0))
+                ml_prob_up = max(0.15, min(0.85, 0.50 + (tv_rec * 0.35)))
+            prior_prob_up = ml_prob_up
 
             # TIER 4: Probabilistic Horizon Forecasting
             forecast = self.forecast_engine.forecast_horizon(
@@ -694,6 +792,46 @@ class MarketScannerService:
                 reasons=forecast.reasons,
             )
             all_evaluated.append(scanned_item)
+
+            # Record prediction to autonomous learning ledger
+            if record_predictions:
+                try:
+                    from learning.ledger import PredictionLedgerService
+
+                    active_champ_id = "lgbm_champion_v1.0"
+                    if champ_model is not None and hasattr(champ_model, "metadata") and getattr(champ_model.metadata, "model_id", None):
+                        active_champ_id = str(champ_model.metadata.model_id)
+                    elif champ_model is not None and hasattr(champ_model, "model_id"):
+                        active_champ_id = str(champ_model.model_id)
+
+                    src_name = str(snap.get("source", "MARKET_DATA_SERVICE"))
+                    prov_dict = {
+                        "source": src_name,
+                        "scanner_run": True,
+                        "data_age_seconds": float(snap.get("data_age_seconds", 0.0) or 0.0),
+                        "market": mkt_str,
+                        "exchange": mkt_str,
+                        "regime_code": regime.regime_code,
+                        "model_quality": model_qual,
+                        "canonical_symbol": snap["canonical_symbol"],
+                    }
+                    PredictionLedgerService.get_instance().record_forecast(
+                        forecast=forecast,
+                        model_id=active_champ_id,
+                        model_version="v1.0.0",
+                        market=mkt_str,
+                        exchange=mkt_str,
+                        canonical_symbol=snap["canonical_symbol"],
+                        timeframe=horizon,
+                        data_source=src_name,
+                        data_provenance=prov_dict,
+                        features_used=dict(snap),
+                        decision_explanation=list(forecast.reasons),
+                        rejection_reasons=list(forecast.reasons) if forecast.action == SignalAction.NO_TRADE else [],
+                        risk_reward_ratio=float(forecast.risk_reward_ratio),
+                    )
+                except Exception as exc:
+                    logger.debug(f"Scanner prediction recording warning for {snap['canonical_symbol']}: {exc}")
 
             if forecast.action == SignalAction.NO_TRADE:
                 for r in forecast.reasons:
@@ -748,3 +886,6 @@ class MarketScannerService:
             all_evaluated=all_evaluated[: max(limit, 50)],
             no_trade_summary=no_trade_reasons_counter,
         )
+
+    # Alias for API compatibility across scanner callers
+    scan_universe = scan_market

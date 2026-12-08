@@ -1,0 +1,85 @@
+{
+  "verified_at_utc": "2026-12-07T04:47:13.498281+00:00",
+  "dedicated_persistent_24h_soak_root": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store",
+  "zero_production_fallback_verified": true,
+  "subprocess_inheritance_verified": true,
+  "negative_fail_closed_checks_passed": 8,
+  "total_resolved_paths_verified": 39,
+  "production_files_hashed": 262,
+  "production_mutations_during_verification": 0,
+  "resolved_paths": {
+    "storage_root_env": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store",
+    "token_replay_explicit_db_path": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading\\token_replay.db",
+    "token_replay_env_db_path": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading\\token_replay.db",
+    "prediction_ledger_explicit_outcomes": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\ledger\\prediction_outcomes.jsonl",
+    "prediction_ledger_explicit_pending": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\ledger\\pending_predictions.jsonl",
+    "prediction_ledger_env_outcomes": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\ledger\\prediction_outcomes.jsonl",
+    "prediction_ledger_env_pending": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\ledger\\pending_predictions.jsonl",
+    "paper_engine_replay_db_path": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading\\token_replay.db",
+    "paper_engine_order_ledger_path": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading\\paper_order_ledger.jsonl",
+    "paper_engine_positions_path": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading\\paper_positions.jsonl",
+    "paper_engine_outcomes_path": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading\\paper_trade_outcomes.jsonl",
+    "paper_engine_risk_state_path": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading\\paper_risk_state.json",
+    "paper_engine_session_state_path": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading\\paper_session_state.json",
+    "forex_engine_orders_ledger_file": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading\\forex_paper_ledger.jsonl",
+    "forex_engine_positions_file": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading\\forex_paper_positions.json",
+    "forex_engine_account_state_path": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading\\forex_account_state.json",
+    "forex_engine_replay_db_path": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading\\token_replay.db",
+    "quotex_importer_storage_dir": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\universe\\quotex",
+    "quotex_importer_candles_dir": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\universe\\quotex\\candles",
+    "quotex_importer_history_path": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\universe\\quotex\\import_history.jsonl",
+    "quotex_importer_prediction_history_path": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\universe\\quotex\\analysis_prediction_history.jsonl",
+    "resolved_replay_db": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading\\token_replay.db",
+    "resolved_risk_secret_file": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\security\\risk_token.key",
+    "resolved_ledger_file": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\ledger\\prediction_outcomes.jsonl",
+    "resolved_pending_ledger_file": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\ledger\\pending_predictions.jsonl",
+    "resolved_paper_dir": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading",
+    "resolved_desktop_log_path": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\logs\\desktop_app.log",
+    "resolved_desktop_lock_path": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\.desktop_app.lock",
+    "resolved_snapshot_dir": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\snapshots",
+    "resolved_recovery_dir": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\recovery",
+    "resolved_learning_dir": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\learning",
+    "resolved_universe_dir": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\universe",
+    "resolved_quotex_import_dir": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\universe\\quotex",
+    "resolved_forex_dir": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\paper_trading",
+    "resolved_forex_ledger_dir": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\ledger",
+    "resolved_bridge_dir": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\bridge",
+    "resolved_research_dir": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\research",
+    "resolved_exports_dir": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\data\\exports",
+    "resolved_reports_dir": "D:\\ant\\scratch\\phase14_6\\persistent_24h_soak_store\\reports"
+  },
+  "negative_checks": {
+    "guard_prod_replay_db": {
+      "blocked_with": "PermissionError",
+      "message": "TEST ISOLATION VIOLATION (STORAGE ISOLATION VIOLATION): Refusing to write to production path 'D:\\ant\\data\\paper_trading\\token_replay.db' while isolated storage "
+    },
+    "guard_prod_pending_ledger": {
+      "blocked_with": "PermissionError",
+      "message": "TEST ISOLATION VIOLATION (STORAGE ISOLATION VIOLATION): Refusing to write to production path 'D:\\ant\\data\\ledger\\pending_predictions.jsonl' while isolated stora"
+    },
+    "guard_prod_outcomes_ledger": {
+      "blocked_with": "PermissionError",
+      "message": "TEST ISOLATION VIOLATION (STORAGE ISOLATION VIOLATION): Refusing to write to production path 'D:\\ant\\data\\ledger\\prediction_outcomes.jsonl' while isolated stora"
+    },
+    "guard_prod_desktop_log": {
+      "blocked_with": "PermissionError",
+      "message": "TEST ISOLATION VIOLATION (STORAGE ISOLATION VIOLATION): Refusing to write to production path 'D:\\ant\\logs\\desktop_app.log' while isolated storage enforcement is"
+    },
+    "guard_prod_models_dir": {
+      "blocked_with": "PermissionError",
+      "message": "TEST ISOLATION VIOLATION (STORAGE ISOLATION VIOLATION): Refusing to write to production path 'D:\\ant\\models_store\\candidate_probe.pkl' while isolated storage en"
+    },
+    "token_replay_store_prod_ctor": {
+      "blocked_with": "PermissionError",
+      "message": "TEST ISOLATION VIOLATION (STORAGE ISOLATION VIOLATION): Refusing to write to production path 'D:\\ant\\data\\paper_trading\\token_replay.db' while isolated storage "
+    },
+    "quotex_importer_prod_ctor": {
+      "blocked_with": "PermissionError",
+      "message": "TEST ISOLATION VIOLATION (STORAGE ISOLATION VIOLATION): Refusing to write to production path 'D:\\ant\\data\\universe\\quotex' while isolated storage enforcement is"
+    },
+    "paper_ledger_prod_save": {
+      "blocked_with": "PermissionError",
+      "message": "TEST ISOLATION VIOLATION (STORAGE ISOLATION VIOLATION): Refusing to write to production path 'D:\\ant\\data\\paper_trading\\paper_order_ledger.jsonl' while isolated"
+    }
+  }
+}

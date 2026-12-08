@@ -281,6 +281,13 @@ async def test_valid_simulated_paper_execution_response_contract() -> None:
         st.data_age_seconds = 1.0
         st.source_state = "LIVE_VERIFIED"
 
+    from risk.engine import RiskEngine
+    risk_eng = RiskEngine(initial_capital=100000.0)
+    ok_t, tok, msg_t = risk_eng.issue_manual_approval_token(
+        symbol="NSE:TCS", action="BUY", quantity=5.0, price=3500.0, stop_loss=3450.0, take_profit=3600.0
+    )
+    assert ok_t and tok is not None, msg_t
+
     try:
         with patch.object(SymbolResolver, "get_session", return_value=mock_open_session):
             res = await client.place_order(
@@ -289,6 +296,7 @@ async def test_valid_simulated_paper_execution_response_contract() -> None:
                 order_type="MARKET",
                 quantity=5.0,
                 price=3500.0,
+                risk_token=tok,
             )
             assert res["status"] == "FILLED"
             assert res["filled_price"] > 0.0

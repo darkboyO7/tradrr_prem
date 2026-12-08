@@ -1,0 +1,17 @@
+{
+  "timestamp_utc": "2026-12-07T05:17:38.007316+00:00",
+  "elapsed_seconds": 1803.0,
+  "target_duration_seconds": 86400.0,
+  "cycles_completed": 901,
+  "error_count": 0,
+  "duplicate_order_ids": 0,
+  "rss_mb": 110.5,
+  "cpu_pct_single_core": 6.54,
+  "paper_equity_inr": 123087.22,
+  "paper_cash_inr": 123087.22,
+  "paper_cash_usd": 50000.0,
+  "forex_balance_usd": 106314.0,
+  "orders_recorded": 2076,
+  "storage_checks_passed": 97,
+  "production_untouched": true
+}

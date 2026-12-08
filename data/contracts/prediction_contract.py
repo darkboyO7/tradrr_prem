@@ -7,7 +7,7 @@ Ensures:
 1. Canonical market and instrument identification (NSE:SYM, BSE:SYM, QUOTEX:SYM).
 2. Strict temporal separation: Data Cutoff <= Creation Timestamp <= Execution <= Resolution Deadline.
 3. Multiclass probability distribution (BUY, SELL, NO-TRADE) summing to 1.0.
-4. Calibrated confidence and uncertainty tracking.
+4. Confidence and uncertainty fields; calibration must be supported by empirical evidence and must not be inferred from normalized fusion scores.
 5. Explicit transaction friction and break-even probability hurdles (including Quotex binary payout modeling).
 6. Cross-market incompatibility detection (preventing model from consuming wrong market/timeframe).
 """

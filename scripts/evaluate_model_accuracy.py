@@ -7,7 +7,7 @@ Section 8 of the Master Engineering Specification:
 - Calibration and decision threshold sweep
 - Coverage and abstention rate analysis
 - Data leakage verification
-- Generates reports/model_evaluation.md with explicit acceptance state
+- Generates a timestamped report under reports/evaluations/ with explicit acceptance state
 """
 
 from __future__ import annotations
@@ -37,9 +37,12 @@ from learning.accuracy_evaluator import (
     CLASS_NEUTRAL,
     CLASS_SELL,
     AccuracyAcceptanceState,
+    INDIAN_EQUITY_TRANSACTION_COST_BPS,
     InstitutionalModelEvaluator,
     ModelAccuracyEvaluationReport,
     calculate_wilson_confidence_interval,
+    persistence_class_predictions,
+    stationary_block_bootstrap_mean_ci,
 )
 
 logger = get_logger("model_evaluator")
@@ -67,30 +70,46 @@ def load_test_dataset(
     atr_multiplier: float = 0.25,
     train_ratio: float = 0.70,
     embargo_bars: int = 3,
-) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray, np.ndarray, np.ndarray, pd.DataFrame, pd.DataFrame]:
     """Load authentic data, build technical features, and split into train/OOS with embargo."""
-    from scripts.train_multiclass_model import build_labeled_features, load_multi_instrument_candles
+    from scripts.train_multiclass_model import (
+        build_labeled_features,
+        chronological_purged_split,
+        load_multi_instrument_candles,
+    )
 
     datasets = load_multi_instrument_candles(symbols, timeframe=timeframe, limit_per_sym=240)
-    X, y, fwd_returns = build_labeled_features(
+    X, y, fwd_returns, series_ids, timestamps = build_labeled_features(
         datasets,
         lookahead_bars=lookahead_bars,
         return_threshold=return_threshold,
         use_atr_deadband=use_atr_deadband,
         atr_multiplier=atr_multiplier,
+        include_metadata=True,
     )
-    n_samples = len(X)
-    split_idx = int(n_samples * train_ratio)
-    oos_start = min(n_samples - 4, split_idx + embargo_bars)
+    train_indices, oos_indices = chronological_purged_split(
+        timestamps=timestamps,
+        train_ratio=train_ratio,
+        embargo_bars=embargo_bars,
+        lookahead_bars=lookahead_bars,
+    )
 
-    X_train = X.iloc[:split_idx].copy()
-    y_train = y[:split_idx]
+    X_train = X.iloc[train_indices].copy()
+    y_train = y[train_indices]
 
-    X_oos = X.iloc[oos_start:].copy()
-    y_oos = y[oos_start:]
-    ret_oos = fwd_returns[oos_start:]
+    X_oos = X.iloc[oos_indices].copy()
+    y_oos = y[oos_indices]
+    ret_oos = fwd_returns[oos_indices]
+    train_metadata = pd.DataFrame({
+        "timestamp": timestamps.take(train_indices),
+        "instrument": series_ids[train_indices],
+    })
+    oos_metadata = pd.DataFrame({
+        "timestamp": timestamps.take(oos_indices),
+        "instrument": series_ids[oos_indices],
+    })
 
-    return X_train, X_oos, y_train, y_oos, ret_oos, fwd_returns
+    return X_train, X_oos, y_train, y_oos, ret_oos, train_metadata, oos_metadata
 
 
 def evaluate_decision_margin_sweep(
@@ -98,6 +117,8 @@ def evaluate_decision_margin_sweep(
     y_true: np.ndarray,
     fwd_returns: np.ndarray,
     margins: list[float] | None = None,
+    transaction_cost_bps: float | None = None,
+    timestamps: np.ndarray | pd.Series | None = None,
 ) -> list[dict[str, Any]]:
     """Evaluate how varying decision margin hurdle impacts active win rate, accuracy, and coverage."""
     if margins is None:
@@ -134,10 +155,30 @@ def evaluate_decision_margin_sweep(
             )
             active_win_rate = float(np.mean(dir_rets > 0)) * 100.0
             active_exp = float(np.mean(dir_rets)) * 100.0
+            if transaction_cost_bps is not None:
+                net_dir_rets = dir_rets - (transaction_cost_bps / 10000.0)
+                active_net_win_rate = float(np.mean(net_dir_rets > 0)) * 100.0
+                active_net_exp = float(np.mean(net_dir_rets)) * 100.0
+                full_net_returns = np.zeros(n_samples, dtype=float)
+                full_net_returns[active_mask] = net_dir_rets
+                net_expectancy_ci = stationary_block_bootstrap_mean_ci(
+                    values=full_net_returns,
+                    timestamps=timestamps,
+                    include_mask=active_mask,
+                    expected_block_length=5,
+                    n_resamples=2000,
+                )
+            else:
+                active_net_win_rate = None
+                active_net_exp = None
+                net_expectancy_ci = None
         else:
             active_acc = 0.0
             active_win_rate = 0.0
             active_exp = 0.0
+            active_net_win_rate = None
+            active_net_exp = None
+            net_expectancy_ci = None
 
         results.append({
             "margin_hurdle": m,
@@ -150,9 +191,118 @@ def evaluate_decision_margin_sweep(
             "active_trade_accuracy_pct": round(active_acc * 100.0, 2),
             "active_win_rate_pct": round(active_win_rate, 2),
             "active_expectancy_pct": round(active_exp, 4),
+            "active_net_win_rate_pct": round(active_net_win_rate, 2) if active_net_win_rate is not None else None,
+            "active_net_expectancy_pct": round(active_net_exp, 4) if active_net_exp is not None else None,
+            "active_net_expectancy_ci_lower_pct": round(net_expectancy_ci[0] * 100.0, 4) if net_expectancy_ci else None,
+            "active_net_expectancy_ci_upper_pct": round(net_expectancy_ci[1] * 100.0, 4) if net_expectancy_ci else None,
+            "transaction_cost_bps_assumed": transaction_cost_bps,
         })
 
     return results
+
+
+def evaluate_non_overlapping_forecast_cohort(
+    probas: np.ndarray,
+    fwd_returns: np.ndarray,
+    timestamps: np.ndarray | pd.Series,
+    instrument_ids: np.ndarray | pd.Series,
+    lookahead_bars: int,
+    margin_hurdle: float = 0.16,
+    transaction_cost_bps: float | None = None,
+) -> dict[str, Any]:
+    """Summarize greedy, non-overlapping forecast windows per instrument.
+
+    Returns remain close-to-close labeled horizon returns. This is not an execution
+    simulation or a portfolio return series and cannot support Sharpe/drawdown claims.
+    """
+    probabilities = np.asarray(probas, dtype=float)
+    returns = np.asarray(fwd_returns, dtype=float)
+    parsed_timestamps = pd.to_datetime(pd.Series(timestamps), utc=True, errors="coerce")
+    instruments = np.asarray(instrument_ids, dtype=object)
+    n = len(returns) if returns.ndim == 1 else -1
+    if (
+        probabilities.ndim != 2
+        or probabilities.shape != (n, 3)
+        or not np.isfinite(probabilities).all()
+        or np.any(probabilities < 0.0)
+        or np.any(probabilities > 1.0)
+        or not np.allclose(probabilities.sum(axis=1), 1.0, rtol=0.0, atol=1e-5)
+        or returns.ndim != 1
+        or not np.isfinite(returns).all()
+        or len(parsed_timestamps) != n
+        or parsed_timestamps.isna().any()
+        or instruments.ndim != 1
+        or len(instruments) != n
+        or any(pd.isna(value) or not str(value).strip() for value in instruments)
+    ):
+        raise ValueError("Non-overlap cohort inputs must be finite, complete, and row-aligned.")
+    if pd.DataFrame({"instrument": instruments, "timestamp": parsed_timestamps}).duplicated().any():
+        raise ValueError("Non-overlap cohort cannot contain duplicate instrument/timestamp rows.")
+    if not isinstance(lookahead_bars, int) or lookahead_bars < 1:
+        raise ValueError("lookahead_bars must be a positive integer.")
+    if not np.isfinite(margin_hurdle) or not 0.0 <= margin_hurdle <= 1.0:
+        raise ValueError("margin_hurdle must be finite and between zero and one.")
+    if transaction_cost_bps is not None and (
+        not np.isfinite(transaction_cost_bps) or transaction_cost_bps < 0.0
+    ):
+        raise ValueError("transaction_cost_bps must be finite and non-negative.")
+
+    sorted_probabilities = np.sort(probabilities, axis=1)
+    predictions = np.argmax(probabilities, axis=1)
+    actionable = (
+        np.isin(predictions, (CLASS_BUY, CLASS_SELL))
+        & ((sorted_probabilities[:, -1] - sorted_probabilities[:, -2]) >= margin_hurdle)
+    )
+    selected = np.zeros(n, dtype=bool)
+    for instrument in pd.unique(instruments):
+        instrument_rows = np.flatnonzero(instruments == instrument)
+        instrument_rows = instrument_rows[
+            np.argsort(parsed_timestamps.iloc[instrument_rows].array.asi8, kind="stable")
+        ]
+        next_available = 0
+        for row_position, row_index in enumerate(instrument_rows):
+            if row_position < next_available:
+                continue
+            if actionable[row_index]:
+                selected[row_index] = True
+                next_available = row_position + lookahead_bars
+
+    selected_count = int(selected.sum())
+    active_candidates = int(actionable.sum())
+    gross_returns = np.array([], dtype=float)
+    net_returns = np.array([], dtype=float)
+    net_ci = None
+    if selected_count:
+        direction = np.where(predictions[selected] == CLASS_BUY, 1.0, -1.0)
+        gross_returns = direction * returns[selected]
+        if transaction_cost_bps is not None:
+            net_returns = gross_returns - transaction_cost_bps / 10000.0
+            full_net_returns = np.zeros(n, dtype=float)
+            full_net_returns[selected] = net_returns
+            net_ci = stationary_block_bootstrap_mean_ci(
+                values=full_net_returns,
+                timestamps=parsed_timestamps,
+                include_mask=selected,
+                expected_block_length=5,
+                n_resamples=2000,
+            )
+
+    return {
+        "margin_hurdle": margin_hurdle,
+        "lookahead_bars": lookahead_bars,
+        "active_candidates": active_candidates,
+        "selected_trades": selected_count,
+        "skipped_overlapping_candidates": active_candidates - selected_count,
+        "gross_win_rate_pct": float(np.mean(gross_returns > 0.0) * 100.0) if selected_count else None,
+        "gross_expectancy_pct": float(np.mean(gross_returns) * 100.0) if selected_count else None,
+        "net_win_rate_pct": float(np.mean(net_returns > 0.0) * 100.0) if len(net_returns) else None,
+        "net_expectancy_pct": float(np.mean(net_returns) * 100.0) if len(net_returns) else None,
+        "net_expectancy_ci_lower_pct": net_ci[0] * 100.0 if net_ci else None,
+        "net_expectancy_ci_upper_pct": net_ci[1] * 100.0 if net_ci else None,
+        "transaction_cost_bps_assumed": transaction_cost_bps,
+        "return_basis": "close_to_close_forward_horizon",
+        "portfolio_metrics_available": False,
+    }
 
 
 def generate_markdown_report(
@@ -160,8 +310,9 @@ def generate_markdown_report(
     sweep_results: list[dict[str, Any]],
     output_path: Path,
     wf_report: dict[str, Any] | None = None,
+    non_overlapping_cohort: dict[str, Any] | None = None,
 ) -> None:
-    """Generate comprehensive reports/model_evaluation.md documenting all Section 8 requirements."""
+    """Generate a standalone Markdown evaluation report at the requested output path."""
     cm = eval_report.confusion_matrix
     status_badge = (
         "**PASS**"
@@ -177,15 +328,96 @@ def generate_markdown_report(
     if high_conviction is None and sweep_results:
         high_conviction = sweep_results[-1]
 
+    bootstrap_lower = eval_report.accuracy_block_bootstrap_ci_lower_pct
+    bootstrap_upper = eval_report.accuracy_block_bootstrap_ci_upper_pct
+    bootstrap_ci_text = (
+        f"[{bootstrap_lower:.2f}%, {bootstrap_upper:.2f}%]"
+        if bootstrap_lower is not None and bootstrap_upper is not None
+        else "unavailable (fewer than two observations)"
+    )
+    net_win_text = (
+        f"{high_conviction['active_net_win_rate_pct']:.2f}%"
+        if high_conviction.get("active_net_win_rate_pct") is not None else "unavailable"
+    )
+    net_expectancy_text = (
+        f"{high_conviction['active_net_expectancy_pct']:+.4f}%"
+        if high_conviction.get("active_net_expectancy_pct") is not None else "unavailable"
+    )
+    net_expectancy_ci_text = (
+        f"[{high_conviction['active_net_expectancy_ci_lower_pct']:+.4f}%, "
+        f"{high_conviction['active_net_expectancy_ci_upper_pct']:+.4f}%]"
+        if high_conviction.get("active_net_expectancy_ci_lower_pct") is not None
+        and high_conviction.get("active_net_expectancy_ci_upper_pct") is not None
+        else "unavailable (timestamp groups missing or insufficient active trades)"
+    )
+    eval_net_win_text = (
+        f"{eval_report.active_trade_net_win_rate_pct:.2f}%"
+        if eval_report.active_trade_net_win_rate_pct is not None else "unavailable"
+    )
+    eval_net_expectancy_text = (
+        f"{eval_report.active_trade_net_expectancy_pct:+.4f}%"
+        if eval_report.active_trade_net_expectancy_pct is not None else "unavailable"
+    )
+    eval_net_ci_text = (
+        f"[{eval_report.active_trade_net_expectancy_ci_lower_pct:+.4f}%, "
+        f"{eval_report.active_trade_net_expectancy_ci_upper_pct:+.4f}%]"
+        if eval_report.active_trade_net_expectancy_ci_lower_pct is not None
+        and eval_report.active_trade_net_expectancy_ci_upper_pct is not None else "unavailable"
+    )
+    cost_assumption_text = (
+        f"{eval_report.transaction_cost_bps_assumed:.1f} bps per active trade"
+        if eval_report.transaction_cost_bps_assumed is not None else "not supplied"
+    )
+    sweep_cost_text = (
+        f"after {high_conviction['transaction_cost_bps_assumed']:.1f} bps"
+        if high_conviction.get("transaction_cost_bps_assumed") is not None else "with costs unavailable"
+    )
+    wf_has_timestamp_basis = bool(wf_report) and wf_report.get("chronology_basis") == "global_timestamp_blocks"
+    wf_report_title = (
+        "Timestamp-Grouped Walk-Forward Cross-Validation"
+        if wf_has_timestamp_basis else "Stored Walk-Forward Metrics (Chronology Unverified)"
+    )
+    wf_report_note = (
+        "Fold boundaries use complete UTC timestamps with a whole-timestamp embargo."
+        if wf_has_timestamp_basis else
+        "This stored report has no timestamp-group provenance marker; treat its fold metrics as historical, unverified context."
+    )
+    prior_baseline = eval_report.baseline_comparisons.get("training_class_prior", {})
+    if prior_baseline.get("status") == "COMPUTED":
+        prior_baseline_text = (
+            f"baseline Brier={prior_baseline['brier_score']:.4f}; candidate "
+            f"{'beats' if prior_baseline['candidate_beats_brier'] else 'does not beat'} it; "
+            f"baseline log loss={prior_baseline['log_loss']:.4f}; candidate "
+            f"{'beats' if prior_baseline['candidate_beats_log_loss'] else 'does not beat'} it"
+        )
+    else:
+        prior_baseline_text = f"unavailable ({prior_baseline.get('status', 'NOT_REPORTED')})"
+    persistence_baseline = eval_report.baseline_comparisons.get("persistence", {})
+    if persistence_baseline.get("status") == "COMPUTED_BALANCED_ACCURACY_ONLY":
+        persistence_baseline_status = (
+            f"balanced accuracy={persistence_baseline['balanced_accuracy'] * 100.0:.2f}%; "
+            f"candidate {'beats' if persistence_baseline['candidate_beats_balanced_accuracy'] else 'does not beat'} it; "
+            "portfolio net return unavailable for overlapping horizon labels"
+        )
+    else:
+        persistence_baseline_status = persistence_baseline.get("status", "NOT_REPORTED")
+    calibration_monotonicity_text = (
+        f"{eval_report.confidence_accuracy_monotonicity_status} "
+        f"(pass={eval_report.confidence_accuracy_monotonicity_passed}; bins require >= 10 samples)"
+    )
+
     md = f"""# Out-of-Sample Model Accuracy & Evaluation Audit Report
 
-**Report ID:** `eval_audit_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}`  
-**Evaluated Model ID:** `{eval_report.model_id}`  
-**Model Version:** `{eval_report.version}`  
-**Audit Timestamp:** `{eval_report.evaluated_at}`  
-**Target Specification:** `{eval_report.target_description}`  
-**Forecast Horizon:** `{eval_report.forecast_horizon}`  
-**Mandatory Accuracy Acceptance Gate:** `95.0%` (Wilson 95% Confidence Interval Lower Bound)  
+**Report ID:** `eval_audit_{datetime.now(UTC).strftime('%Y%m%d_%H%M%S')}`<br>
+**Evaluated Model ID:** `{eval_report.model_id}`<br>
+**Model Version:** `{eval_report.version}`<br>
+**Audit Timestamp:** `{eval_report.evaluated_at}`<br>
+**Target Specification:** `{eval_report.target_description}`<br>
+**Forecast Horizon:** `{eval_report.forecast_horizon}`<br>
+**Mandatory Accuracy Acceptance Gate:** `95.0%` (Wilson 95% Confidence Interval Lower Bound)<br>
+**Transaction Cost Assumption:** `{cost_assumption_text}` (`POL-GOV-2026-001` when applicable)
+**Net Trade Expectancy Gate:** `+0.02%` per active trade; the separate portfolio net-return confidence gate is not computed here
+**Supplementary Serial-Dependence Interval:** Stationary block bootstrap, expected block length {eval_report.accuracy_block_bootstrap_expected_block_bars} bars, {eval_report.accuracy_block_bootstrap_resamples} resamples
 **Overall Acceptance State:** {status_badge}  
 
 ---
@@ -199,12 +431,21 @@ def generate_markdown_report(
 > - **Mode A (Unconstrained Baseline — All Market Bars):**
 >   - 3-Class Accuracy: **{eval_report.overall_accuracy_pct:.2f}%**
 >   - Wilson 95% Score Confidence Interval: **[{eval_report.wilson_ci_lower_pct:.2f}%, {eval_report.wilson_ci_upper_pct:.2f}%]**
+>   - Supplementary stationary-bootstrap 95% interval for accuracy (not the registered acceptance gate): **{bootstrap_ci_text}**
 >   - Coverage: **{eval_report.coverage_rate_pct:.1f}%** | Abstention: **{eval_report.abstention_rate_pct:.1f}%**
 >   - Multiclass Brier Score: **{eval_report.brier_score:.4f}** (Random Guess Baseline: `0.6667`)
+>   - Multiclass Log Loss: **{eval_report.log_loss if eval_report.log_loss is not None else 'unavailable'}**
+>   - Training-only class-prior baseline: {prior_baseline_text}
+>   - Persistence benchmark: **{persistence_baseline_status}** (diagnostic only; not used in acceptance)
 >   - Expected Calibration Error (ECE): **{eval_report.expected_calibration_error:.4f}**
+>   - Confidence/accuracy monotonicity: **{calibration_monotonicity_text}**
+>   - Frozen calibration gate (ECE <= 8% and monotonicity): **{eval_report.calibration_policy_gate_status}**
 > - **Mode B (High-Conviction Filtered — Hurdle $\\Delta p \\ge {high_conviction['margin_hurdle']:.2f}$):**
->   - Active Trade Win Rate: **{high_conviction['active_win_rate_pct']:.2f}%**
->   - Active Net Expectancy: **{high_conviction['active_expectancy_pct']:+.4f}%**
+>   - Active Gross Win Rate (before transaction costs): **{high_conviction['active_win_rate_pct']:.2f}%**
+>   - Active Gross Expectancy (before transaction costs): **{high_conviction['active_expectancy_pct']:+.4f}%**
+>   - Active Net Win Rate ({sweep_cost_text}): **{net_win_text}**
+>   - Active Net Expectancy per Trade: **{net_expectancy_text}**
+>   - Net Expectancy Stationary-Bootstrap 95% CI (L=5 bars): **{net_expectancy_ci_text}**
 >   - Selective Coverage: **{high_conviction['coverage_pct']:.1f}%** (Abstention: **{high_conviction['abstention_pct']:.1f}%**)
 >   - Conditional Accuracy: **{high_conviction['overall_accuracy_pct']:.1f}%**  
 
@@ -239,27 +480,102 @@ def generate_markdown_report(
 
 Varying the decision margin hurdle $\\Delta p = p_{{\\max}} - p_{{\\text{{second}}}}$ to analyze conditional trade accuracy vs market coverage:
 
-| Margin Hurdle ($\\Delta p$) | Coverage (%) | Abstention (%) | Active Samples | Active Win Rate (%) | Active Net Expectancy (%) | Overall Accuracy (%) | Wilson 95% CI Lower |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Margin Hurdle ($\\Delta p$) | Coverage (%) | Active Samples | Gross Win Rate (%) | Net Win Rate (%) | Gross Expectancy (%) | Net Expectancy (%) | Net Expectancy 95% CI | Overall Accuracy (%) | Wilson 95% CI Lower |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 """
     for row in sweep_results:
+        net_win_cell = (
+            f"{row['active_net_win_rate_pct']:.1f}%"
+            if row.get("active_net_win_rate_pct") is not None else "N/A"
+        )
+        net_expectancy_cell = (
+            f"{row['active_net_expectancy_pct']:+.4f}%"
+            if row.get("active_net_expectancy_pct") is not None else "N/A"
+        )
+        net_ci_cell = (
+            f"[{row['active_net_expectancy_ci_lower_pct']:+.4f}%, {row['active_net_expectancy_ci_upper_pct']:+.4f}%]"
+            if row.get("active_net_expectancy_ci_lower_pct") is not None
+            and row.get("active_net_expectancy_ci_upper_pct") is not None else "N/A"
+        )
         md += (
-            f"| `{row['margin_hurdle']:.2f}` | {row['coverage_pct']:.1f}% | {row['abstention_pct']:.1f}% | "
-            f"{row['active_samples']} | **{row['active_win_rate_pct']:.1f}%** | "
-            f"**{row['active_expectancy_pct']:+.4f}%** | {row['overall_accuracy_pct']:.1f}% | "
+            f"| `{row['margin_hurdle']:.2f}` | {row['coverage_pct']:.1f}% | "
+            f"{row['active_samples']} | **{row['active_win_rate_pct']:.1f}%** | {net_win_cell} | "
+            f"**{row['active_expectancy_pct']:+.4f}%** | {net_expectancy_cell} | {net_ci_cell} | "
+            f"{row['overall_accuracy_pct']:.1f}% | "
             f"`{row['wilson_ci_lower_pct']:.1f}%` |\n"
         )
+
+    if eval_report.regime_net_metrics:
+        md += """
+
+### Net Directional Performance by ADX Regime
+
+The table covers the evaluator's default directional predictions after the registered Indian-equity cost assumption. Drawdown remains unassessed because forecast holding periods overlap.
+
+| ADX Regime | Observations | Active Trades | Net Win Rate | Net Expectancy per Trade | Stationary-Bootstrap 95% CI | Drawdown Status |
+| :--- | ---: | ---: | ---: | ---: | :--- | :--- |
+"""
+        for regime_name, metrics in eval_report.regime_net_metrics.items():
+            regime_win = f"{metrics['net_win_rate_pct']:.2f}%" if metrics["net_win_rate_pct"] is not None else "N/A"
+            regime_exp = f"{metrics['net_expectancy_pct']:+.4f}%" if metrics["net_expectancy_pct"] is not None else "N/A"
+            regime_ci = (
+                f"[{metrics['net_expectancy_ci_lower_pct']:+.4f}%, {metrics['net_expectancy_ci_upper_pct']:+.4f}%]"
+                if metrics["net_expectancy_ci_lower_pct"] is not None
+                and metrics["net_expectancy_ci_upper_pct"] is not None else "N/A"
+            )
+            md += (
+                f"| `{regime_name}` | {metrics['observations']} | {metrics['active_trades']} | "
+                f"{regime_win} | {regime_exp} | {regime_ci} | `{metrics['drawdown_status']}` |\n"
+            )
+
+    if non_overlapping_cohort is not None:
+        cohort = non_overlapping_cohort
+        cohort_cost = cohort.get("transaction_cost_bps_assumed")
+        cohort_cost_text = f"{cohort_cost:.1f} bps per selected forecast" if cohort_cost is not None else "not supplied"
+        cohort_exp = cohort.get("net_expectancy_pct")
+        cohort_ci_low = cohort.get("net_expectancy_ci_lower_pct")
+        cohort_ci_high = cohort.get("net_expectancy_ci_upper_pct")
+        cohort_ci_text = (
+            f"[{cohort_ci_low:+.4f}%, {cohort_ci_high:+.4f}%]"
+            if cohort_ci_low is not None and cohort_ci_high is not None else "unavailable"
+        )
+        cohort_gross_win = (
+            f"{cohort['gross_win_rate_pct']:.2f}%"
+            if cohort.get("gross_win_rate_pct") is not None else "unavailable"
+        )
+        cohort_gross_exp = (
+            f"{cohort['gross_expectancy_pct']:+.4f}%"
+            if cohort.get("gross_expectancy_pct") is not None else "unavailable"
+        )
+        cohort_net_win = (
+            f"{cohort['net_win_rate_pct']:.2f}%"
+            if cohort.get("net_win_rate_pct") is not None else "unavailable"
+        )
+        cohort_net_exp = f"{cohort_exp:+.4f}%" if cohort_exp is not None else "unavailable"
+        md += f"""
+
+## Non-Overlapping Per-Instrument Forecast Cohort
+
+Greedy selection avoids overlapping forecast windows within each instrument, using a {cohort['lookahead_bars']}-bar horizon and decision-margin hurdle {cohort['margin_hurdle']:.2f}. Simultaneous signals across instruments remain separate observations. Returns are labeled close-to-close horizon returns, with {cohort_cost_text}; this is not a next-open execution simulation or a compounded portfolio.
+
+- Active candidates: **{cohort['active_candidates']}**; selected: **{cohort['selected_trades']}**; skipped because of overlap: **{cohort['skipped_overlapping_candidates']}**
+- Gross win rate / expectancy: **{cohort_gross_win}** / **{cohort_gross_exp}**
+- Net win rate / expectancy: **{cohort_net_win}** / **{cohort_net_exp}**
+- Net expectancy stationary-bootstrap 95% interval: **{cohort_ci_text}**
+- Portfolio cumulative return, Sharpe, and drawdown: **not available**
+
+"""
 
     if wf_report:
         agg = wf_report.get("aggregate_report", {})
         md += f"""
 ---
 
-## 5. Walk-Forward Temporal Cross-Validation Across Regimes
+## 5. {wf_report_title}
 
-Expanding-window chronological validation across **{wf_report.get('n_folds', 0)}** sequential market regimes ({wf_report.get('total_oos_samples', 0)} total OOS observations):
+{wf_report_note} Expanding-window folds: **{wf_report.get('n_folds', 0)}** ({wf_report.get('total_oos_samples', 0)} total OOS observations).
 
-| Fold Index | Train Bars | OOS Bars | OOS Accuracy | Active Win Rate | Active Expectancy | Acceptance State |
+| Fold Index | Train Bars | OOS Bars | OOS Accuracy | Active Gross Win Rate | Active Gross Expectancy | Acceptance State |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 """
         for f in wf_report.get("folds", []):
@@ -271,8 +587,8 @@ Expanding-window chronological validation across **{wf_report.get('n_folds', 0)}
             )
         md += f"""
 - **Mean Fold Accuracy:** **{wf_report.get('mean_fold_accuracy_pct', 0.0):.2f}%** (+/- {wf_report.get('std_fold_accuracy_pct', 0.0):.2f}%)
-- **Mean Active Trade Win Rate:** **{wf_report.get('mean_fold_win_rate_pct', 0.0):.2f}%**
-- **Mean Active Net Expectancy:** **{wf_report.get('mean_fold_expectancy_pct', 0.0):+.4f}%** per trade
+- **Mean Active Gross Win Rate (before transaction costs):** **{wf_report.get('mean_fold_win_rate_pct', 0.0):.2f}%**
+- **Mean Active Gross Expectancy (before transaction costs):** **{wf_report.get('mean_fold_expectancy_pct', 0.0):+.4f}%** per trade
 - **Aggregate Out-of-Sample Accuracy:** **{agg.get('overall_accuracy_pct', 0.0):.2f}%** (Wilson 95% CI: `[{agg.get('wilson_ci_lower_pct', 0.0):.2f}%, {agg.get('wilson_ci_upper_pct', 0.0):.2f}%]`)
 """
 
@@ -294,7 +610,9 @@ Expanding-window chronological validation across **{wf_report.get('n_folds', 0)}
 
 1. **Empirical Accuracy Status:**
    - Raw unconditional 3-class accuracy on untouched out-of-sample data is **{eval_report.overall_accuracy_pct:.2f}%** (Wilson 95% CI: `[{eval_report.wilson_ci_lower_pct:.2f}%, {eval_report.wilson_ci_upper_pct:.2f}%]`).
-   - Active trade win rate on directional signals is **{eval_report.active_trade_win_rate_pct:.2f}%** with net expectancy of **{eval_report.active_trade_expectancy_pct:+.4f}%**.
+   - Active directional gross win rate is **{eval_report.active_trade_win_rate_pct:.2f}%** with gross expectancy of **{eval_report.active_trade_expectancy_pct:+.4f}%** before costs.
+   - Applying `{cost_assumption_text}` gives net win rate **{eval_net_win_text}** and net expectancy **{eval_net_expectancy_text}**; its stationary-bootstrap interval is **{eval_net_ci_text}**. These metrics are reported for review and do not independently authorize model promotion.
+   - Net cumulative return, annualized Sharpe, and drawdown are **not assessed** here because each per-bar forecast's holding-period return overlaps adjacent forecasts; the policy's net-return confidence gate therefore remains unproven.
    - Under Section 8.4, because the lower bound of the 95% Wilson confidence interval (`{eval_report.wilson_ci_lower_pct:.2f}%`) is below the required 95.0% hurdle, the official acceptance state is strictly:
      `{eval_report.acceptance_state.value}`.
 2. **Production Staging & Protection:**
@@ -369,7 +687,7 @@ def main() -> None:
 
     # Ingest test dataset
     symbols_list = [s.strip() for s in args.symbols.split(",") if s.strip()]
-    X_train, X_oos, y_train, y_oos, ret_oos, _ = load_test_dataset(
+    X_train, X_oos, y_train, y_oos, ret_oos, train_metadata, oos_metadata = load_test_dataset(
         symbols_list,
         timeframe=args.timeframe,
         lookahead_bars=args.lookahead,
@@ -392,21 +710,77 @@ def main() -> None:
         y_true=y_oos,
         probas=probas,
         fwd_returns=ret_oos,
+        timestamps=oos_metadata["timestamp"].to_numpy(),
+        training_labels=y_train,
+        persistence_predictions=(
+            persistence_class_predictions(X_oos["return_1"].to_numpy(), args.threshold)
+            if not args.use_atr_deadband and "return_1" in X_oos.columns else None
+        ),
+        train_df=train_metadata,
+        oos_df=oos_metadata,
+        regime_values=X_oos["adx_14"].to_numpy() if "adx_14" in X_oos.columns else None,
         lookahead_bars=args.lookahead,
         embargo_bars=3,
         forecast_horizon_label=f"{args.lookahead * 5}m",
+        transaction_cost_bps=INDIAN_EQUITY_TRANSACTION_COST_BPS,
     )
+    if args.use_atr_deadband:
+        eval_report.baseline_comparisons["persistence"] = {"status": "NOT_COMPUTED_ATR_ADAPTIVE_LABELS"}
+    elif "return_1" not in X_oos.columns:
+        eval_report.baseline_comparisons["persistence"] = {"status": "MISSING_RETURN_1_FEATURE"}
 
     # Run decision margin sweep
-    sweep_results = evaluate_decision_margin_sweep(probas, y_oos, ret_oos)
+    sweep_results = evaluate_decision_margin_sweep(
+        probas,
+        y_oos,
+        ret_oos,
+        transaction_cost_bps=INDIAN_EQUITY_TRANSACTION_COST_BPS,
+        timestamps=oos_metadata["timestamp"].to_numpy(),
+    )
+    non_overlapping_cohort = evaluate_non_overlapping_forecast_cohort(
+        probas=probas,
+        fwd_returns=ret_oos,
+        timestamps=oos_metadata["timestamp"].to_numpy(),
+        instrument_ids=oos_metadata["instrument"].to_numpy(),
+        lookahead_bars=args.lookahead,
+        margin_hurdle=0.16,
+        transaction_cost_bps=INDIAN_EQUITY_TRANSACTION_COST_BPS,
+    )
 
-    # Write reports/model_evaluation.md
-    report_md_path = Path("reports") / "model_evaluation.md"
-    generate_markdown_report(eval_report, sweep_results, report_md_path, wf_report=wf_data)
+    # Store each evaluation in a fresh folder; preserve historical reports and model artifacts.
+    evaluation_id = datetime.now(UTC).strftime("model_evaluation_%Y%m%dT%H%M%S_%fZ")
+    report_dir = ROOT_DIR / "reports" / "evaluations" / evaluation_id
+    report_dir.mkdir(parents=True, exist_ok=False)
+    report_md_path = report_dir / "model_evaluation.md"
+    generate_markdown_report(
+        eval_report,
+        sweep_results,
+        report_md_path,
+        wf_report=wf_data,
+        non_overlapping_cohort=non_overlapping_cohort,
+    )
 
-    # Save JSON report in model directory
-    audit_json = m_dir / "accuracy_evaluation_report.json"
-    audit_json.write_text(json.dumps(eval_report.to_dict(), indent=2), encoding="utf-8")
+    audit_payload = {
+        "evaluation_id": evaluation_id,
+        "model": {
+            "model_id": meta.get("model_id", "lgbm_multiclass_candidate"),
+            "version": meta.get("version", m_dir.name),
+            "source_directory": str(m_dir),
+        },
+        "dataset": {
+            "symbols": symbols_list,
+            "timeframe": args.timeframe,
+            "lookahead_bars": args.lookahead,
+            "out_of_sample_observations": len(y_oos),
+            "transaction_cost_bps_assumed": INDIAN_EQUITY_TRANSACTION_COST_BPS,
+        },
+        "evaluation": eval_report.to_dict(),
+        "decision_margin_sweep": sweep_results,
+        "non_overlapping_forecast_cohort": non_overlapping_cohort,
+    }
+    audit_json = report_dir / "accuracy_evaluation_report.json"
+    audit_json.write_text(json.dumps(audit_payload, indent=2), encoding="utf-8")
+    print(f"Evaluation outputs saved to: {report_dir}")
 
 
 if __name__ == "__main__":

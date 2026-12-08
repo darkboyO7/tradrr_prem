@@ -18,7 +18,7 @@ class LiveCandlestickChartWidget(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setMinimumHeight(270)
+        self.setMinimumHeight(180)
         self.setMouseTracking(True)
         self._candles: list[dict[str, Any]] = []
         self._entry: float = 0.0
@@ -29,6 +29,8 @@ class LiveCandlestickChartWidget(QWidget):
         self._currency: str = "INR"
         self._market: str = "NSE"
         self._status_message: str = ""
+        self._is_live_verified: bool = False
+        self._is_market_open: bool = False
         self._hover_pos: QPointF | None = None
 
     def update_chart_data(
@@ -42,6 +44,8 @@ class LiveCandlestickChartWidget(QWidget):
         currency: str = "INR",
         market: str = "NSE",
         status_message: str = "",
+        is_live_verified: bool = False,
+        is_market_open: bool = False,
     ) -> None:
         """Incrementally update chart state and trigger repaint only when needed."""
         self._candles = list(candles[-65:]) if candles else []
@@ -53,7 +57,38 @@ class LiveCandlestickChartWidget(QWidget):
         self._currency = currency
         self._market = market
         self._status_message = status_message
+        self._is_live_verified = is_live_verified
+        self._is_market_open = is_market_open
         self.update()
+
+    def set_candles(
+        self,
+        candles: list[dict[str, Any]],
+        symbol: str | None = None,
+        signal: str = "NO-TRADE",
+        entry: float = 0.0,
+        stop: float = 0.0,
+        target: float = 0.0,
+        currency: str | None = None,
+        market: str | None = None,
+        status_message: str = "",
+        is_live_verified: bool = False,
+        is_market_open: bool = False,
+    ) -> None:
+        """Compatibility wrapper around update_chart_data for secondary analysis views."""
+        self.update_chart_data(
+            candles=candles,
+            symbol=symbol or self._symbol,
+            signal=signal,
+            entry=entry,
+            stop=stop,
+            target=target,
+            currency=currency or self._currency,
+            market=market or self._market,
+            status_message=status_message,
+            is_live_verified=is_live_verified,
+            is_market_open=is_market_open,
+        )
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         self._hover_pos = event.position()
@@ -103,15 +138,15 @@ class LiveCandlestickChartWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
         rect = self.rect()
-        painter.fillRect(rect, QColor("#0B1120"))
+        painter.fillRect(rect, QColor("#090909"))
 
         # Border
-        border_pen = QPen(QColor("#1E293B"), 1)
+        border_pen = QPen(QColor("#2B2B2B"), 1)
         painter.setPen(border_pen)
-        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 10, 10)
+        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 6, 6)
 
         if not self._candles:
-            painter.setPen(QColor("#94A3B8"))
+            painter.setPen(QColor("#707070"))
             font = QFont("Segoe UI", 12, QFont.Weight.DemiBold)
             painter.setFont(font)
             msg = self._status_message or f"No live chart candles available for {self._symbol}"
@@ -153,7 +188,7 @@ class LiveCandlestickChartWidget(QWidget):
             return plot_rect.bottom() - ratio * plot_rect.height()
 
         # Draw horizontal grid lines + price labels
-        grid_pen = QPen(QColor("#1E293B"), 1, Qt.PenStyle.DotLine)
+        grid_pen = QPen(QColor("#1B1B1B"), 1, Qt.PenStyle.DotLine)
         label_font = QFont("Segoe UI", 8)
         painter.setFont(label_font)
         steps = 5
@@ -162,7 +197,7 @@ class LiveCandlestickChartWidget(QWidget):
             y = price_to_y(p_val)
             painter.setPen(grid_pen)
             painter.drawLine(QPointF(plot_rect.left(), y), QPointF(plot_rect.right(), y))
-            painter.setPen(QColor("#64748B"))
+            painter.setPen(QColor("#A0A0A0"))
             painter.drawText(
                 QRectF(plot_rect.right() + 6, y - 9, right_pad - 10, 18),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
@@ -172,20 +207,35 @@ class LiveCandlestickChartWidget(QWidget):
         # Header caption inside chart
         header_font = QFont("Segoe UI", 9, QFont.Weight.Bold)
         painter.setFont(header_font)
-        painter.setPen(QColor("#94A3B8"))
+        painter.setPen(QColor("#A0A0A0"))
+        if self._market == "QUOTEX":
+            title_prefix = "IMPORTED HISTORICAL DATA (READ-ONLY)"
+        elif self._is_live_verified and self._is_market_open:
+            title_prefix = "LIVE INTRADAY PRICE"
+        elif not self._is_market_open:
+            title_prefix = "HISTORICAL / LAST SESSION"
+        else:
+            title_prefix = "CACHED INTRADAY PRICE"
+        last_ts = str(self._candles[-1].get("timestamp", ""))[:19] if self._candles else ""
+        ts_tag = f"  [{last_ts} UTC]" if last_ts else ""
+        legend_w = 215.0
+        header_rect = QRectF(left_pad, 6, max(120.0, plot_w - legend_w - 8.0), 20)
+        full_hdr = f"{title_prefix} — {self._symbol} ({len(self._candles)} bars){ts_tag}"
+        elided_hdr = painter.fontMetrics().elidedText(full_hdr, Qt.TextElideMode.ElideRight, int(header_rect.width()))
         painter.drawText(
-            QRectF(left_pad, 6, plot_w * 0.52, 20),
+            header_rect,
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            f"LIVE INTRADAY PRICE — {self._symbol} ({len(self._candles)} bars)",
+            elided_hdr,
         )
+        leg_x = left_pad + plot_w - legend_w
         legend_font = QFont("Segoe UI", 8, QFont.Weight.Bold)
         painter.setFont(legend_font)
-        painter.setPen(QColor("#F59E0B"))
-        painter.drawText(QRectF(left_pad + plot_w * 0.53, 6, 65, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "— VWAP")
-        painter.setPen(QColor("#06B6D4"))
-        painter.drawText(QRectF(left_pad + plot_w * 0.53 + 70, 6, 70, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "— EMA20")
+        painter.setPen(QColor("#D6A84B"))
+        painter.drawText(QRectF(leg_x, 6, 65, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "— VWAP")
+        painter.setPen(QColor("#3987FF"))
+        painter.drawText(QRectF(leg_x + 70, 6, 70, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "— EMA20")
         painter.setPen(QColor("#A855F7"))
-        painter.drawText(QRectF(left_pad + plot_w * 0.53 + 145, 6, 70, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "— EMA50")
+        painter.drawText(QRectF(leg_x + 145, 6, 70, 20), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "— EMA50")
 
         # Draw Candlesticks & compute running session VWAP + indicators
         n = len(self._candles)
@@ -195,7 +245,9 @@ class LiveCandlestickChartWidget(QWidget):
         closes = [float(c.get("close", 0.0)) for c in self._candles]
         ema20 = self._calc_ema(closes, 20)
         ema50 = self._calc_ema(closes, 50)
-        max_vol = max([float(c.get("volume", 1.0)) for c in self._candles] or [1.0])
+        raw_vols = [max(0.0, float(c.get("volume", 0.0) or 0.0)) for c in self._candles]
+        has_real_volume = any(v > 0.0 for v in raw_vols)
+        max_vol = max(raw_vols) if has_real_volume else 1.0
         vol_plot_h = plot_rect.height() * 0.16
 
         cum_pv = 0.0
@@ -208,26 +260,28 @@ class LiveCandlestickChartWidget(QWidget):
             h_p = float(c.get("high", o_p))
             l_p = float(c.get("low", o_p))
             c_p = float(c.get("close", o_p))
-            vol = max(1.0, float(c.get("volume", 1.0)))
+            vol_raw = max(0.0, float(c.get("volume", 0.0) or 0.0))
+            eff_vol = vol_raw if has_real_volume else 1.0
 
             cx = plot_rect.left() + (idx + 0.5) * step_x
             if self._hover_pos and abs(self._hover_pos.x() - cx) <= step_x * 0.5:
                 hovered_idx = idx
 
             tp = (h_p + l_p + c_p) / 3.0
-            cum_pv += tp * vol
-            cum_v += vol
-            vwap_val = cum_pv / cum_v
+            cum_pv += tp * eff_vol
+            cum_v += eff_vol
+            vwap_val = cum_pv / max(cum_v, 1e-9)
             vwap_points.append(QPointF(cx, price_to_y(vwap_val)))
 
             is_bull = c_p >= o_p
-            color = QColor("#10B981") if is_bull else QColor("#EF4444")
+            color = QColor("#22C55E") if is_bull else QColor("#EF4444")
 
-            # Volume bar at bottom
-            v_h = max(2.0, (vol / max(max_vol, 1.0)) * vol_plot_h)
-            v_rect = QRectF(cx - body_w / 2.0, plot_rect.bottom() - v_h, body_w, v_h)
-            v_col = QColor(16, 185, 129, 60) if is_bull else QColor(239, 68, 68, 60)
-            painter.fillRect(v_rect, v_col)
+            # Draw volume bar ONLY when real positive volume exists (never fabricate bars on zero-volume OTC exports)
+            if has_real_volume and vol_raw > 0.0:
+                v_h = max(2.0, (vol_raw / max(max_vol, 1e-9)) * vol_plot_h)
+                v_rect = QRectF(cx - body_w / 2.0, plot_rect.bottom() - v_h, body_w, v_h)
+                v_col = QColor(34, 197, 94, 60) if is_bull else QColor(239, 68, 68, 60)
+                painter.fillRect(v_rect, v_col)
 
             # Wick
             painter.setPen(QPen(color, 1.3))
@@ -246,7 +300,7 @@ class LiveCandlestickChartWidget(QWidget):
             vwap_path = QPainterPath(vwap_points[0])
             for pt in vwap_points[1:]:
                 vwap_path.lineTo(pt)
-            painter.setPen(QPen(QColor("#F59E0B"), 1.8))
+            painter.setPen(QPen(QColor("#D6A84B"), 1.8))
             painter.drawPath(vwap_path)
 
         # Draw EMA 20 line (cyan)
@@ -259,7 +313,7 @@ class LiveCandlestickChartWidget(QWidget):
             path20 = QPainterPath(ema20_pts[0])
             for pt in ema20_pts[1:]:
                 path20.lineTo(pt)
-            painter.setPen(QPen(QColor("#06B6D4"), 1.4))
+            painter.setPen(QPen(QColor("#3987FF"), 1.4))
             painter.drawPath(path20)
 
         # Draw EMA 50 line (purple)
@@ -287,7 +341,7 @@ class LiveCandlestickChartWidget(QWidget):
 
             tag_rect = QRectF(plot_rect.right() + 4, y_lvl - 9, right_pad - 8, 18)
             painter.fillRect(tag_rect, col)
-            painter.setPen(QColor("#0F172A"))
+            painter.setPen(QColor("#090909"))
             painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
             painter.drawText(
                 tag_rect,
@@ -296,16 +350,16 @@ class LiveCandlestickChartWidget(QWidget):
             )
 
         if self._signal in ("BUY", "SELL"):
-            draw_level_line(self._entry, "ENTRY", "#38BDF8")
-            draw_level_line(self._stop, "STOP", "#F87171")
-            draw_level_line(self._target, "TARGET", "#34D399")
+            draw_level_line(self._entry, "ENTRY", "#3987FF")
+            draw_level_line(self._stop, "STOP", "#EF4444")
+            draw_level_line(self._target, "TARGET", "#22C55E")
 
         # Hover inspection bar
         if hovered_idx is not None and 0 <= hovered_idx < len(self._candles):
             hc = self._candles[hovered_idx]
             ts_str = str(hc.get("timestamp", ""))[-14:-6] or str(hc.get("timestamp", ""))[:16]
-            vol_val = float(hc.get("volume", 0.0))
-            vol_str = f"{vol_val:,.0f}" if vol_val >= 1 else f"{vol_val:.2f}"
+            vol_val = float(hc.get("volume", 0.0) or 0.0)
+            vol_str = "N/A" if not has_real_volume else (f"{vol_val:,.0f}" if vol_val >= 1 else f"{vol_val:.2f}")
             info = (
                 f"Bar [{ts_str}]   O: {self._fmt_price(float(hc.get('open', 0)))}   "
                 f"H: {self._fmt_price(float(hc.get('high', 0)))}   "
@@ -314,7 +368,7 @@ class LiveCandlestickChartWidget(QWidget):
                 f"Vol: {vol_str}"
             )
             painter.setFont(QFont("Segoe UI", 8, QFont.Weight.DemiBold))
-            painter.setPen(QColor("#E2E8F0"))
+            painter.setPen(QColor("#F5F5F5"))
             painter.drawText(
                 QRectF(left_pad, rect.height() - 22, plot_w, 18),
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,

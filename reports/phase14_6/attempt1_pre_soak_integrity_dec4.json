@@ -1,0 +1,1594 @@
+{
+  "captured_at_utc": "2026-12-04T15:52:13.763327+00:00",
+  "counts": {
+    "data": 138,
+    "models_store": 101,
+    "logs": 23
+  },
+  "total_protected_files": 262,
+  "sqlite_readonly_checks": {
+    "token_replay_db": "ok",
+    "token_replay_db_rows": 1406,
+    "trading_db": "missing"
+  },
+  "files": {
+    "data": {
+      "data/__init__.py": {
+        "size_bytes": 50,
+        "mtime_ns": 1791102810279350900,
+        "mtime_utc": "2026-10-04T08:33:30.279351+00:00",
+        "sha256": "41a9d5e9ce5be8de7c76115f29aaed68aa6750c0db6a1e13ae2747441e83998e"
+      },
+      "data/__pycache__/__init__.cpython-314.pyc": {
+        "size_bytes": 180,
+        "mtime_ns": 1791103086860344900,
+        "mtime_utc": "2026-10-04T08:38:06.860345+00:00",
+        "sha256": "dcd5a5d78783e211d5089855a99004c3de1bee75417ca834a6421456c00e3ee9"
+      },
+      "data/__pycache__/canonical_market_data.cpython-314.pyc": {
+        "size_bytes": 20525,
+        "mtime_ns": 1794492037270634000,
+        "mtime_utc": "2026-11-12T14:00:37.270634+00:00",
+        "sha256": "112755862590a5bf0c5b835bb317a38f39d77693b40b507f9f37aab9ee074a78"
+      },
+      "data/__pycache__/market_calendar.cpython-314.pyc": {
+        "size_bytes": 14704,
+        "mtime_ns": 1794492037386429800,
+        "mtime_utc": "2026-11-12T14:00:37.386430+00:00",
+        "sha256": "ca4298715798c69ed65929356399bef73fb3f2c1c35d229f07c0d0baa87aacff"
+      },
+      "data/__pycache__/market_state.cpython-314.pyc": {
+        "size_bytes": 104477,
+        "mtime_ns": 1795955161219905400,
+        "mtime_utc": "2026-11-29T12:26:01.219905+00:00",
+        "sha256": "06819409d30fb038861eb42f2673471c5572492005350cc3dd8a88aafbad6687"
+      },
+      "data/__pycache__/truthful_freshness.cpython-314.pyc": {
+        "size_bytes": 9100,
+        "mtime_ns": 1794492037407889600,
+        "mtime_utc": "2026-11-12T14:00:37.407890+00:00",
+        "sha256": "b6383da4dd104d5784d6546ea16ea300c02a00ed3db3ed41239a7281e3111e91"
+      },
+      "data/candle/__init__.py": {
+        "size_bytes": 649,
+        "mtime_ns": 1791106112839172700,
+        "mtime_utc": "2026-10-04T09:28:32.839173+00:00",
+        "sha256": "80d8bee9749e5cc2f18d914bbbaffc95ef714e2832708b063c3e7ac24aad27fe"
+      },
+      "data/candle/__pycache__/__init__.cpython-314.pyc": {
+        "size_bytes": 678,
+        "mtime_ns": 1791106129713045900,
+        "mtime_utc": "2026-10-04T09:28:49.713046+00:00",
+        "sha256": "22cde7715a770c1de799b05a67a4bf9724fa388a9a1c323a3592ccac271b1271"
+      },
+      "data/candle/__pycache__/engine.cpython-314.pyc": {
+        "size_bytes": 9334,
+        "mtime_ns": 1791116919552197900,
+        "mtime_utc": "2026-10-04T12:28:39.552198+00:00",
+        "sha256": "565c063171250146b02303851a38229668fc7f30983cb0044d5cf6911c2bdc1f"
+      },
+      "data/candle/__pycache__/multi_timeframe.cpython-314.pyc": {
+        "size_bytes": 7946,
+        "mtime_ns": 1791116919554201400,
+        "mtime_utc": "2026-10-04T12:28:39.554201+00:00",
+        "sha256": "b0716234834cd09bd86fca29c497efe5f66e0e0d188ed4e67dda0e1d800fb1c0"
+      },
+      "data/candle/__pycache__/resampler.cpython-314.pyc": {
+        "size_bytes": 8445,
+        "mtime_ns": 1791116919555766200,
+        "mtime_utc": "2026-10-04T12:28:39.555766+00:00",
+        "sha256": "33a619c96617a69aed3ce4b3b482c4b29546b09049d38061b53fa6e583c6d07e"
+      },
+      "data/candle/engine.py": {
+        "size_bytes": 5825,
+        "mtime_ns": 1791116903834739000,
+        "mtime_utc": "2026-10-04T12:28:23.834739+00:00",
+        "sha256": "4a6d16065b27f756ca06114359a544667687131fe70e8d088a66a581c5e1ea6c"
+      },
+      "data/candle/multi_timeframe.py": {
+        "size_bytes": 6080,
+        "mtime_ns": 1791116903838737400,
+        "mtime_utc": "2026-10-04T12:28:23.838737+00:00",
+        "sha256": "b47dc01363e49df740e0caa07fc18862a7c213f71cfab48a1e43237786a89f81"
+      },
+      "data/candle/resampler.py": {
+        "size_bytes": 5731,
+        "mtime_ns": 1791116903815354300,
+        "mtime_utc": "2026-10-04T12:28:23.815354+00:00",
+        "sha256": "34445d0285d698dee83779f71dde75829fc66a6e43ee9361a0266cf4fb3de197"
+      },
+      "data/canonical_market_data.py": {
+        "size_bytes": 16012,
+        "mtime_ns": 1794491782453429700,
+        "mtime_utc": "2026-11-12T13:56:22.453430+00:00",
+        "sha256": "0972f44e3984d3cf2d47621215ac6c69cd8f3ea8963f1e99c1989e64d4f99157"
+      },
+      "data/contracts/__pycache__/forex_contract.cpython-314.pyc": {
+        "size_bytes": 13670,
+        "mtime_ns": 1795764821845520800,
+        "mtime_utc": "2026-11-27T07:33:41.845521+00:00",
+        "sha256": "1c46c9d0f6cc369193cfdb33d1b227d7f9b7190edc6121f057822aed1946594b"
+      },
+      "data/contracts/__pycache__/prediction_contract.cpython-314.pyc": {
+        "size_bytes": 10989,
+        "mtime_ns": 1793544879475289800,
+        "mtime_utc": "2026-11-01T14:54:39.475290+00:00",
+        "sha256": "76e098ac6d3fc66a23c89433b7a48380d849914dc8c6f1d0190df61dd404b03c"
+      },
+      "data/contracts/forex_contract.py": {
+        "size_bytes": 10264,
+        "mtime_ns": 1795764729306234200,
+        "mtime_utc": "2026-11-27T07:32:09.306234+00:00",
+        "sha256": "e38e4370e40bc2390e0fcce52bf3a703a4077c9966e5f75162d8c96ca78d6924"
+      },
+      "data/contracts/prediction_contract.py": {
+        "size_bytes": 7682,
+        "mtime_ns": 1793537212867484400,
+        "mtime_utc": "2026-11-01T12:46:52.867484+00:00",
+        "sha256": "5a17ecc53d570fdd4b1a5b01ccb81780831740152011df111452219658275a87"
+      },
+      "data/historical/__init__.py": {
+        "size_bytes": 343,
+        "mtime_ns": 1791106174815967500,
+        "mtime_utc": "2026-10-04T09:29:34.815968+00:00",
+        "sha256": "c823cf4d4e2d6f06918bb5ea30beb9e2f1c40d7be9795baa69104571fc76a2eb"
+      },
+      "data/historical/__pycache__/__init__.cpython-314.pyc": {
+        "size_bytes": 460,
+        "mtime_ns": 1791106193481008300,
+        "mtime_utc": "2026-10-04T09:29:53.481008+00:00",
+        "sha256": "9b6010ebcd343885e5b093e7e106c20df935b3b807166a28948293bf65d010f7"
+      },
+      "data/historical/__pycache__/importer.cpython-314.pyc": {
+        "size_bytes": 6508,
+        "mtime_ns": 1791116920721493700,
+        "mtime_utc": "2026-10-04T12:28:40.721494+00:00",
+        "sha256": "4bc4771d4e3c48b5d8eb1328fb880de10841742dfe35d7cad63bc2f15b1b89c0"
+      },
+      "data/historical/__pycache__/manager.cpython-314.pyc": {
+        "size_bytes": 9187,
+        "mtime_ns": 1791116920723584700,
+        "mtime_utc": "2026-10-04T12:28:40.723585+00:00",
+        "sha256": "98391e63516eb7d23e39f788650c9e8f193abf1c5cb2508b39bcfb6a4da7a9cf"
+      },
+      "data/historical/__pycache__/parquet_store.cpython-314.pyc": {
+        "size_bytes": 12936,
+        "mtime_ns": 1791116920725923000,
+        "mtime_utc": "2026-10-04T12:28:40.725923+00:00",
+        "sha256": "11f1e714885982716d0b9eef8fa3758650dc34d3cd7506a9eadb10543ecc7e41"
+      },
+      "data/historical/importer.py": {
+        "size_bytes": 4462,
+        "mtime_ns": 1791116903829738100,
+        "mtime_utc": "2026-10-04T12:28:23.829738+00:00",
+        "sha256": "a2595cabd3580c1e2569e51ea631022d6c0082230739d85722b6045f7a8176f6"
+      },
+      "data/historical/manager.py": {
+        "size_bytes": 5960,
+        "mtime_ns": 1791116903855386300,
+        "mtime_utc": "2026-10-04T12:28:23.855386+00:00",
+        "sha256": "c282a6d039f4ab1c5efe7e0b50e61f147fa28088b5cce4d8629a048cda09100f"
+      },
+      "data/historical/parquet_store.py": {
+        "size_bytes": 8527,
+        "mtime_ns": 1791116903908972800,
+        "mtime_utc": "2026-10-04T12:28:23.908973+00:00",
+        "sha256": "ff2e8b66018e232836275fb72ca06f56043231c63f8b19c835fce063b3e2a542"
+      },
+      "data/ingestion/__init__.py": {
+        "size_bytes": 430,
+        "mtime_ns": 1791201431631851900,
+        "mtime_utc": "2026-10-05T11:57:11.631852+00:00",
+        "sha256": "f8ca0d642d2c03aa3ed1e8ea92aad73120e3196976fdd3b7b78173232b77996b"
+      },
+      "data/ingestion/__pycache__/__init__.cpython-314.pyc": {
+        "size_bytes": 526,
+        "mtime_ns": 1791201633989041400,
+        "mtime_utc": "2026-10-05T12:00:33.989041+00:00",
+        "sha256": "ab8f6441079260f728bc2eaca8de2a3e55dec2fde86b1ee059b514202a1f8704"
+      },
+      "data/ingestion/__pycache__/base.cpython-314.pyc": {
+        "size_bytes": 12631,
+        "mtime_ns": 1791116919627451800,
+        "mtime_utc": "2026-10-04T12:28:39.627452+00:00",
+        "sha256": "99a8e1ec1a5f222e9df24530c688b79e709d111cbd10b67ae6dad6ea1b881376"
+      },
+      "data/ingestion/__pycache__/binance.cpython-314.pyc": {
+        "size_bytes": 16176,
+        "mtime_ns": 1791116919630484500,
+        "mtime_utc": "2026-10-04T12:28:39.630485+00:00",
+        "sha256": "157534ef0674aa459c8d5dc47f0eb21307461f984ed55b83dee71e1d075c6ea5"
+      },
+      "data/ingestion/__pycache__/bse.cpython-314.pyc": {
+        "size_bytes": 31075,
+        "mtime_ns": 1794401769295972200,
+        "mtime_utc": "2026-11-11T12:56:09.295972+00:00",
+        "sha256": "62a9715fa2ed26419c12688205fde88cf4e05f76d226ffc3924a45e7be6713ff"
+      },
+      "data/ingestion/__pycache__/clean_forex_provider.cpython-314.pyc": {
+        "size_bytes": 20423,
+        "mtime_ns": 1796390588322070500,
+        "mtime_utc": "2026-12-04T13:23:08.322071+00:00",
+        "sha256": "55ac1c4f3e1f6acbd0b6d21017b692270c33ec8244a97969f20315b04336e14b"
+      },
+      "data/ingestion/__pycache__/coinbase_ws.cpython-314.pyc": {
+        "size_bytes": 17179,
+        "mtime_ns": 1791116919641595900,
+        "mtime_utc": "2026-10-04T12:28:39.641596+00:00",
+        "sha256": "59c0a7836d9dd58cc1cc42b448b0f53d606f2c040e4ca489ff9acb835ba002a4"
+      },
+      "data/ingestion/__pycache__/forex.cpython-314.pyc": {
+        "size_bytes": 43747,
+        "mtime_ns": 1796388912249276800,
+        "mtime_utc": "2026-12-04T12:55:12.249277+00:00",
+        "sha256": "398ced11e4ee4057329cce8f0d1818f1a3f1e9b64fb65519888168c493811a25"
+      },
+      "data/ingestion/__pycache__/kraken.cpython-314.pyc": {
+        "size_bytes": 15796,
+        "mtime_ns": 1791201634025172700,
+        "mtime_utc": "2026-10-05T12:00:34.025173+00:00",
+        "sha256": "934d839ab4d489c7d5344a5770fe0593b2a2eb3fe671a4a0136b8f234d2eb39c"
+      },
+      "data/ingestion/__pycache__/nse.cpython-314.pyc": {
+        "size_bytes": 39953,
+        "mtime_ns": 1796391729730734400,
+        "mtime_utc": "2026-12-04T13:42:09.730734+00:00",
+        "sha256": "83e2edd2daec9c031586693a9f7ee0175c5844fd4852a78d1d0e313e4c586ae6"
+      },
+      "data/ingestion/__pycache__/pipeline.cpython-314.pyc": {
+        "size_bytes": 13907,
+        "mtime_ns": 1791116919644595500,
+        "mtime_utc": "2026-10-04T12:28:39.644595+00:00",
+        "sha256": "690f6284cca637312a7d7abab7c2ca3dbcb895a0e94c6a65a7fbae499e363897"
+      },
+      "data/ingestion/__pycache__/quotex.cpython-314.pyc": {
+        "size_bytes": 619,
+        "mtime_ns": 1795428580916146300,
+        "mtime_utc": "2026-11-23T10:09:40.916146+00:00",
+        "sha256": "f1df56c781681c0c981e2b5161e8f4f6ac07a195a3932194bdbc4e6fe274bb2f"
+      },
+      "data/ingestion/__pycache__/resilience.cpython-314.pyc": {
+        "size_bytes": 7127,
+        "mtime_ns": 1793546777482260300,
+        "mtime_utc": "2026-11-01T15:26:17.482260+00:00",
+        "sha256": "54fb8b72b957aa60b4267c0a250f2c8357a568f83a8603a5437e65a754372517"
+      },
+      "data/ingestion/__pycache__/standardized_provider.cpython-314.pyc": {
+        "size_bytes": 25681,
+        "mtime_ns": 1794492183959004800,
+        "mtime_utc": "2026-11-12T14:03:03.959005+00:00",
+        "sha256": "ce1b10a942504486d48b707491000157c80bca184444d4ea843bb3804fca1c58"
+      },
+      "data/ingestion/base.py": {
+        "size_bytes": 6485,
+        "mtime_ns": 1791116903863972900,
+        "mtime_utc": "2026-10-04T12:28:23.863973+00:00",
+        "sha256": "4aac4c5b438f77df0d6b7b2d466951fe1da9f9c92463e86c58d71fdbba8aa69a"
+      },
+      "data/ingestion/binance.py": {
+        "size_bytes": 10204,
+        "mtime_ns": 1791116903851737800,
+        "mtime_utc": "2026-10-04T12:28:23.851738+00:00",
+        "sha256": "79bc171f9548e1482446161eeacadfff69e994a08d98270dde7d090f762d375a"
+      },
+      "data/ingestion/bse.py": {
+        "size_bytes": 27368,
+        "mtime_ns": 1794401755391279500,
+        "mtime_utc": "2026-11-11T12:55:55.391279+00:00",
+        "sha256": "c1d651325a0d33fa40f2c6f70ac5cfc074b6196207ff2519b70e92a6dce9a521"
+      },
+      "data/ingestion/capability_matrix.py": {
+        "size_bytes": 6894,
+        "mtime_ns": 1793860814223414300,
+        "mtime_utc": "2026-11-05T06:40:14.223414+00:00",
+        "sha256": "2e2c9306ec9ec654cc44fd406009f4b6ffaa7f30a4b1d76fea0bb1db10fccead"
+      },
+      "data/ingestion/clean_forex_provider.py": {
+        "size_bytes": 16857,
+        "mtime_ns": 1796388811724849600,
+        "mtime_utc": "2026-12-04T12:53:31.724850+00:00",
+        "sha256": "2a767ccabb393e39b8b50669749571ea9b4167c2c6105c065e1518484f1b00d9"
+      },
+      "data/ingestion/coinbase_ws.py": {
+        "size_bytes": 10487,
+        "mtime_ns": 1791116903901975500,
+        "mtime_utc": "2026-10-04T12:28:23.901975+00:00",
+        "sha256": "bc5b433f7daf6ac36625648072f2d33807c5cb6e1d8e0b55c83fe5e0cf0ac09b"
+      },
+      "data/ingestion/forex.py": {
+        "size_bytes": 36262,
+        "mtime_ns": 1796388813773693600,
+        "mtime_utc": "2026-12-04T12:53:33.773694+00:00",
+        "sha256": "81f0a56cb8795c7aaca184442bdb3daba96a1e5620839b7187aeb542b594ead7"
+      },
+      "data/ingestion/kraken.py": {
+        "size_bytes": 10607,
+        "mtime_ns": 1791201404385785300,
+        "mtime_utc": "2026-10-05T11:56:44.385785+00:00",
+        "sha256": "b2194ad5881e00b0f4244a6c6364c42d34ab2540d416403c4fde13cc3a89d6d4"
+      },
+      "data/ingestion/nse.py": {
+        "size_bytes": 34459,
+        "mtime_ns": 1796391709098504500,
+        "mtime_utc": "2026-12-04T13:41:49.098505+00:00",
+        "sha256": "1b1f9ca87084eb90d81b9d3a14facc3b76ef053e3144fd47af4b708ce2082776"
+      },
+      "data/ingestion/pipeline.py": {
+        "size_bytes": 8740,
+        "mtime_ns": 1791116903889974500,
+        "mtime_utc": "2026-10-04T12:28:23.889975+00:00",
+        "sha256": "bc80fc48282755de377578a71e076860937df63b6df4bdd880bbe8f5661cc45c"
+      },
+      "data/ingestion/quotex.py": {
+        "size_bytes": 574,
+        "mtime_ns": 1795428573322181400,
+        "mtime_utc": "2026-11-23T10:09:33.322181+00:00",
+        "sha256": "7a1d564b5e31cdacd218e05dd693e80e8bcc97d3f9fffeb414bce351db71e4be"
+      },
+      "data/ingestion/resilience.py": {
+        "size_bytes": 5861,
+        "mtime_ns": 1793546338588481200,
+        "mtime_utc": "2026-11-01T15:18:58.588481+00:00",
+        "sha256": "17c31083fc6e166c6261b03e20145a6da5ad36c36cb807649853b87311342550"
+      },
+      "data/ingestion/standardized_provider.py": {
+        "size_bytes": 16701,
+        "mtime_ns": 1794492161969581300,
+        "mtime_utc": "2026-11-12T14:02:41.969581+00:00",
+        "sha256": "079e32db3bb7cbcb81172df2141d2996544075d8c4b1e70f30092175eecc3118"
+      },
+      "data/learning/datasets/manifest_140E67B570A8.json": {
+        "size_bytes": 875,
+        "mtime_ns": 1793594756614626400,
+        "mtime_utc": "2026-11-02T04:45:56.614626+00:00",
+        "sha256": "c796be650aeb49fc652659b454880d913abb5faf7de8f3e7e8a1d9d3619d19e1"
+      },
+      "data/learning/datasets/manifest_1E55D42E43F9.json": {
+        "size_bytes": 875,
+        "mtime_ns": 1793594708759993200,
+        "mtime_utc": "2026-11-02T04:45:08.759993+00:00",
+        "sha256": "ab8e4c418492e3d9753acaae9fe2e5bbf117b52c15be16fdb9b60aa061c8b470"
+      },
+      "data/learning/datasets/manifest_27E8834FBA4D.json": {
+        "size_bytes": 1378,
+        "mtime_ns": 1793593877554497000,
+        "mtime_utc": "2026-11-02T04:31:17.554497+00:00",
+        "sha256": "f0ac29621833606ae3af2849cfcde88da010ab740d9573c671035f448d93f7c3"
+      },
+      "data/learning/datasets/manifest_378560E82E17.json": {
+        "size_bytes": 875,
+        "mtime_ns": 1793594586048409800,
+        "mtime_utc": "2026-11-02T04:43:06.048410+00:00",
+        "sha256": "499a129f10c37c919c6273ccbe2b2574cf601c32a1fc97671145e613d19ebd03"
+      },
+      "data/learning/datasets/manifest_491A664D4E28.json": {
+        "size_bytes": 2147,
+        "mtime_ns": 1793796197771681100,
+        "mtime_utc": "2026-11-04T12:43:17.771681+00:00",
+        "sha256": "934dd558c51e0a7eb294951a39eb356e124b007d27f5758eb9a5072053c6f750"
+      },
+      "data/learning/datasets/manifest_6FB980A56851.json": {
+        "size_bytes": 1378,
+        "mtime_ns": 1793594921642802200,
+        "mtime_utc": "2026-11-02T04:48:41.642802+00:00",
+        "sha256": "bd13b6fb95ecc8c1b1079af899023ac6e06178c8572ef5dc22b4b9d9722f7f09"
+      },
+      "data/learning/datasets/manifest_7549067281D2.json": {
+        "size_bytes": 1378,
+        "mtime_ns": 1793586940287776700,
+        "mtime_utc": "2026-11-02T02:35:40.287777+00:00",
+        "sha256": "669b6cc692a901efe6306fdd0d002900fea01489be7b94aa03e5afda693c8631"
+      },
+      "data/learning/datasets/manifest_D7F3D64DABA4.json": {
+        "size_bytes": 875,
+        "mtime_ns": 1793594664895573900,
+        "mtime_utc": "2026-11-02T04:44:24.895574+00:00",
+        "sha256": "d3c25bb33068f47b64541161bb7ceb4d7650d4bd7c641e8cfc7b3fbbd359e743"
+      },
+      "data/learning/datasets/manifest_EC378E1AF7B2.json": {
+        "size_bytes": 1378,
+        "mtime_ns": 1793588723836352200,
+        "mtime_utc": "2026-11-02T03:05:23.836352+00:00",
+        "sha256": "70c28e459384c53aa3dbedd70e37c0148f8b45ccfc408e78461369398c9ef6d8"
+      },
+      "data/learning/learning_audit_ledger.jsonl": {
+        "size_bytes": 25206963,
+        "mtime_ns": 1793405681360079300,
+        "mtime_utc": "2026-10-31T00:14:41.360079+00:00",
+        "sha256": "2810b30e25b644f3cd35504457141c9926bb6954ae0d72718435538fb21ceee5"
+      },
+      "data/learning/learning_controller_state.json": {
+        "size_bytes": 171728,
+        "mtime_ns": 1793408058330778000,
+        "mtime_utc": "2026-10-31T00:54:18.330778+00:00",
+        "sha256": "83babbb9daf7e5b1f18ba36eb9660258de67cf4374f87ac1856ba0b2ad2df02e"
+      },
+      "data/learning/model_evaluations_ledger.jsonl": {
+        "size_bytes": 1082,
+        "mtime_ns": 1793812050403713800,
+        "mtime_utc": "2026-11-04T17:07:30.403714+00:00",
+        "sha256": "131b413e3729f023ff35eeaa7c848a8f71ef525d3d0652d03c747e827344aad0"
+      },
+      "data/learning/orchestrator_audit_ledger.jsonl": {
+        "size_bytes": 6354,
+        "mtime_ns": 1793896278703206900,
+        "mtime_utc": "2026-11-05T16:31:18.703207+00:00",
+        "sha256": "f8e005557d5d6ac199f7f6faba9e2eab1e2baea1dd4b3ce9f139392f00fa0651"
+      },
+      "data/learning/orchestrator_state.json": {
+        "size_bytes": 621,
+        "mtime_ns": 1794049913979945000,
+        "mtime_utc": "2026-11-07T11:11:53.979945+00:00",
+        "sha256": "39ac3d9954b63554997f38077949bbcb862c2bc6f9cee135c3015d73f2c0e545"
+      },
+      "data/learning/reports/evaluations/cmp_20261104_170629_699c69.json": {
+        "size_bytes": 17513,
+        "mtime_ns": 1793811990553414600,
+        "mtime_utc": "2026-11-04T17:06:30.553415+00:00",
+        "sha256": "d85bca5c74de9e1f66bffb32d10d2564360ca5a572d4a665ac758acbe5586994"
+      },
+      "data/learning/reports/evaluations/cmp_20261104_170729_cde2cc.json": {
+        "size_bytes": 17513,
+        "mtime_ns": 1793812050403713800,
+        "mtime_utc": "2026-11-04T17:07:30.403714+00:00",
+        "sha256": "b4b39c23ac319e157687e7f90a3535f19707404f4d89478fd33fb59ee7ad4497"
+      },
+      "data/learning/reports/learning_report_20261102_023417.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1793586857611421400,
+        "mtime_utc": "2026-11-02T02:34:17.611421+00:00",
+        "sha256": "7107b1135bdccdfe15eda86a29f79aae1031a46dfbca5a1aac70bb6e2071e7de"
+      },
+      "data/learning/reports/learning_report_20261102_023542.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1793586942937609400,
+        "mtime_utc": "2026-11-02T02:35:42.937609+00:00",
+        "sha256": "14cde9bc30d9ae433b8fd3a6479aed26bd71670210caf101534c0dbad00965da"
+      },
+      "data/learning/reports/learning_report_20261102_030409.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1793588649159598300,
+        "mtime_utc": "2026-11-02T03:04:09.159598+00:00",
+        "sha256": "f6e7c10a6fa68ca46c415b44c7d85b2ee14bab23de0214535df4ad741c9afef0"
+      },
+      "data/learning/reports/learning_report_20261102_030500.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1793588700308772400,
+        "mtime_utc": "2026-11-02T03:05:00.308772+00:00",
+        "sha256": "41a48115f19a645effd32c302876a7edaaa464ef6736fd35e3e3c58328556def"
+      },
+      "data/learning/reports/learning_report_20261102_030526.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1793588726867281000,
+        "mtime_utc": "2026-11-02T03:05:26.867281+00:00",
+        "sha256": "93dc881c4d8e1105522417e953f0a35b10c29f3fea95b60440e0ceb7fe362104"
+      },
+      "data/learning/reports/learning_report_20261102_043120.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1793593880298373800,
+        "mtime_utc": "2026-11-02T04:31:20.298374+00:00",
+        "sha256": "cb30ec60ae75541d7828bc22233a6e0139c19eb91a984fb238592121d5f314ef"
+      },
+      "data/learning/reports/learning_report_20261102_044844.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1793594924542031200,
+        "mtime_utc": "2026-11-02T04:48:44.542031+00:00",
+        "sha256": "5dfbea0900860aa4fd17aed526376625a937ebe5cb644aca848772e494621f27"
+      },
+      "data/learning/shadow_candidates.json": {
+        "size_bytes": 14220,
+        "mtime_ns": 1793812049376527200,
+        "mtime_utc": "2026-11-04T17:07:29.376527+00:00",
+        "sha256": "970f0ab8b6d119e5e20e64e1887badfd4ae7f4962c3f3ef58f7ebbe73ecebb0f"
+      },
+      "data/ledger/critique_records.jsonl": {
+        "size_bytes": 0,
+        "mtime_ns": 1794489900309011700,
+        "mtime_utc": "2026-11-12T13:25:00.309012+00:00",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "data/ledger/forex_prediction_ledger.jsonl": {
+        "size_bytes": 21622,
+        "mtime_ns": 1794282220434410300,
+        "mtime_utc": "2026-11-10T03:43:40.434410+00:00",
+        "sha256": "15511b1263946caf4cb4e2fb90a95a4493825979bbe2985dcb5b88fa05333127"
+      },
+      "data/ledger/pending_predictions.jsonl": {
+        "size_bytes": 2186365559,
+        "mtime_ns": 1796398239634994000,
+        "mtime_utc": "2026-12-04T15:30:39.634994+00:00",
+        "sha256": "df8d8eec2160b65bbc199916214ecbf6f9dcdbbdcf1fcdd3cc9bb26345d50d1a"
+      },
+      "data/ledger/prediction_outcomes.jsonl": {
+        "size_bytes": 71164286,
+        "mtime_ns": 1793882378269765200,
+        "mtime_utc": "2026-11-05T12:39:38.269765+00:00",
+        "sha256": "0805529337d47e9062762d020d77ce1b2d491e96d0756620e9aac65d3021877e"
+      },
+      "data/ledger/prediction_outcomes.jsonl.bak": {
+        "size_bytes": 549821,
+        "mtime_ns": 1792466490590062600,
+        "mtime_utc": "2026-10-20T03:21:30.590063+00:00",
+        "sha256": "d6ec09c9b2838df563f06e06eb21161acb725534b46d365c913ce48430bb827f"
+      },
+      "data/market_calendar.py": {
+        "size_bytes": 12255,
+        "mtime_ns": 1794491921728438400,
+        "mtime_utc": "2026-11-12T13:58:41.728438+00:00",
+        "sha256": "ddfaf1363cde9f5bd4e4d6b3c553baaabdda3f256e944adc21eae168a27da953"
+      },
+      "data/market_state.py": {
+        "size_bytes": 93836,
+        "mtime_ns": 1795955132783904100,
+        "mtime_utc": "2026-11-29T12:25:32.783904+00:00",
+        "sha256": "dd3b5469743d84a7d251629d16224b1e0c2f675097e2a5e88874393057482165"
+      },
+      "data/normalization/__init__.py": {
+        "size_bytes": 123,
+        "mtime_ns": 1791102783571481100,
+        "mtime_utc": "2026-10-04T08:33:03.571481+00:00",
+        "sha256": "2a24de6504ebf32df394f64fe4c8909bf54ec0d00e8d87f3e0d66c1334d2ba94"
+      },
+      "data/normalization/__pycache__/__init__.cpython-314.pyc": {
+        "size_bytes": 275,
+        "mtime_ns": 1791103109710096400,
+        "mtime_utc": "2026-10-04T08:38:29.710096+00:00",
+        "sha256": "a880bc0c014e739634a22bdc090b5d9a52a685709ebc67217ba1236cdc5b6007"
+      },
+      "data/normalization/__pycache__/normalizer.cpython-314.pyc": {
+        "size_bytes": 20923,
+        "mtime_ns": 1793800736801571800,
+        "mtime_utc": "2026-11-04T13:58:56.801572+00:00",
+        "sha256": "58266265719d38114d5e3b1c16594ddb65edba962e32e53a202a73c7043d8147"
+      },
+      "data/normalization/normalizer.py": {
+        "size_bytes": 17553,
+        "mtime_ns": 1793800731487150500,
+        "mtime_utc": "2026-11-04T13:58:51.487150+00:00",
+        "sha256": "b1712d9ef3f2e80cd164a98cba4165ba81c76ce88282f38eaf274858dc4f78c7"
+      },
+      "data/orderbook/__init__.py": {
+        "size_bytes": 683,
+        "mtime_ns": 1791206790296808700,
+        "mtime_utc": "2026-10-05T13:26:30.296809+00:00",
+        "sha256": "086b99fc39aaef664c8c6f00ac3500c55b345ce074033b30b74de24945cee9cf"
+      },
+      "data/orderbook/__pycache__/__init__.cpython-314.pyc": {
+        "size_bytes": 690,
+        "mtime_ns": 1791207249336416400,
+        "mtime_utc": "2026-10-05T13:34:09.336416+00:00",
+        "sha256": "61f8cd7e491546502fcc9e4682c3c6f3017a106784a9b03de68514b203390f06"
+      },
+      "data/orderbook/__pycache__/consolidated.cpython-314.pyc": {
+        "size_bytes": 13841,
+        "mtime_ns": 1791202174723990300,
+        "mtime_utc": "2026-10-05T12:09:34.723990+00:00",
+        "sha256": "f46d736d79d03706de6dbcb3ebf471ab7f86d7ae90bd3fa22643e3a4ac9ea854"
+      },
+      "data/orderbook/__pycache__/heatmap.cpython-314.pyc": {
+        "size_bytes": 18717,
+        "mtime_ns": 1791207338451539100,
+        "mtime_utc": "2026-10-05T13:35:38.451539+00:00",
+        "sha256": "e3ec6bc75e5911175d792476cb58789b977173c121357ad964919ae572aa6a0a"
+      },
+      "data/orderbook/__pycache__/l2_book.cpython-314.pyc": {
+        "size_bytes": 13156,
+        "mtime_ns": 1791202197599566700,
+        "mtime_utc": "2026-10-05T12:09:57.599567+00:00",
+        "sha256": "dfeddbd88dc76f216e2267d85abf2a7808c04d1a85790eef1f3e870cd9c153b9"
+      },
+      "data/orderbook/consolidated.py": {
+        "size_bytes": 9037,
+        "mtime_ns": 1791202021632926400,
+        "mtime_utc": "2026-10-05T12:07:01.632926+00:00",
+        "sha256": "a21bed4b86539cac1c8d146f370727a0947cceec31f59ecc40c4ee99bcdcb253"
+      },
+      "data/orderbook/heatmap.py": {
+        "size_bytes": 11933,
+        "mtime_ns": 1791207330624386500,
+        "mtime_utc": "2026-10-05T13:35:30.624387+00:00",
+        "sha256": "260fa273e9ec8322bdfeee953c0b119bb860130b53a270834327c405c501f198"
+      },
+      "data/orderbook/l2_book.py": {
+        "size_bytes": 6431,
+        "mtime_ns": 1791202193061170800,
+        "mtime_utc": "2026-10-05T12:09:53.061171+00:00",
+        "sha256": "1e14eb30d3adc12d3d3970caf9f9dd2c40857061df7ba58f69e06da71ae58a11"
+      },
+      "data/paper_trading/.paper_worker.lock": {
+        "size_bytes": 56,
+        "mtime_ns": 1792477844540997600,
+        "mtime_utc": "2026-10-20T06:30:44.540998+00:00",
+        "sha256": "f8f94d26caaca3637008dc2a8dab478ace977f3865ccc739488cd147571776af"
+      },
+      "data/paper_trading/consumed_tokens.jsonl": {
+        "size_bytes": 23347,
+        "mtime_ns": 1795761053765840700,
+        "mtime_utc": "2026-11-27T06:30:53.765841+00:00",
+        "sha256": "e6d0401442496504053f266896409c26d74ca61aa4329cfcb206212edb9cecdb"
+      },
+      "data/paper_trading/forex_account_state.json": {
+        "size_bytes": 436,
+        "mtime_ns": 1794282220422661700,
+        "mtime_utc": "2026-11-10T03:43:40.422662+00:00",
+        "sha256": "4118245883a7e640cd3975c2658ae49b6f7f11cd5f939a201d5423c453ad7582"
+      },
+      "data/paper_trading/forex_paper_ledger.jsonl": {
+        "size_bytes": 21733,
+        "mtime_ns": 1794282220422661700,
+        "mtime_utc": "2026-11-10T03:43:40.422662+00:00",
+        "sha256": "c34bcc03b925e680614d99a56ea2893bb1b6bff994c31d0e78080d50adf245d3"
+      },
+      "data/paper_trading/forex_paper_positions.json": {
+        "size_bytes": 2,
+        "mtime_ns": 1794282220422661700,
+        "mtime_utc": "2026-11-10T03:43:40.422662+00:00",
+        "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+      },
+      "data/paper_trading/paper_order_ledger.jsonl": {
+        "size_bytes": 115925,
+        "mtime_ns": 1795843630809130500,
+        "mtime_utc": "2026-11-28T05:27:10.809130+00:00",
+        "sha256": "bc9f4e3cb050ae4a3e054dae4380a75c49ef53e15e83607e527106d7280eb46a"
+      },
+      "data/paper_trading/paper_performance_report.json": {
+        "size_bytes": 1441,
+        "mtime_ns": 1793586072795814500,
+        "mtime_utc": "2026-11-02T02:21:12.795815+00:00",
+        "sha256": "8d71a0873b9dd0f80381e008b775d7a4bb05356717523c488619016a0605a120"
+      },
+      "data/paper_trading/paper_positions.jsonl": {
+        "size_bytes": 73867,
+        "mtime_ns": 1795937027776154200,
+        "mtime_utc": "2026-11-29T07:23:47.776154+00:00",
+        "sha256": "0b51443c5f6b3f7d19c689f0e0d5609e5cff451966ccdce1428feebb12e79d2a"
+      },
+      "data/paper_trading/paper_predictions.jsonl": {
+        "size_bytes": 4960,
+        "mtime_ns": 1792478337251386300,
+        "mtime_utc": "2026-10-20T06:38:57.251386+00:00",
+        "sha256": "8002fd584378df5e5bbc4aca5295122147de1a8957c583dfc76fba5caf2873ee"
+      },
+      "data/paper_trading/paper_risk_state.json": {
+        "size_bytes": 479,
+        "mtime_ns": 1796396463136686400,
+        "mtime_utc": "2026-12-04T15:01:03.136686+00:00",
+        "sha256": "ca2ef7008a70aaa98ed00b0293deb42610314c2d012ecddecc333e34d7dde06e"
+      },
+      "data/paper_trading/paper_session_state.json": {
+        "size_bytes": 646,
+        "mtime_ns": 1796396463134569200,
+        "mtime_utc": "2026-12-04T15:01:03.134569+00:00",
+        "sha256": "ed1963d4b791eacb0e364fb542ab944c2d090dd5e1ef31218b467573afda4cae"
+      },
+      "data/paper_trading/paper_trade_outcomes.jsonl": {
+        "size_bytes": 27060,
+        "mtime_ns": 1795937027778152500,
+        "mtime_utc": "2026-11-29T07:23:47.778152+00:00",
+        "sha256": "4b79ca1d8fca9d31bd0ed54a89e9c78bb12991c97d4bf30fb9a90b6279b80769"
+      },
+      "data/paper_trading/token_replay.db": {
+        "size_bytes": 335872,
+        "mtime_ns": 1795962951176694800,
+        "mtime_utc": "2026-11-29T14:35:51.176695+00:00",
+        "sha256": "56cee4a43e7a5ddb58439386730306c3b0591084774139e376d5d51689037b5e"
+      },
+      "data/paper_trading/token_replay.db-shm": {
+        "size_bytes": 32768,
+        "mtime_ns": 1796399342497283100,
+        "mtime_utc": "2026-12-04T15:49:02.497283+00:00",
+        "sha256": "fd4c9fda9cd3f9ae7c962b0ddf37232294d55580e1aa165aa06129b8549389eb"
+      },
+      "data/paper_trading/token_replay.db-wal": {
+        "size_bytes": 0,
+        "mtime_ns": 1795964269935325600,
+        "mtime_utc": "2026-11-29T14:57:49.935326+00:00",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "data/paper_trading/worker_heartbeat.json": {
+        "size_bytes": 1435,
+        "mtime_ns": 1792478338107071800,
+        "mtime_utc": "2026-10-20T06:38:58.107072+00:00",
+        "sha256": "71afc04348756e7f22e3da243474cb849508829d1c6e1faa6e59b663874281e4"
+      },
+      "data/snapshots/api_test_snap_001.json": {
+        "size_bytes": 652,
+        "mtime_ns": 1792468275677122700,
+        "mtime_utc": "2026-10-20T03:51:15.677123+00:00",
+        "sha256": "d6b3fee1e53a8003d5a8291f62fc6147542feb498c1babaf1cd21fb4378aed13"
+      },
+      "data/storage/__init__.py": {
+        "size_bytes": 382,
+        "mtime_ns": 1791102806583741200,
+        "mtime_utc": "2026-10-04T08:33:26.583741+00:00",
+        "sha256": "771abe0bfbdfacbc0c57d7ff89bae91f5a1c41af3d81c697df4f9f48eab36cff"
+      },
+      "data/storage/__pycache__/__init__.cpython-314.pyc": {
+        "size_bytes": 474,
+        "mtime_ns": 1791103086861345300,
+        "mtime_utc": "2026-10-04T08:38:06.861345+00:00",
+        "sha256": "d5a3af08d7cb3d56ec690ea293360d295520f66d47625e11cc9c87ca557d9f3c"
+      },
+      "data/storage/__pycache__/models.cpython-314.pyc": {
+        "size_bytes": 35585,
+        "mtime_ns": 1791354775520499300,
+        "mtime_utc": "2026-10-07T06:32:55.520499+00:00",
+        "sha256": "a60e62fa651ebc18c809dd532d05eba5b1407bc0e5b40cbd1186d753b8d94e20"
+      },
+      "data/storage/__pycache__/repository.cpython-314.pyc": {
+        "size_bytes": 10684,
+        "mtime_ns": 1791116918746152300,
+        "mtime_utc": "2026-10-04T12:28:38.746152+00:00",
+        "sha256": "7da6e29637e51fbebe864b6f5a32faceea2a4b37896b947f7fe1b2fb0c0ed3f1"
+      },
+      "data/storage/models.py": {
+        "size_bytes": 20226,
+        "mtime_ns": 1791354538484353800,
+        "mtime_utc": "2026-10-07T06:28:58.484354+00:00",
+        "sha256": "0a0463b8276f9c1e85c37aba362ef8b0204ffa13179fdf2f22104639cd273bf2"
+      },
+      "data/storage/repository.py": {
+        "size_bytes": 6303,
+        "mtime_ns": 1791116903886977500,
+        "mtime_utc": "2026-10-04T12:28:23.886977+00:00",
+        "sha256": "98e6fe18f07033cb598bd53be8c18e20811439adf6da0a474155baf6bd8762ca"
+      },
+      "data/truthful_freshness.py": {
+        "size_bytes": 9700,
+        "mtime_ns": 1794491951758258100,
+        "mtime_utc": "2026-11-12T13:59:11.758258+00:00",
+        "sha256": "62b4ea5ef8a76860d6c4571ad157ed2e4ed31aecb4c0993d9dda1051fa8da3ef"
+      },
+      "data/universe/bse_instruments.csv": {
+        "size_bytes": 783123,
+        "mtime_ns": 1791461943518681900,
+        "mtime_utc": "2026-10-08T12:19:03.518682+00:00",
+        "sha256": "53ebac9d2180a583c361afa8372d58065a1b6cdc1c9d5f74e285e946b10949a4"
+      },
+      "data/universe/clean_fx_daily_reference_cache.json": {
+        "size_bytes": 11085,
+        "mtime_ns": 1792484222125932800,
+        "mtime_utc": "2026-10-20T08:17:02.125933+00:00",
+        "sha256": "a22d7881571b33529baa6683f3089a464db13e286a05c5461cc812f793673a36"
+      },
+      "data/universe/equity_candles_cache.json": {
+        "size_bytes": 1279667,
+        "mtime_ns": 1796396454446116200,
+        "mtime_utc": "2026-12-04T15:00:54.446116+00:00",
+        "sha256": "b113c048edcb66da8510e5e32ecc2b132e0a951601af6e997274fb15d3e312b9"
+      },
+      "data/universe/fx_candles_cache.json": {
+        "size_bytes": 186557,
+        "mtime_ns": 1792478301560902900,
+        "mtime_utc": "2026-10-20T06:38:21.560903+00:00",
+        "sha256": "35a434c0bfb3ce31a5063f146e46a6820653be29c435c6d3e7eb910576dd55c5"
+      },
+      "data/universe/india_isin_sector_master.json": {
+        "size_bytes": 1360265,
+        "mtime_ns": 1791461977092974000,
+        "mtime_utc": "2026-10-08T12:19:37.092974+00:00",
+        "sha256": "e0dd3e5c5b5f0dc0265c6ee6a5c135b857258c544467bae169731909dd0ead24"
+      },
+      "data/universe/nse_equity_l.csv": {
+        "size_bytes": 183561,
+        "mtime_ns": 1791371981213207100,
+        "mtime_utc": "2026-10-07T11:19:41.213207+00:00",
+        "sha256": "c470fce28a45d441114b7f6b7614c9e187aff75268c5df8ce0a9c83a1327ee8e"
+      },
+      "data/universe/nse_instruments.csv": {
+        "size_bytes": 686739,
+        "mtime_ns": 1791461957984489700,
+        "mtime_utc": "2026-10-08T12:19:17.984490+00:00",
+        "sha256": "5b784b10032655f48d713cb7924c39d258c0f34c94325b74c815fc8ef5635547"
+      },
+      "data/universe/quotex/candles/QUOTEX_BTCUSD_QX__5m.json": {
+        "size_bytes": 1158,
+        "mtime_ns": 1795955330719237600,
+        "mtime_utc": "2026-11-29T12:28:50.719238+00:00",
+        "sha256": "ffe1c88fcc97fc7024b95b69793e9ed0038d576f7c8e922ab64614f21b1b4145"
+      },
+      "data/universe/quotex/candles/QUOTEX_EURUSD__5m.json": {
+        "size_bytes": 1644,
+        "mtime_ns": 1795955330693354200,
+        "mtime_utc": "2026-11-29T12:28:50.693354+00:00",
+        "sha256": "33f410bd75056e5ecd3b10c8b965cc4e955e5502256bc5063c56ed11d179c733"
+      },
+      "data/universe/quotex/import_history.jsonl": {
+        "size_bytes": 1126,
+        "mtime_ns": 1795955330720234900,
+        "mtime_utc": "2026-11-29T12:28:50.720235+00:00",
+        "sha256": "b05f70aab831435a07d3538921e5d7bb53736ad28533b19f634791624789bcec"
+      },
+      "data/universe/universe_sync_log.jsonl": {
+        "size_bytes": 526926,
+        "mtime_ns": 1794284685886151400,
+        "mtime_utc": "2026-11-10T04:24:45.886151+00:00",
+        "sha256": "1465a796fc4aa621ce0ffe5f6568a4306dabd4c8079e3f9b92c97c42108a166e"
+      },
+      "data/validation/__init__.py": {
+        "size_bytes": 134,
+        "mtime_ns": 1791102770490917400,
+        "mtime_utc": "2026-10-04T08:32:50.490917+00:00",
+        "sha256": "aed39cb4e121068f92a09d5b8fe273e2a715e39c2638bfd42415eda7a4c00cd0"
+      },
+      "data/validation/__pycache__/__init__.cpython-314.pyc": {
+        "size_bytes": 285,
+        "mtime_ns": 1791103110235975400,
+        "mtime_utc": "2026-10-04T08:38:30.235976+00:00",
+        "sha256": "45cb9924b469eaebe3cefb3b1338b92ac9997020ddf7e44dfd4ff9010ee5e9c2"
+      },
+      "data/validation/__pycache__/advanced_validator.cpython-314.pyc": {
+        "size_bytes": 20486,
+        "mtime_ns": 1794492037417420600,
+        "mtime_utc": "2026-11-12T14:00:37.417421+00:00",
+        "sha256": "aba76133d2d8b7328f88067518b9c191385f03befc8c1525f90a633a7abd48b9"
+      },
+      "data/validation/__pycache__/validator.cpython-314.pyc": {
+        "size_bytes": 21980,
+        "mtime_ns": 1793546734040823100,
+        "mtime_utc": "2026-11-01T15:25:34.040823+00:00",
+        "sha256": "cd3851e21af4bc30a6cdeb7ad8f77a63442fbaba537b0d9f7c2a1495fbcb050d"
+      },
+      "data/validation/advanced_validator.py": {
+        "size_bytes": 20692,
+        "mtime_ns": 1794491868457685900,
+        "mtime_utc": "2026-11-12T13:57:48.457686+00:00",
+        "sha256": "1c58b8cbe19f816691011612c4d6265bf2fe3c667583f0bcb1867e8ae2e92d45"
+      },
+      "data/validation/validator.py": {
+        "size_bytes": 21218,
+        "mtime_ns": 1793546366504284600,
+        "mtime_utc": "2026-11-01T15:19:26.504285+00:00",
+        "sha256": "513f81f36dc1508231da22fe6230215d652e7fbbdbd18b9101cbdb772c843bfb"
+      }
+    },
+    "models_store": {
+      "models_store/lgbm_candidate_v20261004_121403/v20261004_121403/metadata.json": {
+        "size_bytes": 858,
+        "mtime_ns": 1791116043162016600,
+        "mtime_utc": "2026-10-04T12:14:03.162017+00:00",
+        "sha256": "21a316976f49b2b4edeafc37ee101ac18b4eacbabee09a67d078b28b51766a84"
+      },
+      "models_store/lgbm_candidate_v20261004_121403/v20261004_121403/model.joblib": {
+        "size_bytes": 88796,
+        "mtime_ns": 1791116043149615600,
+        "mtime_utc": "2026-10-04T12:14:03.149616+00:00",
+        "sha256": "1d39261652aa5f3af44a6886423d1bd2870fb51a6a87c6e5be04b1a1ba3b21e1"
+      },
+      "models_store/lgbm_candidate_v20261019_161541/v20261019_161541/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792426542128477500,
+        "mtime_utc": "2026-10-19T16:15:42.128478+00:00",
+        "sha256": "7f9e1bda254a0bf7f8018b0ea5e4a3a1357a6947d61e50c70704dd0f2be3aeaa"
+      },
+      "models_store/lgbm_candidate_v20261019_161541/v20261019_161541/model.joblib": {
+        "size_bytes": 37300,
+        "mtime_ns": 1792426542118913100,
+        "mtime_utc": "2026-10-19T16:15:42.118913+00:00",
+        "sha256": "886886f016585e2d9b1e3c38f57176464aac9de501929700837119ac1e93891a"
+      },
+      "models_store/lgbm_candidate_v20261019_163943/v20261019_163943/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792427983202693500,
+        "mtime_utc": "2026-10-19T16:39:43.202693+00:00",
+        "sha256": "b8260b1d1b718d6153189ffba594ca2478eb058b4c1ff347fb343ae481855003"
+      },
+      "models_store/lgbm_candidate_v20261019_163943/v20261019_163943/model.joblib": {
+        "size_bytes": 38740,
+        "mtime_ns": 1792427983191197000,
+        "mtime_utc": "2026-10-19T16:39:43.191197+00:00",
+        "sha256": "2af43a219cb3c9fcadc3343f5aadf9d23662fb6d650a125439a21b44b9dd6c61"
+      },
+      "models_store/lgbm_candidate_v20261019_163954/v20261019_163954/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792427994270536400,
+        "mtime_utc": "2026-10-19T16:39:54.270536+00:00",
+        "sha256": "0ad2fe269dd40eaeb46b934702ead779231e1939977f4cb2758c2bc9e877215c"
+      },
+      "models_store/lgbm_candidate_v20261019_163954/v20261019_163954/model.joblib": {
+        "size_bytes": 40244,
+        "mtime_ns": 1792427994260536900,
+        "mtime_utc": "2026-10-19T16:39:54.260537+00:00",
+        "sha256": "ea18c8d7db3a06f87300dd150631a6add4ac55970a45f40e5c7f87f152a233bb"
+      },
+      "models_store/lgbm_candidate_v20261019_164043/v20261019_164043/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792428043401909200,
+        "mtime_utc": "2026-10-19T16:40:43.401909+00:00",
+        "sha256": "bf4073b6fb2ef7c0a6e9cbf50fd45f5a607fe329d73fa8d9d27976abb4e7314d"
+      },
+      "models_store/lgbm_candidate_v20261019_164043/v20261019_164043/model.joblib": {
+        "size_bytes": 39636,
+        "mtime_ns": 1792428043392846000,
+        "mtime_utc": "2026-10-19T16:40:43.392846+00:00",
+        "sha256": "5a31aa259ba4b176e59e3d9dcf1c1d0d2a7f8cd2b35e13219b6829033f36412a"
+      },
+      "models_store/lgbm_candidate_v20261020_033136/v20261020_033136/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792467096793702700,
+        "mtime_utc": "2026-10-20T03:31:36.793703+00:00",
+        "sha256": "ab115ddd2dbc7c6bfe43cba86c89be341545f23c2baac0bfdcab49c7ef9b034d"
+      },
+      "models_store/lgbm_candidate_v20261020_033136/v20261020_033136/model.joblib": {
+        "size_bytes": 39620,
+        "mtime_ns": 1792467096783380600,
+        "mtime_utc": "2026-10-20T03:31:36.783381+00:00",
+        "sha256": "dc231e23e248012506a98dcfc8b5f473e0c80deb1ba842daf793b1d8f42dbb9e"
+      },
+      "models_store/lgbm_candidate_v20261020_033722/v20261020_033722/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792467442504989300,
+        "mtime_utc": "2026-10-20T03:37:22.504989+00:00",
+        "sha256": "1fed434233a7fbeb80671519c56777886c57c02f1bfaa76fa3054dd51221d6c2"
+      },
+      "models_store/lgbm_candidate_v20261020_033722/v20261020_033722/model.joblib": {
+        "size_bytes": 39652,
+        "mtime_ns": 1792467442495989800,
+        "mtime_utc": "2026-10-20T03:37:22.495990+00:00",
+        "sha256": "4a10e3ea96dc433afc09fe61628a7d58a7088665683ee698ce9fc2f305559fa6"
+      },
+      "models_store/lgbm_candidate_v20261020_033856/v20261020_033856/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792467536581483800,
+        "mtime_utc": "2026-10-20T03:38:56.581484+00:00",
+        "sha256": "f352238ac2da6546c38bf18cadd4d691320b3bd5fda8dd03ba3c4b6a44a00764"
+      },
+      "models_store/lgbm_candidate_v20261020_033856/v20261020_033856/model.joblib": {
+        "size_bytes": 39556,
+        "mtime_ns": 1792467536572359700,
+        "mtime_utc": "2026-10-20T03:38:56.572360+00:00",
+        "sha256": "634cc4be294ba754a103fb7360efa5bd7a58e456d4b794ee947256810e582239"
+      },
+      "models_store/lgbm_candidate_v20261020_041745/v20261020_041745/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792469865238163000,
+        "mtime_utc": "2026-10-20T04:17:45.238163+00:00",
+        "sha256": "58a3d031a5d9dd85eecc2e6afa5b027d12c33a6251e3f320317b0e44782e290d"
+      },
+      "models_store/lgbm_candidate_v20261020_041745/v20261020_041745/model.joblib": {
+        "size_bytes": 39556,
+        "mtime_ns": 1792469865219123700,
+        "mtime_utc": "2026-10-20T04:17:45.219124+00:00",
+        "sha256": "fd23a3296a811ac1a33be99a054c7c1d72ec15c1c5db6ca88f52c3735222fcae"
+      },
+      "models_store/lgbm_candidate_v20261020_044046/v20261020_044046/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792471246205834200,
+        "mtime_utc": "2026-10-20T04:40:46.205834+00:00",
+        "sha256": "ebf940958de5f617e359cddaf802570ce0bf2e05a91f41a7350b0ec952f4307e"
+      },
+      "models_store/lgbm_candidate_v20261020_044046/v20261020_044046/model.joblib": {
+        "size_bytes": 39636,
+        "mtime_ns": 1792471246196131300,
+        "mtime_utc": "2026-10-20T04:40:46.196131+00:00",
+        "sha256": "d955be760504e9f690b6d3c21d9707fb7ad56a39c3ba5f03fe7aebb833ac45c2"
+      },
+      "models_store/lgbm_candidate_v20261020_044146/v20261020_044146/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792471306384333500,
+        "mtime_utc": "2026-10-20T04:41:46.384334+00:00",
+        "sha256": "36ea5ed186e9adc6e40b11f7894fbd46383506b673b5c875ae8c71d0b09c9376"
+      },
+      "models_store/lgbm_candidate_v20261020_044146/v20261020_044146/model.joblib": {
+        "size_bytes": 39860,
+        "mtime_ns": 1792471306374310900,
+        "mtime_utc": "2026-10-20T04:41:46.374311+00:00",
+        "sha256": "5d092b44de7798d9a6f8f7703e856dc1f5fbd3999e8669196cc12afa1ef3c351"
+      },
+      "models_store/lgbm_candidate_v20261020_051950/v20261020_051950/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792473590168801400,
+        "mtime_utc": "2026-10-20T05:19:50.168801+00:00",
+        "sha256": "db55d3bab011cb58a80e3262c58f4d06f60ee66d1ed5c289b2b839634571e601"
+      },
+      "models_store/lgbm_candidate_v20261020_051950/v20261020_051950/model.joblib": {
+        "size_bytes": 115324,
+        "mtime_ns": 1792473590157801600,
+        "mtime_utc": "2026-10-20T05:19:50.157802+00:00",
+        "sha256": "85494c3fe6a853d31ec0a864fc191a5e6b56bcbe32e0237c49fd97161358d749"
+      },
+      "models_store/lgbm_candidate_v20261020_111821/v20261020_111821/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792495101673376200,
+        "mtime_utc": "2026-10-20T11:18:21.673376+00:00",
+        "sha256": "eb0a7a0dc1a63fefd6a7e965c01d9a4211f5f458dcd9a6c61b361791a1849841"
+      },
+      "models_store/lgbm_candidate_v20261020_111821/v20261020_111821/model.joblib": {
+        "size_bytes": 141884,
+        "mtime_ns": 1792495101665372700,
+        "mtime_utc": "2026-10-20T11:18:21.665373+00:00",
+        "sha256": "7745e69b5c2a0979ab28545bb94330a2db7efcb834e321b689acbf7484edbeab"
+      },
+      "models_store/lgbm_candidate_v20261020_111850/v20261020_111850/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792495130960902300,
+        "mtime_utc": "2026-10-20T11:18:50.960902+00:00",
+        "sha256": "f700aa118b82d4d17c601db6333529690a60b492e952bdf7762c5ccbef681b26"
+      },
+      "models_store/lgbm_candidate_v20261020_111850/v20261020_111850/model.joblib": {
+        "size_bytes": 141884,
+        "mtime_ns": 1792495130950391000,
+        "mtime_utc": "2026-10-20T11:18:50.950391+00:00",
+        "sha256": "e8f1473c2b9daa78f7783a9b61c54cdfb479729e295ec97a0759e20ee56dbb4f"
+      },
+      "models_store/lgbm_candidate_v20261020_111854/v20261020_111854/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792495134855859200,
+        "mtime_utc": "2026-10-20T11:18:54.855859+00:00",
+        "sha256": "b1bce2ea41fa7ec949ca8550056cae61407a4457e223277a6fd56f3217b316ba"
+      },
+      "models_store/lgbm_candidate_v20261020_111854/v20261020_111854/model.joblib": {
+        "size_bytes": 141884,
+        "mtime_ns": 1792495134846543500,
+        "mtime_utc": "2026-10-20T11:18:54.846544+00:00",
+        "sha256": "7745e69b5c2a0979ab28545bb94330a2db7efcb834e321b689acbf7484edbeab"
+      },
+      "models_store/lgbm_candidate_v20261020_114222/v20261020_114222/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792496543071939800,
+        "mtime_utc": "2026-10-20T11:42:23.071940+00:00",
+        "sha256": "1f04aa8897ef5b6058e492e287a013cc3523cc2a09c8e7a87ca9ee712a019e30"
+      },
+      "models_store/lgbm_candidate_v20261020_114222/v20261020_114222/model.joblib": {
+        "size_bytes": 142044,
+        "mtime_ns": 1792496543060576100,
+        "mtime_utc": "2026-10-20T11:42:23.060576+00:00",
+        "sha256": "a23a5d47ceb84f6efb183d0dc6ad044c7b993ec02221ba9289685d81756996b0"
+      },
+      "models_store/lgbm_candidate_v20261020_114252/v20261020_114252/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792496572411978300,
+        "mtime_utc": "2026-10-20T11:42:52.411978+00:00",
+        "sha256": "c93b9a59eb62f265113deef1295d009b7b12562b56a8d9b9c1034f734d8b63fb"
+      },
+      "models_store/lgbm_candidate_v20261020_114252/v20261020_114252/model.joblib": {
+        "size_bytes": 142172,
+        "mtime_ns": 1792496572401607300,
+        "mtime_utc": "2026-10-20T11:42:52.401607+00:00",
+        "sha256": "678311d8d34d4f7d920a0b72b26528bf154011290ba5ab195aaa8b8d6d0521ba"
+      },
+      "models_store/lgbm_candidate_v20261020_114256/v20261020_114256/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792496576319352800,
+        "mtime_utc": "2026-10-20T11:42:56.319353+00:00",
+        "sha256": "d75ebf7751d120c4ac7ebc13eb2582361340afb6f570c6a84bc9663bd1f84f36"
+      },
+      "models_store/lgbm_candidate_v20261020_114256/v20261020_114256/model.joblib": {
+        "size_bytes": 142172,
+        "mtime_ns": 1792496576310001800,
+        "mtime_utc": "2026-10-20T11:42:56.310002+00:00",
+        "sha256": "531ce8086ef6d5f8195f10b8694ca3c82230757b99b3613abc9d99b6da5c82e5"
+      },
+      "models_store/lgbm_candidate_v20261020_121854/v20261020_121854/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792498734614530100,
+        "mtime_utc": "2026-10-20T12:18:54.614530+00:00",
+        "sha256": "133e7aeade69f7143e7c6df8e9aad8e603a699071f4ae5317c6055c34a8a0d00"
+      },
+      "models_store/lgbm_candidate_v20261020_121854/v20261020_121854/model.joblib": {
+        "size_bytes": 141836,
+        "mtime_ns": 1792498734603755200,
+        "mtime_utc": "2026-10-20T12:18:54.603755+00:00",
+        "sha256": "090d66a9f03fdb70057a17bbc1dd63812bddb0b7d7ad235e153cc44f2fc70d66"
+      },
+      "models_store/lgbm_candidate_v20261020_121858/v20261020_121858/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498738626085100,
+        "mtime_utc": "2026-10-20T12:18:58.626085+00:00",
+        "sha256": "9a0c8db10fdfe6ba37cf852a5aa99c183df86e3244958e40a08f0f0a2b7e037c"
+      },
+      "models_store/lgbm_candidate_v20261020_121858/v20261020_121858/model.joblib": {
+        "size_bytes": 141836,
+        "mtime_ns": 1792498738615886600,
+        "mtime_utc": "2026-10-20T12:18:58.615887+00:00",
+        "sha256": "5c0caf5184a28c1a53cedda38d25f797794b3e8ac8244e0a28b38b50a9a9045c"
+      },
+      "models_store/lgbm_candidate_v20261020_121925/v20261020_121925/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498765390704800,
+        "mtime_utc": "2026-10-20T12:19:25.390705+00:00",
+        "sha256": "d3c06395be84989ad8fda488d90051acb4d2f6f9818a7dc359870bb3b95518bf"
+      },
+      "models_store/lgbm_candidate_v20261020_121925/v20261020_121925/model.joblib": {
+        "size_bytes": 142348,
+        "mtime_ns": 1792498765378705600,
+        "mtime_utc": "2026-10-20T12:19:25.378706+00:00",
+        "sha256": "8b487b13fe7e3f5f1163490dcdac0bd0d5bff582256c6e2da64384ef5edb0554"
+      },
+      "models_store/lgbm_candidate_v20261020_121954/v20261020_121954/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792498794838879800,
+        "mtime_utc": "2026-10-20T12:19:54.838880+00:00",
+        "sha256": "626ebaa821a121499f63857adb192832a9a8a330df00f8b026341a78dae3f527"
+      },
+      "models_store/lgbm_candidate_v20261020_121954/v20261020_121954/model.joblib": {
+        "size_bytes": 142428,
+        "mtime_ns": 1792498794828414700,
+        "mtime_utc": "2026-10-20T12:19:54.828415+00:00",
+        "sha256": "3213f911f5af8d06baaffbf598ea4b59a2d8c4d2c66f109e66b1742665bf1f11"
+      },
+      "models_store/lgbm_candidate_v20261020_121958/v20261020_121958/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498798860115600,
+        "mtime_utc": "2026-10-20T12:19:58.860116+00:00",
+        "sha256": "0a6d6e2434399a342cf9af662579b9947676abc5abaf0fb99a5926a01a974bc9"
+      },
+      "models_store/lgbm_candidate_v20261020_121958/v20261020_121958/model.joblib": {
+        "size_bytes": 142652,
+        "mtime_ns": 1792498798848612900,
+        "mtime_utc": "2026-10-20T12:19:58.848613+00:00",
+        "sha256": "9990ccea5f6a1f1f3932effd899c0c9cc4903a9baa592de1251e51a9f17d2fbe"
+      },
+      "models_store/lgbm_candidate_v20261020_122025/v20261020_122025/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498825562167700,
+        "mtime_utc": "2026-10-20T12:20:25.562168+00:00",
+        "sha256": "d311a30d374f5abda0407f247132d341b69eb01b0457369fe5a1f90b8b78bc69"
+      },
+      "models_store/lgbm_candidate_v20261020_122025/v20261020_122025/model.joblib": {
+        "size_bytes": 142412,
+        "mtime_ns": 1792498825549797700,
+        "mtime_utc": "2026-10-20T12:20:25.549798+00:00",
+        "sha256": "f030f94be89e7daa9c604283613ee61d86c52bf7d95372d8ad8ca0fd5ec6dd9e"
+      },
+      "models_store/lgbm_candidate_v20261020_122054/v20261020_122054/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792498855078237500,
+        "mtime_utc": "2026-10-20T12:20:55.078238+00:00",
+        "sha256": "5666a7b55d203e9344472d9a552d63454ad17854b7c8fd2caedb4aea48292acc"
+      },
+      "models_store/lgbm_candidate_v20261020_122054/v20261020_122054/model.joblib": {
+        "size_bytes": 142140,
+        "mtime_ns": 1792498855066776900,
+        "mtime_utc": "2026-10-20T12:20:55.066777+00:00",
+        "sha256": "989c61df91e47c9558230f40dd87deccae9de9259e9ac9c49af9f4ac8475ca88"
+      },
+      "models_store/lgbm_candidate_v20261020_122058/v20261020_122058/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498859124871300,
+        "mtime_utc": "2026-10-20T12:20:59.124871+00:00",
+        "sha256": "c4fb9b09f50f5300ac0632946235965cf35cba1a4a8a9c9314b3e1f41f190ed7"
+      },
+      "models_store/lgbm_candidate_v20261020_122058/v20261020_122058/model.joblib": {
+        "size_bytes": 142460,
+        "mtime_ns": 1792498859113460200,
+        "mtime_utc": "2026-10-20T12:20:59.113460+00:00",
+        "sha256": "37b199e9eea32592657b20666b3796c73c7f86efb4ed98dd0c232a596e8fe76d"
+      },
+      "models_store/lgbm_candidate_v20261020_122125/v20261020_122125/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498885775218900,
+        "mtime_utc": "2026-10-20T12:21:25.775219+00:00",
+        "sha256": "eff4e40688d5563ad7eb4d9d2c2a325c9ad7e26875c365f409f5eff34140e1b2"
+      },
+      "models_store/lgbm_candidate_v20261020_122125/v20261020_122125/model.joblib": {
+        "size_bytes": 142684,
+        "mtime_ns": 1792498885763701000,
+        "mtime_utc": "2026-10-20T12:21:25.763701+00:00",
+        "sha256": "63d74a54135df73e7b65ee10e3a6db50352189d6e261c3ac624c8b2403b9bb76"
+      },
+      "models_store/lgbm_candidate_v20261020_122155/v20261020_122155/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792498915292252900,
+        "mtime_utc": "2026-10-20T12:21:55.292253+00:00",
+        "sha256": "ed1bddfb0ce4a36240eeec0789ab795b52cf617a1e21d1d2d97f6c9f5420339c"
+      },
+      "models_store/lgbm_candidate_v20261020_122155/v20261020_122155/model.joblib": {
+        "size_bytes": 142540,
+        "mtime_ns": 1792498915282091200,
+        "mtime_utc": "2026-10-20T12:21:55.282091+00:00",
+        "sha256": "4c993efe3ac1e19e9756e328e16feb2abb878261c0cbcd5cd0b8c027667422b4"
+      },
+      "models_store/lgbm_candidate_v20261020_122159/v20261020_122159/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498919381890600,
+        "mtime_utc": "2026-10-20T12:21:59.381891+00:00",
+        "sha256": "433300219a3f55789ce39557d62d5260782f0bc271feae27124ce1ffadfe6ead"
+      },
+      "models_store/lgbm_candidate_v20261020_122159/v20261020_122159/model.joblib": {
+        "size_bytes": 142476,
+        "mtime_ns": 1792498919370748700,
+        "mtime_utc": "2026-10-20T12:21:59.370749+00:00",
+        "sha256": "ea4a5e0d7c21f206e5f8e5e34f3d668b597c863adbebdcbcf0acc9ec08e623e5"
+      },
+      "models_store/lgbm_candidate_v20261020_122225/v20261020_122225/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498945950125700,
+        "mtime_utc": "2026-10-20T12:22:25.950126+00:00",
+        "sha256": "4947647cdfd165341457aba506f16afe1b4cd6f825a7bf5cfb39b7dfdf83ca29"
+      },
+      "models_store/lgbm_candidate_v20261020_122225/v20261020_122225/model.joblib": {
+        "size_bytes": 142636,
+        "mtime_ns": 1792498945940466100,
+        "mtime_utc": "2026-10-20T12:22:25.940466+00:00",
+        "sha256": "097e015b3411792f83c77c05b919fa2db69c52967c502cdc6ffddf7ae28267d6"
+      },
+      "models_store/lgbm_candidate_v20261020_122259/v20261020_122259/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498979636628400,
+        "mtime_utc": "2026-10-20T12:22:59.636628+00:00",
+        "sha256": "700e5991f893799b82fa042830460d42233a12dc7a09097f7947b523791f4483"
+      },
+      "models_store/lgbm_candidate_v20261020_122259/v20261020_122259/model.joblib": {
+        "size_bytes": 142588,
+        "mtime_ns": 1792498979625626400,
+        "mtime_utc": "2026-10-20T12:22:59.625626+00:00",
+        "sha256": "7ee7d1530f75538e23476d15e845d5ae059d829a8ae6948dded723ddb7904719"
+      },
+      "models_store/lgbm_candidate_v20261020_122326/v20261020_122326/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792499006185848300,
+        "mtime_utc": "2026-10-20T12:23:26.185848+00:00",
+        "sha256": "0f3575d4218e58b4801170ce99e3e659a36d645353e552fac0959bdcae2f9b36"
+      },
+      "models_store/lgbm_candidate_v20261020_122326/v20261020_122326/model.joblib": {
+        "size_bytes": 142652,
+        "mtime_ns": 1792499006174543700,
+        "mtime_utc": "2026-10-20T12:23:26.174544+00:00",
+        "sha256": "2f0f237d3d4ce4192eafe383118bde134022236a35a3de99c3b478c1d55b2fab"
+      },
+      "models_store/lgbm_candidate_v20261020_122355/v20261020_122355/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792499035716006500,
+        "mtime_utc": "2026-10-20T12:23:55.716007+00:00",
+        "sha256": "08154435e07fe2cb996fd0e7e36831bf30c10ead0cf74af7b9e044c7a6332075"
+      },
+      "models_store/lgbm_candidate_v20261020_122355/v20261020_122355/model.joblib": {
+        "size_bytes": 142428,
+        "mtime_ns": 1792499035705006100,
+        "mtime_utc": "2026-10-20T12:23:55.705006+00:00",
+        "sha256": "e95bf933080312850b822e7c95694faedaa96577a11d4730626584e030d3b003"
+      },
+      "models_store/lgbm_candidate_v20261020_122359/v20261020_122359/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792499039895238500,
+        "mtime_utc": "2026-10-20T12:23:59.895238+00:00",
+        "sha256": "10b5332efc252e3abc66d58df5f4a1f918c0369fee36da3de34a27b3aba6e0f1"
+      },
+      "models_store/lgbm_candidate_v20261020_122359/v20261020_122359/model.joblib": {
+        "size_bytes": 142668,
+        "mtime_ns": 1792499039885031300,
+        "mtime_utc": "2026-10-20T12:23:59.885031+00:00",
+        "sha256": "c528a2afc6543ee79053feb30977dee48af71aed41a2ac0ea321a476018b4a5a"
+      },
+      "models_store/lgbm_candidate_v20261020_122426/v20261020_122426/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792499066409318300,
+        "mtime_utc": "2026-10-20T12:24:26.409318+00:00",
+        "sha256": "216c69f39922805dff69abc74e62609975e67bcfae3d9f79a12501ca49c0f35e"
+      },
+      "models_store/lgbm_candidate_v20261020_122426/v20261020_122426/model.joblib": {
+        "size_bytes": 142780,
+        "mtime_ns": 1792499066401238600,
+        "mtime_utc": "2026-10-20T12:24:26.401239+00:00",
+        "sha256": "a3d989df9df9799c8f2c013615dc9bcadef782069c8859fc229fe8e10038c45c"
+      },
+      "models_store/lgbm_candidate_v20261020_122455/v20261020_122455/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792499095931193800,
+        "mtime_utc": "2026-10-20T12:24:55.931194+00:00",
+        "sha256": "a5378d0e3e5b59a942046cc49177011d2dfd98b785bb6cda015f28fbd1df33b5"
+      },
+      "models_store/lgbm_candidate_v20261020_122455/v20261020_122455/model.joblib": {
+        "size_bytes": 142748,
+        "mtime_ns": 1792499095921882900,
+        "mtime_utc": "2026-10-20T12:24:55.921883+00:00",
+        "sha256": "cc13ac8b2db716dd8a41765c5c99f010fe11171df1a80962441e12b68b45afa9"
+      },
+      "models_store/lgbm_candidate_v20261020_122556/v20261020_122556/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792499156159927300,
+        "mtime_utc": "2026-10-20T12:25:56.159927+00:00",
+        "sha256": "1d4f12227a95549c2c6b5587fbd1ce2c5c15aa233b65f63bf664e09dca3a5746"
+      },
+      "models_store/lgbm_candidate_v20261020_122556/v20261020_122556/model.joblib": {
+        "size_bytes": 143148,
+        "mtime_ns": 1792499156151867500,
+        "mtime_utc": "2026-10-20T12:25:56.151867+00:00",
+        "sha256": "5b334002ef44b3716d49a2438a7aaf5b1dc7a3702045ff0c687a42ed6632e709"
+      },
+      "models_store/lgbm_candidate_v20261020_122626/v20261020_122626/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792499186727241800,
+        "mtime_utc": "2026-10-20T12:26:26.727242+00:00",
+        "sha256": "b7c5ebf1b7079b7d7abaf5e892967df7d7ac775672b059fb40a3f35b4b939b64"
+      },
+      "models_store/lgbm_candidate_v20261020_122626/v20261020_122626/model.joblib": {
+        "size_bytes": 143164,
+        "mtime_ns": 1792499186717243400,
+        "mtime_utc": "2026-10-20T12:26:26.717243+00:00",
+        "sha256": "81c7607dbf752689c319094d479adcbe0399d814c9f4b3a6af876163b190139a"
+      },
+      "models_store/lgbm_candidate_v20261020_122656/v20261020_122656/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792499216381198900,
+        "mtime_utc": "2026-10-20T12:26:56.381199+00:00",
+        "sha256": "4fccd8be28ab68dbbf512e3ed5645bae45426c613a9952b35cb0cf1e4b7d9226"
+      },
+      "models_store/lgbm_candidate_v20261020_122656/v20261020_122656/model.joblib": {
+        "size_bytes": 143036,
+        "mtime_ns": 1792499216370192900,
+        "mtime_utc": "2026-10-20T12:26:56.370193+00:00",
+        "sha256": "3daaad0fe1132719be23da3064a8212f91e750e8876a1e75894d9609faff1a62"
+      },
+      "models_store/lgbm_candidate_v20261020_122700/v20261020_122700/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792499220493371200,
+        "mtime_utc": "2026-10-20T12:27:00.493371+00:00",
+        "sha256": "cf139dbde48a4ca285ce3562048e711a8ddf73e415e1bf0c1df46cc61fb0bba9"
+      },
+      "models_store/lgbm_candidate_v20261020_122700/v20261020_122700/model.joblib": {
+        "size_bytes": 142940,
+        "mtime_ns": 1792499220484371000,
+        "mtime_utc": "2026-10-20T12:27:00.484371+00:00",
+        "sha256": "7d23c26d04c9f6cb271582ef0547be7a0c11d39b28d2550569d55279053596b3"
+      },
+      "models_store/lgbm_candidate_v20261020_122726/v20261020_122726/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792499246902118200,
+        "mtime_utc": "2026-10-20T12:27:26.902118+00:00",
+        "sha256": "b65c912b85e8fe81b429d3f250d9d0f57c1554a8726dfadd19e7559d5d24bb70"
+      },
+      "models_store/lgbm_candidate_v20261020_122726/v20261020_122726/model.joblib": {
+        "size_bytes": 142940,
+        "mtime_ns": 1792499246893119300,
+        "mtime_utc": "2026-10-20T12:27:26.893119+00:00",
+        "sha256": "7d23c26d04c9f6cb271582ef0547be7a0c11d39b28d2550569d55279053596b3"
+      },
+      "models_store/lgbm_candidate_v20261020_140533/v20261020_140533/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792505133685109500,
+        "mtime_utc": "2026-10-20T14:05:33.685110+00:00",
+        "sha256": "6dfaeafc6d7016bc05960f18552961b5392c06246e354c92bea18594de443d4f"
+      },
+      "models_store/lgbm_candidate_v20261020_140533/v20261020_140533/model.joblib": {
+        "size_bytes": 143020,
+        "mtime_ns": 1792505133674102100,
+        "mtime_utc": "2026-10-20T14:05:33.674102+00:00",
+        "sha256": "0e43d6cca95e51899242d24b9c16fa24e49de01d49ced92b2b39a37ee8aab45f"
+      },
+      "models_store/lgbm_candidate_v20261020_140602/v20261020_140602/metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792505163053098200,
+        "mtime_utc": "2026-10-20T14:06:03.053098+00:00",
+        "sha256": "0ccc9b967d30e0a669a14da1bd512f57a27e5322dd1f43cf015fd4b723cce2e2"
+      },
+      "models_store/lgbm_candidate_v20261020_140602/v20261020_140602/model.joblib": {
+        "size_bytes": 143020,
+        "mtime_ns": 1792505163038807100,
+        "mtime_utc": "2026-10-20T14:06:03.038807+00:00",
+        "sha256": "12e104e1863ae951ea813f2e173a2972e90a8559d5956a97bd1b1e1d0771c9c2"
+      },
+      "models_store/lgbm_candidate_v20261020_140606/v20261020_140606/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792505166949384100,
+        "mtime_utc": "2026-10-20T14:06:06.949384+00:00",
+        "sha256": "cbe0cdb0f0f1ae83aab95e2773d02cd10bfcbef958393136a78b7ed5d9277295"
+      },
+      "models_store/lgbm_candidate_v20261020_140606/v20261020_140606/model.joblib": {
+        "size_bytes": 143020,
+        "mtime_ns": 1792505166939659500,
+        "mtime_utc": "2026-10-20T14:06:06.939660+00:00",
+        "sha256": "0e43d6cca95e51899242d24b9c16fa24e49de01d49ced92b2b39a37ee8aab45f"
+      },
+      "models_store/lgbm_candidate_v20261020_140808/v20261020_140808/metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792505288920030500,
+        "mtime_utc": "2026-10-20T14:08:08.920031+00:00",
+        "sha256": "67bc2ac75b93f472dc9d1d15865168e1acce87f0fa4b3db64377e4e36a39ed62"
+      },
+      "models_store/lgbm_candidate_v20261020_140808/v20261020_140808/model.joblib": {
+        "size_bytes": 143068,
+        "mtime_ns": 1792505288908809000,
+        "mtime_utc": "2026-10-20T14:08:08.908809+00:00",
+        "sha256": "5f50e9c0f389e419f1d57ec0c61bc5dfb4749b3d0d924dfe15944c7bae6eab81"
+      },
+      "models_store/lgbm_candidate_v20261020_144502/v20261020_144502/metadata.json": {
+        "size_bytes": 1133,
+        "mtime_ns": 1792507502843201000,
+        "mtime_utc": "2026-10-20T14:45:02.843201+00:00",
+        "sha256": "d570f93f4408d4b28de70b5a789381ae6974b84fbff71becd98d11dee6b32d71"
+      },
+      "models_store/lgbm_candidate_v20261020_144502/v20261020_144502/model.joblib": {
+        "size_bytes": 129772,
+        "mtime_ns": 1792507502833291500,
+        "mtime_utc": "2026-10-20T14:45:02.833292+00:00",
+        "sha256": "74b5dfb6cd6e3fca952be163bf63040e5c5942ff3bb4edbd3713a315e5c8eb95"
+      },
+      "models_store/lgbm_multiclass_candidate/v20261020_145200/metadata.json": {
+        "size_bytes": 1052,
+        "mtime_ns": 1792507920878149500,
+        "mtime_utc": "2026-10-20T14:52:00.878150+00:00",
+        "sha256": "a1102a41efc10747753bd1e67882d2b6bcba2122fb435db2ef7e7fcf3dded874"
+      },
+      "models_store/lgbm_multiclass_candidate/v20261020_145200/model.joblib": {
+        "size_bytes": 129900,
+        "mtime_ns": 1792507920869149400,
+        "mtime_utc": "2026-10-20T14:52:00.869149+00:00",
+        "sha256": "d76145fe1135e48a80d4bcbc4bb4826416bff47a95e6706c4f5740260b439b55"
+      },
+      "models_store/lgbm_multiclass_candidate/v20261022_005844/accuracy_evaluation_report.json": {
+        "size_bytes": 2131,
+        "mtime_ns": 1792631370414857900,
+        "mtime_utc": "2026-10-22T01:09:30.414858+00:00",
+        "sha256": "e7b3cc39c0a3d95304c15fb0b6d738b0bc7925cbc50e335047c5e73e02b4dbb9"
+      },
+      "models_store/lgbm_multiclass_candidate/v20261022_005844/metadata.json": {
+        "size_bytes": 1189,
+        "mtime_ns": 1792630724404622300,
+        "mtime_utc": "2026-10-22T00:58:44.404622+00:00",
+        "sha256": "6d33d581ead3fc579f114f7de18e9ca81ed841476d24a21dbaeec47dc0c85e99"
+      },
+      "models_store/lgbm_multiclass_candidate/v20261022_005844/model.joblib": {
+        "size_bytes": 129532,
+        "mtime_ns": 1792630724386011100,
+        "mtime_utc": "2026-10-22T00:58:44.386011+00:00",
+        "sha256": "c4601a21940dace393ef7985cc0c7e1a3e06a2bcfd98a904594ff6f8e2c85a4e"
+      },
+      "models_store/lgbm_multiclass_candidate/v20261022_012518/accuracy_evaluation_report.json": {
+        "size_bytes": 2158,
+        "mtime_ns": 1793375713410196400,
+        "mtime_utc": "2026-10-30T15:55:13.410196+00:00",
+        "sha256": "1a4786baf204e0f09cd5da03840eab074aa222775059e1e869a0c7a54642df60"
+      },
+      "models_store/lgbm_multiclass_candidate/v20261022_012518/metadata.json": {
+        "size_bytes": 1555,
+        "mtime_ns": 1792632318463818300,
+        "mtime_utc": "2026-10-22T01:25:18.463818+00:00",
+        "sha256": "3369ddf6062b584e5e32b114c74e9691ec766f8d6bc825f9ada70520a3e42327"
+      },
+      "models_store/lgbm_multiclass_candidate/v20261022_012518/model.joblib": {
+        "size_bytes": 138668,
+        "mtime_ns": 1792632318453819400,
+        "mtime_utc": "2026-10-22T01:25:18.453820+00:00",
+        "sha256": "868f34b26f396399fc903113ab2aed912a340e1fa4ad9834009c1b4fe535508f"
+      },
+      "models_store/lgbm_multiclass_candidate/v20261022_012518/walk_forward_accuracy_report.json": {
+        "size_bytes": 14102,
+        "mtime_ns": 1792632318472423200,
+        "mtime_utc": "2026-10-22T01:25:18.472423+00:00",
+        "sha256": "d23fed24761c462764429163c05eb75155473ad7d87801d65612799b1a98067f"
+      }
+    },
+    "logs": {
+      "logs/desktop_app.log": {
+        "size_bytes": 2886623,
+        "mtime_ns": 1796398239634994000,
+        "mtime_utc": "2026-12-04T15:30:39.634994+00:00",
+        "sha256": "ef66033d8c8433e187e314c35fdc4a1d90bb9ac760aff7c4e246cd2d7dda9adf"
+      },
+      "logs/desktop_app.log.1": {
+        "size_bytes": 10485755,
+        "mtime_ns": 1795961066727738700,
+        "mtime_utc": "2026-11-29T14:04:26.727739+00:00",
+        "sha256": "cf45eadb573ac291248472b211647e5df030b8f79319349e69192346e3363e95"
+      },
+      "logs/desktop_app.log.2": {
+        "size_bytes": 10485743,
+        "mtime_ns": 1795932107164102100,
+        "mtime_utc": "2026-11-29T06:01:47.164102+00:00",
+        "sha256": "7ec6a81c7c8cf151f84867f7c6028e7732258951e9c4b15b212d5fbb8203a2f5"
+      },
+      "logs/desktop_app.log.3": {
+        "size_bytes": 10485732,
+        "mtime_ns": 1795439168519286900,
+        "mtime_utc": "2026-11-23T13:06:08.519287+00:00",
+        "sha256": "3c6b8f916a0f94721aee20c27e7e3c94cb512a22a95b318c71570a788ffcdc1d"
+      },
+      "logs/desktop_app.log.4": {
+        "size_bytes": 10485757,
+        "mtime_ns": 1795152978346405400,
+        "mtime_utc": "2026-11-20T05:36:18.346406+00:00",
+        "sha256": "54d69b245283358c33da869214b8e1128a3f793e8ca0ed2bfc3f065db2f21694"
+      },
+      "logs/desktop_app.log.5": {
+        "size_bytes": 10485710,
+        "mtime_ns": 1794900089713804400,
+        "mtime_utc": "2026-11-17T07:21:29.713804+00:00",
+        "sha256": "9ed8de95ae00bafb11f821c514e6818cbb0091473498bc8ce6877d664d557a34"
+      },
+      "logs/paper_worker.log": {
+        "size_bytes": 7078,
+        "mtime_ns": 1792478338102030300,
+        "mtime_utc": "2026-10-20T06:38:58.102030+00:00",
+        "sha256": "02fcbf7d6640a044c4b0e3d0e255afd16293b8d88953b7f8848dab1732458b0b"
+      },
+      "logs/screenshots/01_desktop_safety_header_active_paper_learning.png": {
+        "size_bytes": 127384,
+        "mtime_ns": 1793594912575280500,
+        "mtime_utc": "2026-11-02T04:48:32.575280+00:00",
+        "sha256": "9c41d03b7c48fb7d9db1130a501928df8010a1838d215e8f4920707ce8102384"
+      },
+      "logs/screenshots/01_individual_analysis_tcs.png": {
+        "size_bytes": 202038,
+        "mtime_ns": 1793592213360752400,
+        "mtime_utc": "2026-11-02T04:03:33.360752+00:00",
+        "sha256": "3a668f3a54374f59b7778fcd1674d6b1cfce04cc7bcf780418d6dfcd8b33ee29"
+      },
+      "logs/screenshots/02_individual_analysis_infy.png": {
+        "size_bytes": 185640,
+        "mtime_ns": 1793592222580246200,
+        "mtime_utc": "2026-11-02T04:03:42.580246+00:00",
+        "sha256": "47ca3f817770ffc8722cd149600554d928689c82701b78acecc2bf6921214b36"
+      },
+      "logs/screenshots/02_paper_trading_tab_open_positions.png": {
+        "size_bytes": 119523,
+        "mtime_ns": 1793594913102068200,
+        "mtime_utc": "2026-11-02T04:48:33.102068+00:00",
+        "sha256": "0b594ae24f77e73c9f2a3409967858d14873579306f4d3a0650a25131fb33181"
+      },
+      "logs/screenshots/03_individual_analysis_reliance.png": {
+        "size_bytes": 198196,
+        "mtime_ns": 1793592231813448500,
+        "mtime_utc": "2026-11-02T04:03:51.813448+00:00",
+        "sha256": "2ce6e7eedcefc97411978d1571633a95ea3d94ec8830e0ac10faa82cffaa8a27"
+      },
+      "logs/screenshots/03_paper_trading_manual_order_filled.png": {
+        "size_bytes": 121078,
+        "mtime_ns": 1793594915014403200,
+        "mtime_utc": "2026-11-02T04:48:35.014403+00:00",
+        "sha256": "b86b314cc57173eef451662e1394d38bce9eab042480fb6310e0314056d0d8d2"
+      },
+      "logs/screenshots/04_paper_trading_order_audit_ledger.png": {
+        "size_bytes": 154567,
+        "mtime_ns": 1793594915434975600,
+        "mtime_utc": "2026-11-02T04:48:35.434976+00:00",
+        "sha256": "d51759985b25864cb5b155ce35f73de20621fff222ff8ee27363904a56c8221f"
+      },
+      "logs/screenshots/04_quarantined_quotex_msft_otc.png": {
+        "size_bytes": 179658,
+        "mtime_ns": 1793592241085610300,
+        "mtime_utc": "2026-11-02T04:04:01.085610+00:00",
+        "sha256": "ba9e9b15c5eb8701897658c0c0d5c06248b94d4fddf3776d76764c4a6323b03e"
+      },
+      "logs/screenshots/05_beginner_dashboard_market_opportunities.png": {
+        "size_bytes": 187591,
+        "mtime_ns": 1793592245421055300,
+        "mtime_utc": "2026-11-02T04:04:05.421055+00:00",
+        "sha256": "b1151a200e2fea43281c1a11eff61d1c1ca626f0a2385fa1299006cd932fa940"
+      },
+      "logs/screenshots/05_paper_trading_closed_positions_outcomes.png": {
+        "size_bytes": 109441,
+        "mtime_ns": 1793594915954168700,
+        "mtime_utc": "2026-11-02T04:48:35.954169+00:00",
+        "sha256": "435e0efe4f41e68d22b9b6e252f25d2c5a85c8bec13299543c1902681c2bd72d"
+      },
+      "logs/screenshots/06_dedicated_market_scanner_tab.png": {
+        "size_bytes": 222188,
+        "mtime_ns": 1793592245942512200,
+        "mtime_utc": "2026-11-02T04:04:05.942512+00:00",
+        "sha256": "c4f40ec071de37a1c17c20c998e981335eca1639045c51d428cc07d171a81745"
+      },
+      "logs/screenshots/06_learning_intelligence_worker_health_matrix.png": {
+        "size_bytes": 106258,
+        "mtime_ns": 1793594916498210700,
+        "mtime_utc": "2026-11-02T04:48:36.498211+00:00",
+        "sha256": "73cbac5f8f26b90f4728c30870c566d90ad5a1cb1fd5f6e70a6f53a4548ccc8d"
+      },
+      "logs/screenshots/07_candidate_activated_individual_analysis.png": {
+        "size_bytes": 220824,
+        "mtime_ns": 1793592246651385300,
+        "mtime_utc": "2026-11-02T04:04:06.651385+00:00",
+        "sha256": "bcbf4c5bf50d7b424380afa4c27e304d1acb83f8857846d1e391349e692fa188"
+      },
+      "logs/screenshots/07_learning_intelligence_shadow_candidates.png": {
+        "size_bytes": 81140,
+        "mtime_ns": 1793594925711808300,
+        "mtime_utc": "2026-11-02T04:48:45.711808+00:00",
+        "sha256": "d42a18560817201ddaffc8e3ce6e21b5b46253e1f30a9c21c9d1ed4a7413a1a5"
+      },
+      "logs/screenshots/08_learning_intelligence_reports.png": {
+        "size_bytes": 97450,
+        "mtime_ns": 1793594926208765200,
+        "mtime_utc": "2026-11-02T04:48:46.208765+00:00",
+        "sha256": "ee3b9184782aba9a6819afaefef075558472ec2838c33da3215d896e947a6211"
+      },
+      "logs/screenshots/test_grab.png": {
+        "size_bytes": 2021,
+        "mtime_ns": 1793591779585760200,
+        "mtime_utc": "2026-11-02T03:56:19.585760+00:00",
+        "sha256": "b3b4446a9015fa47ce56dc2d503728442e4b3fbfaf5d3cbc8ef2c8306c54f753"
+      }
+    }
+  }
+}

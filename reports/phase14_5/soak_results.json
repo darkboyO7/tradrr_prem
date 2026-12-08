@@ -1,0 +1,64 @@
+{
+  "target_duration_seconds": 120.0,
+  "actual_duration_seconds": 120.05,
+  "meets_24h_requirement": false,
+  "soak_status": "INCOMPLETE_24H_BOUNDED_RUN",
+  "cycles_completed": 216,
+  "throughput_cycles_per_min": 107.96,
+  "duplicate_order_ids": 0,
+  "error_count": 0,
+  "errors_sample": [],
+  "latency_ms": {
+    "min": 72.16,
+    "mean": 505.29,
+    "p95": 4209.27,
+    "max": 4304.81
+  },
+  "rss_mb": {
+    "start": 290.6,
+    "end": 307.88,
+    "min": 290.6,
+    "max": 307.76,
+    "delta": 17.28
+  },
+  "cpu": {
+    "process_cpu_seconds": 8.12,
+    "avg_process_cpu_pct_of_single_core": 6.76,
+    "interval_samples_pct": [
+      5.3,
+      6.99,
+      9.2,
+      4.66,
+      7.38,
+      5.77,
+      8.44,
+      6.49
+    ]
+  },
+  "queues": {
+    "orders_recorded": 499,
+    "open_positions_end": 0,
+    "pending_orders_end": 0,
+    "fx_open_positions_end": 0,
+    "api_rate_bucket_keys": 0
+  },
+  "checklist_verifications": {
+    "duplicate_client_id_blocked": 216,
+    "stale_data_rejected": 22,
+    "missing_token_rejected": 44,
+    "replay_token_rejected": 216,
+    "quotex_quarantined": 44,
+    "provider_failure_handled": 14,
+    "market_session_checks_ok": 22,
+    "recovery_checks_ok": 8,
+    "emergency_stop_verified": true,
+    "multi_currency_inr_usd_isolated": true
+  },
+  "final_balances": {
+    "paper_equity_inr": 105393.4,
+    "paper_cash_inr": 105522.69,
+    "paper_cash_usd": 49998.47,
+    "forex_balance_usd": 101512.0,
+    "forex_total_commission_usd": 129.6
+  }
+}

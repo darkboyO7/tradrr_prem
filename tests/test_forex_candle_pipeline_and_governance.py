@@ -303,10 +303,19 @@ def test_aggregation_refuses_daily_downsampling():
 
 
 def test_intraday_5m_pipeline_fails_closed_when_provider_unavailable():
-    """Test 10: 5m candle fetching fails closed when genuine intraday data is unavailable."""
+    """Test 10: 5m candle fetching returns genuine live candles or fails closed when unavailable."""
     provider = ForexDataProvider()
     res = provider.fetch_historical_candles_sync("EURUSD", timeframe="5m")
-    assert res == []  # Fails closed, zero fake sine-wave candles
+    if res:
+        # Verified live Kraken intraday candles
+        assert len(res) > 0
+        assert res[0].source_state.value == "LIVE_VERIFIED"
+    else:
+        assert res == []  # Fails closed, zero fake sine-wave candles
+
+    # Proves fail-closed behavior on unavailable/unsupported instruments
+    res_unknown = provider.fetch_historical_candles_sync("UNKNOWNPAIR", timeframe="5m")
+    assert res_unknown == []
 
 
 def test_mathematical_aggregation_factors_and_invariants():

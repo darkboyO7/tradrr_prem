@@ -1,0 +1,81 @@
+{
+  "isolated_storage_dir": "C:\\Users\\DARK_B~1\\AppData\\Local\\Temp\\phase14_5_qx_e2e_ey64btbq\\quotex_store",
+  "input_files": {
+    "csv": {
+      "path": "C:\\Users\\DARK_B~1\\AppData\\Local\\Temp\\phase14_5_qx_e2e_ey64btbq\\quotex_eurusd_otc_5m.csv",
+      "sha256": "613a8788348ec8ed4a8bd3282d1b7289a7d8be5b4e845b19c999614f0d85f1fa",
+      "size": 4108
+    },
+    "json": {
+      "path": "C:\\Users\\DARK_B~1\\AppData\\Local\\Temp\\phase14_5_qx_e2e_ey64btbq\\quotex_eurusd_15m.json",
+      "sha256": "dcd56186808f17ff8faac2f3d9f2e0cec60d89341be93064694815e751fd88fe",
+      "size": 7305
+    }
+  },
+  "persisted_files": {
+    "eurusd_otc_5m_json": {
+      "path": "C:\\Users\\DARK_B~1\\AppData\\Local\\Temp\\phase14_5_qx_e2e_ey64btbq\\quotex_store\\candles\\QUOTEX_EURUSD_OTC__5m.json",
+      "sha256": "b79ccd477abe2959477334d21fc468fa0a71cde814b0c80385a28cf5950680a1",
+      "size": 31084
+    },
+    "eurusd_15m_json": {
+      "path": "C:\\Users\\DARK_B~1\\AppData\\Local\\Temp\\phase14_5_qx_e2e_ey64btbq\\quotex_store\\candles\\QUOTEX_EURUSD__15m.json",
+      "sha256": "53894e0826ef91578432da7a806f34a4e75410979b3bef58bcdf853ff8f9dc7f",
+      "size": 20561
+    },
+    "import_history_jsonl": {
+      "path": "C:\\Users\\DARK_B~1\\AppData\\Local\\Temp\\phase14_5_qx_e2e_ey64btbq\\quotex_store\\import_history.jsonl",
+      "sha256": "34979e51ddf9cedcb60496bf64be1a00c0e6c70a61b139b14b16ad6cdf7ce3b6",
+      "size": 1401
+    }
+  },
+  "screenshots": {
+    "01_initial_unavailable": {
+      "path": "D:\\ant\\reports\\phase14_5\\screenshots\\01_qx_initial_unavailable.png",
+      "sha256": "bf1f3c23ced210fc074a8cf0cd3a785766ae6e27f3d6d8cca854c805a8ab140a"
+    },
+    "02_imported_chart": {
+      "path": "D:\\ant\\reports\\phase14_5\\screenshots\\02_qx_imported_chart.png",
+      "sha256": "f53667323271a4f692758e09ed467394d97e99a49d932023d1dc4f76dcb79ee1"
+    },
+    "03_audit_gaps_errors": {
+      "path": "D:\\ant\\reports\\phase14_5\\screenshots\\03_qx_audit_gaps_errors.png",
+      "sha256": "83322fb5382ba10c98f0cb20bb790b408d9c1f91e1de1a56e16ffdbfcd74672b"
+    },
+    "04_analysis_provenance": {
+      "path": "D:\\ant\\reports\\phase14_5\\screenshots\\04_qx_analysis_provenance.png",
+      "sha256": "fd4f6216eef596e617bed043ad360dedd00a8aff6f90206684e66eaae9abb4aa"
+    }
+  },
+  "checks": {
+    "csv_import_status": "PARTIAL",
+    "csv_imported_count": 61,
+    "csv_total_stored": 60,
+    "json_import_status": "SUCCESS",
+    "json_imported_count": 40,
+    "chart_candle_count": 60,
+    "analysis_bias": "BULLISH_BIAS",
+    "analysis_confidence_pct": 68,
+    "eval_freshness_label": "IMPORTED_HISTORICAL",
+    "eval_is_live_verified": false,
+    "risk_quarantine_code": "QUOTEX_EXECUTION_QUARANTINED",
+    "risk_token_issued": false,
+    "paper_quotex_order_rejected_code": "QUOTEX_DATA_UNAVAILABLE",
+    "other_markets_unaffected": true
+  },
+  "reconciliation_61_vs_0": {
+    "imported_symbol": "QUOTEX:EURUSD_OTC",
+    "imported_record_status": "PARTIAL",
+    "imported_rows_count": 61,
+    "deduped_unique_bars_stored": 60,
+    "eurusd_otc_5m_mtf_in_same_store": 60,
+    "quotex_audit_default_sample_symbol": "QUOTEX:BTCUSD_QX",
+    "quotex_audit_sample_mtf_counts_in_same_store": {
+      "5m": 0,
+      "15m": 0,
+      "1h": 0
+    },
+    "quotex_audit_verified_direct_feeds": 0,
+    "explanation": "run_quotex_demo imported a 61-row CSV fixture (60 unique + 1 duplicate before deduplication) into an isolated temp directory for QUOTEX:EURUSD_OTC and removed the temp dir on exit; core.diagnostics.quotex_audit ran independently against an empty isolated JARVIS_QUOTEX_IMPORT_DIR and audited unimported QUOTEX:BTCUSD_QX, correctly finding 0 candles and 0 direct feeds."
+  }
+}

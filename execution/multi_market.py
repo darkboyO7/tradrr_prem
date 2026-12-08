@@ -83,6 +83,7 @@ class MultiMarketPaperExecutionClient(BaseExecutionClient):
         stop_loss: float | None = None,
         take_profit: float | None = None,
         client_order_id: str | None = None,
+        risk_token: Any | None = None,
     ) -> dict[str, Any]:
         await asyncio.sleep(self.simulated_latency_ms / 1000.0)
 
@@ -246,7 +247,11 @@ class MultiMarketPaperExecutionClient(BaseExecutionClient):
             take_profit=take_profit,
         )
 
-        executed = self.engine.execute_order(paper_order, current_market_price=market_price)
+        executed = self.engine.execute_order(
+            paper_order,
+            current_market_price=market_price,
+            risk_token=risk_token,
+        )
 
         return {
             "order_id": executed.order_id,
@@ -259,6 +264,8 @@ class MultiMarketPaperExecutionClient(BaseExecutionClient):
             "filled_quantity": executed.filled_quantity,
             "fee": executed.fee,
             "slippage": executed.slippage,
+            "reason": executed.rejection_reason,
+            "rejection_code": executed.rejection_code,
             "timestamp": executed.filled_at.isoformat() if executed.filled_at else None,
             "execution_mode": "SIMULATED_PAPER",
             "is_live": False,

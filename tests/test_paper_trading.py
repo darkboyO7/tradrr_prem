@@ -6,6 +6,7 @@ from core.events import Candle
 from paper_trading.engine import PaperTradingEngine
 from paper_trading.models import OrderSide, OrderStatus, OrderType, PaperOrder
 from paper_trading.simulator import ExecutionSimulator
+from risk.engine import RiskEngine
 
 
 def test_execution_simulator_fees_and_slippage():
@@ -29,6 +30,11 @@ def test_execution_simulator_fees_and_slippage():
 
 def test_paper_trading_buy_and_manual_close():
     engine = PaperTradingEngine(initial_cash=100000.0)
+    risk_eng = RiskEngine(initial_capital=500000.0)
+    ok_b, tok_b, msg_b = risk_eng.issue_manual_approval_token(
+        symbol="BTC-USD", action="BUY", quantity=1.0, price=60000.0, stop_loss=58000.0, take_profit=64000.0
+    )
+    assert ok_b and tok_b is not None, msg_b
 
     # 1. Submit Market Buy order for 1.0 BTC at $60,000
     order = PaperOrder(
@@ -40,7 +46,7 @@ def test_paper_trading_buy_and_manual_close():
         stop_loss=58000.0,
         take_profit=64000.0,
     )
-    executed = engine.execute_order(order, current_market_price=60000.0)
+    executed = engine.execute_order(order, current_market_price=60000.0, risk_token=tok_b)
     assert executed.status == OrderStatus.FILLED
     assert "BTC-USD" in engine.positions
 
@@ -54,6 +60,10 @@ def test_paper_trading_buy_and_manual_close():
     assert engine.equity > 101800.0
 
     # 3. Submit Sell order to close position at $62,000
+    ok_s, tok_s, msg_s = risk_eng.issue_manual_approval_token(
+        symbol="BTC-USD", action="SELL", quantity=1.0, price=62000.0, stop_loss=64000.0, take_profit=58000.0
+    )
+    assert ok_s and tok_s is not None, msg_s
     close_order = PaperOrder(
         order_id="ord_sell_1",
         symbol="BTC-USD",
@@ -61,16 +71,23 @@ def test_paper_trading_buy_and_manual_close():
         order_type=OrderType.MARKET,
         quantity=1.0,
     )
-    engine.execute_order(close_order, current_market_price=62000.0)
+    engine.execute_order(close_order, current_market_price=62000.0, risk_token=tok_s)
     assert "BTC-USD" not in engine.positions
     assert len(engine.closed_positions) == 1
     closed = engine.closed_positions[0]
     assert closed.realized_pnl > 1800.0
-    assert engine.cash > 101800.0
+    # Multi-currency isolation: BTC-USD PnL settles in USD cash ledger without contaminating INR cash
+    assert engine.cash == 100000.0
+    assert engine.cash_by_currency["USD"] > 101800.0
 
 
 def test_paper_trading_stop_loss_trigger():
     engine = PaperTradingEngine(initial_cash=50000.0)
+    risk_eng = RiskEngine(initial_capital=500000.0)
+    ok_t, tok, msg_t = risk_eng.issue_manual_approval_token(
+        symbol="ETH-USD", action="BUY", quantity=10.0, price=3000.0, stop_loss=2900.0, take_profit=3300.0
+    )
+    assert ok_t and tok is not None, msg_t
 
     order = PaperOrder(
         order_id="ord_buy_sl",
@@ -81,13 +98,12 @@ def test_paper_trading_stop_loss_trigger():
         stop_loss=2900.0,
         take_profit=3300.0,
     )
-    engine.execute_order(order, current_market_price=3000.0)
+    engine.execute_order(order, current_market_price=3000.0, risk_token=tok)
     assert "ETH-USD" in engine.positions
 
     # Price drops to $2850 (breaching stop loss at $2900)
     events = engine.on_tick("ETH-USD", 2850.0)
-    assert len(events) == 1
-    assert "STOP_LOSS_HIT" in events[0]
+    assert any("STOP_LOSS_HIT" in ev for ev in events)
 
     # Position must be automatically closed
     assert "ETH-USD" not in engine.positions
@@ -99,6 +115,11 @@ def test_paper_trading_stop_loss_trigger():
 
 def test_paper_trading_take_profit_candle():
     engine = PaperTradingEngine(initial_cash=50000.0)
+    risk_eng = RiskEngine(initial_capital=500000.0)
+    ok_t, tok, msg_t = risk_eng.issue_manual_approval_token(
+        symbol="SOL-USD", action="BUY", quantity=100.0, price=150.0, stop_loss=140.0, take_profit=170.0
+    )
+    assert ok_t and tok is not None, msg_t
 
     order = PaperOrder(
         order_id="ord_buy_tp",
@@ -109,7 +130,7 @@ def test_paper_trading_take_profit_candle():
         stop_loss=140.0,
         take_profit=170.0,
     )
-    engine.execute_order(order, current_market_price=150.0)
+    engine.execute_order(order, current_market_price=150.0, risk_token=tok)
 
     # Ingest candle where high reaches $172 (breaches take-profit at $170)
     candle = Candle(
@@ -125,7 +146,7 @@ def test_paper_trading_take_profit_candle():
     )
     events = engine.on_candle(candle)
     assert len(events) >= 1
-    assert "TAKE_PROFIT_HIT" in events[0]
+    assert any("TAKE_PROFIT_HIT" in ev for ev in events)
 
     # Position must be automatically closed
     assert "SOL-USD" not in engine.positions

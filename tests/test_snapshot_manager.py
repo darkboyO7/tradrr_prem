@@ -75,8 +75,19 @@ def test_snapshot_restore_rehydration(tmp_path: Path):
 
     manager.create_snapshot(engine=engine, snapshot_id="rehydrate_snap")
 
-    # Create fresh empty engine
-    cold_engine = PaperTradingEngine(initial_cash=100_000.0)
+    # Create fresh empty engine backed by its own cold ledger directory
+    from paper_trading.ledger import PaperOrderLedger
+
+    cold_dir = tmp_path / "cold"
+    cold_dir.mkdir(parents=True, exist_ok=True)
+    cold_ledger = PaperOrderLedger(
+        ledger_path=cold_dir / "orders.jsonl",
+        positions_path=cold_dir / "positions.jsonl",
+        outcomes_path=cold_dir / "outcomes.jsonl",
+        risk_state_path=cold_dir / "risk.json",
+        session_state_path=cold_dir / "session.json",
+    )
+    cold_engine = PaperTradingEngine(initial_cash=100_000.0, ledger=cold_ledger)
     assert cold_engine.cash == 100_000.0
     assert len(cold_engine.positions) == 0
 

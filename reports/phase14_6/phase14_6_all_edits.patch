@@ -1,0 +1,2702 @@
+--- a/core/database.py
++++ b/core/database.py
+@@ -6,6 +6,7 @@
+ 
+ from collections.abc import AsyncGenerator
+ from contextlib import asynccontextmanager
++import os
+ from typing import Any
+ 
+ from sqlalchemy import event, text
+@@ -18,6 +19,7 @@
+ 
+ from core.config import settings
+ from core.logging import get_logger
++from core.storage_paths import get_data_root
+ from data.storage.models import Base
+ 
+ logger = get_logger(__name__)
+@@ -25,13 +27,35 @@
+ # Engine and SessionMaker singletons
+ _engine: AsyncEngine | None = None
+ _session_maker: async_sessionmaker[AsyncSession] | None = None
++_active_db_url: str | None = None
++_DEFAULT_POSTGRES_URL = "postgresql+asyncpg://postgres:postgres_password_dev@localhost:5432/trading_db"
++
++
++def _resolve_database_url() -> str:
++    env_url = os.environ.get("DATABASE_URL", "").strip()
++    env_sqlite = os.environ.get("JARVIS_SQLITE_DB_PATH", "").strip()
++    cfg_url = str(getattr(settings, "DATABASE_URL", "") or "")
++    if cfg_url and cfg_url != _DEFAULT_POSTGRES_URL and not env_url and not env_sqlite:
++        return cfg_url
++    if env_sqlite:
++        return f"sqlite+aiosqlite:///{env_sqlite.replace(chr(92), '/')}"
++    if env_url:
++        return env_url
++    data_root = get_data_root()
++    if data_root is not None:
++        return f"sqlite+aiosqlite:///{(data_root / 'trading.db').as_posix()}"
++    return cfg_url or _DEFAULT_POSTGRES_URL
+ 
+ 
+ def get_engine() -> AsyncEngine:
+     """Retrieve or initialize the SQLAlchemy async database engine."""
+-    global _engine
++    global _engine, _session_maker, _active_db_url
++    db_url = _resolve_database_url()
++    if _engine is not None and _active_db_url != db_url:
++        _engine = None
++        _session_maker = None
+     if _engine is None:
+-        db_url = settings.DATABASE_URL
++        _active_db_url = db_url
+         is_sqlite = db_url.startswith("sqlite")
+ 
+         if is_sqlite:
+--- a/core/recovery/snapshot.py
++++ b/core/recovery/snapshot.py
+@@ -16,6 +16,12 @@
+ from pydantic import BaseModel, Field
+ 
+ from core.logging import get_logger
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_snapshot_dir,
++    resolve_storage_path,
++)
+ from paper_trading.engine import PaperTradingEngine
+ from paper_trading.models import PaperPosition
+ 
+@@ -57,8 +63,13 @@
+     """Manages creation, verification, and rehydration of state snapshots."""
+ 
+     def __init__(self, snapshot_dir: Optional[Path] = None) -> None:
+-        env_snap = os.environ.get("SNAPSHOT_DIR")
+-        self.snapshot_dir = snapshot_dir or (Path(env_snap) if env_snap else Path("data/snapshots"))
++        self.snapshot_dir = resolve_storage_path(
++            snapshot_dir,
++            repo_default_path=PROD_DATA_DIR / "snapshots",
++            priority_env_file_vars=("JARVIS_SNAPSHOT_DIR", "SNAPSHOT_DIR"),
++            env_dir_resolver=get_snapshot_dir,
++        )
++        assert_isolated_storage_write(self.snapshot_dir)
+         self.snapshot_dir.mkdir(parents=True, exist_ok=True)
+ 
+     def _compute_checksum(self, payload_dict: Dict[str, Any]) -> str:
+--- a/core/tokens.py
++++ b/core/tokens.py
+@@ -28,6 +28,11 @@
+ from core.instrument import AssetClass, MarketType
+ from core.config import settings
+ from core.logging import get_logger
++from core.storage_paths import (
++    assert_isolated_storage_write,
++    resolve_replay_db_path,
++    resolve_risk_secret_file,
++)
+ from core.symbol_resolver import SymbolResolver
+ 
+ logger = get_logger(__name__)
+@@ -286,11 +291,11 @@
+             source_label="env:RISK_TOKEN_SECRET_KEY",
+         )
+ 
+-    secret_file_raw = getattr(settings, "RISK_TOKEN_SECRET_FILE", None) or os.environ.get(
+-        "RISK_TOKEN_SECRET_FILE", ""
++    secret_file = resolve_risk_secret_file(
++        None,
++        settings_path=getattr(settings, "RISK_TOKEN_SECRET_FILE", None),
+     )
+-    if secret_file_raw:
+-        secret_file = Path(secret_file_raw)
++    if secret_file:
+         _check_secret_file_permissions(secret_file)
+         text = secret_file.read_text(encoding="utf-8")
+         return _parse_keyring_payload(
+@@ -390,10 +395,17 @@
+         self._cache_lock = threading.RLock()
+         self._consumed_nonces: dict[str, float] = {}
+ 
+-        configured_default = getattr(settings, "RISK_TOKEN_REPLAY_DB_PATH", None) or _DEFAULT_REPLAY_DB
++        configured_default = resolve_replay_db_path(
++            None,
++            settings_path=getattr(settings, "RISK_TOKEN_REPLAY_DB_PATH", None),
++        )
+         self._used_default_path: bool = persistence_path is None
+-        self._default_setting_path: Path = Path(configured_default)
+-        chosen = Path(persistence_path) if persistence_path is not None else Path(configured_default)
++        self._default_setting_path: Path = configured_default
++        chosen = (
++            Path(persistence_path)
++            if persistence_path is not None
++            else configured_default
++        )
+         self.persistence_path: Path = chosen
+         if chosen.suffix.lower() in {".jsonl", ".json"}:
+             self.audit_jsonl_path: Path | None = chosen
+@@ -406,6 +418,7 @@
+         self._ingest_audit_jsonl_if_present()
+ 
+     def _connect(self) -> sqlite3.Connection:
++        assert_isolated_storage_write(self.db_path)
+         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+         conn = sqlite3.connect(
+             str(self.db_path),
+@@ -537,7 +550,10 @@
+     @classmethod
+     def get_instance(cls, persistence_path: Path | str | None = None) -> TokenReplayCache:
+         with cls._singleton_lock:
+-            default_cfg = Path(getattr(settings, "RISK_TOKEN_REPLAY_DB_PATH", None) or _DEFAULT_REPLAY_DB)
++            default_cfg = resolve_replay_db_path(
++                None,
++                settings_path=getattr(settings, "RISK_TOKEN_REPLAY_DB_PATH", None),
++            )
+             if persistence_path is not None:
+                 configured = Path(persistence_path)
+                 desired_db = (
+@@ -549,10 +565,16 @@
+                     cls._instance = cls(persistence_path=configured)
+                 return cls._instance
+ 
++            desired_default_db = (
++                default_cfg.with_suffix(".db")
++                if default_cfg.suffix.lower() in {".jsonl", ".json"}
++                else default_cfg
++            )
+             if cls._instance is None:
+                 cls._instance = cls(persistence_path=None)
+             elif getattr(cls._instance, "_used_default_path", False) and (
+-                getattr(cls._instance, "_default_setting_path", None) != default_cfg
++                cls._instance.db_path != desired_default_db
++                or getattr(cls._instance, "_default_setting_path", None) != default_cfg
+             ):
+                 cls._instance = cls(persistence_path=None)
+             return cls._instance
+@@ -698,6 +720,10 @@
+                     conn.close()
+ 
+ 
++# Explicit alias supporting both TokenReplayStore and TokenReplayCache callers
++TokenReplayStore = TokenReplayCache
++
++
+ class RiskApprovalToken(BaseModel):
+     """Cryptographically signed execution authorization issued strictly by RiskEngine."""
+ 
+@@ -809,6 +835,8 @@
+     order_type: str | None = None,
+     order_account_id: str | None = None,
+     order_currency: str | None = None,
++    replay_cache: TokenReplayCache | None = None,
++    replay_db_path: Path | str | None = None,
+ ) -> tuple[bool, str, str]:
+     """Strictly verify a RiskApprovalToken before simulated order execution.
+ 
+@@ -878,7 +906,7 @@
+ 
+     # 3b. Fast Anti-Replay Check before parameter matching (already-consumed tokens reject immediately)
+     try:
+-        cache = TokenReplayCache.get_instance()
++        cache = replay_cache if replay_cache is not None else TokenReplayCache.get_instance(persistence_path=replay_db_path)
+         if cache.is_consumed(token.token_id, token.nonce):
+             logger.critical(
+                 "Security Alert: Replay attack detected for RiskApprovalToken",
+@@ -999,7 +1027,7 @@
+ 
+     # 5. Persistent Multi-Process Atomic Anti-Replay Check & Consume
+     try:
+-        cache = TokenReplayCache.get_instance()
++        cache = replay_cache if replay_cache is not None else TokenReplayCache.get_instance(persistence_path=replay_db_path)
+         if consume:
+             claimed = cache.try_consume_atomic(token.token_id, token.nonce, token.expires_at)
+             if not claimed:
+--- a/core/universe.py
++++ b/core/universe.py
+@@ -30,6 +30,12 @@
+ from core.exceptions import DataIntegrityError
+ from core.instrument import AssetClass, Instrument, MarketType, SettlementType
+ from core.logging import get_logger
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_universe_dir,
++    resolve_storage_path,
++)
+ from core.symbol_resolver import SymbolResolver
+ 
+ logger = get_logger(__name__)
+@@ -924,7 +930,14 @@
+         if len(cls._sync_history) > 100:
+             cls._sync_history = cls._sync_history[-100:]
+ 
+-        target_path = Path(SYNC_LOG_PATH)
++        target_path = resolve_storage_path(
++            None,
++            current_module_path=SYNC_LOG_PATH,
++            repo_default_path=PROD_DATA_DIR / "universe" / "universe_sync_log.jsonl",
++            priority_env_file_vars=("JARVIS_UNIVERSE_SYNC_LOG_PATH",),
++            env_dir_resolver=get_universe_dir,
++            filename="universe_sync_log.jsonl",
++        )
+         should_persist = bool(persist_to_disk)
+         if should_persist and "PYTEST_CURRENT_TEST" in os.environ:
+             try:
+@@ -935,9 +948,12 @@
+ 
+         if should_persist:
+             try:
++                assert_isolated_storage_write(target_path)
+                 target_path.parent.mkdir(parents=True, exist_ok=True)
+                 with target_path.open("a", encoding="utf-8") as f:
+                     f.write(entry.model_dump_json() + "\n")
++            except PermissionError:
++                raise
+             except Exception as exc:
+                 logger.debug("Could not append universe sync log to disk", error=str(exc))
+ 
+--- a/data/ingestion/clean_forex_provider.py
++++ b/data/ingestion/clean_forex_provider.py
+@@ -24,6 +24,13 @@
+ from typing import Any
+ 
+ import requests
++
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_universe_dir,
++    resolve_storage_path,
++)
+ 
+ logger = logging.getLogger("data.ingestion.clean_forex")
+ 
+@@ -215,12 +222,24 @@
+ 
+     def __init__(
+         self,
+-        clean_daily_cache: Path | str = CLEAN_DAILY_CACHE_PATH,
+-        clean_intraday_cache: Path | str = CLEAN_INTRADAY_CACHE_PATH,
++        clean_daily_cache: Path | str | None = None,
++        clean_intraday_cache: Path | str | None = None,
+         timeout: float = 8.0,
+     ):
+-        self.clean_daily_cache = Path(clean_daily_cache)
+-        self.clean_intraday_cache = Path(clean_intraday_cache)
++        self.clean_daily_cache = resolve_storage_path(
++            clean_daily_cache,
++            current_module_path=CLEAN_DAILY_CACHE_PATH,
++            repo_default_path=PROD_DATA_DIR / "universe" / "clean_fx_daily_reference_cache.json",
++            env_dir_resolver=get_universe_dir,
++            filename="clean_fx_daily_reference_cache.json",
++        )
++        self.clean_intraday_cache = resolve_storage_path(
++            clean_intraday_cache,
++            current_module_path=CLEAN_INTRADAY_CACHE_PATH,
++            repo_default_path=PROD_DATA_DIR / "universe" / "clean_fx_intraday_5m_cache.json",
++            env_dir_resolver=get_universe_dir,
++            filename="clean_fx_intraday_5m_cache.json",
++        )
+         self.timeout = timeout
+ 
+     def fetch_daily_ecb_reference_rates(
+--- a/data/ingestion/forex.py
++++ b/data/ingestion/forex.py
+@@ -14,6 +14,12 @@
+ from core.events import Candle, DataSourceState, ProviderState, RawMarketEvent
+ from core.instrument import MarketType
+ from core.logging import get_logger
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_universe_dir,
++    resolve_storage_path,
++)
+ from core.symbol_resolver import SymbolResolver
+ from data.ingestion.base import MarketDataProvider
+ from data.ingestion.nse import _get_http_client
+@@ -458,7 +464,22 @@
+         """Loads and strictly validates cached candles from disk preserving interval semantics."""
+         import json as _json
+ 
+-        disk_path = DISK_CACHE_PATH if expected_timeframe == "1d" else DISK_CACHE_5M_PATH
++        if expected_timeframe == "1d":
++            disk_path = resolve_storage_path(
++                None,
++                current_module_path=DISK_CACHE_PATH,
++                repo_default_path=PROD_DATA_DIR / "universe" / "fx_candles_cache.json",
++                env_dir_resolver=get_universe_dir,
++                filename="fx_candles_cache.json",
++            )
++        else:
++            disk_path = resolve_storage_path(
++                None,
++                current_module_path=DISK_CACHE_5M_PATH,
++                repo_default_path=PROD_DATA_DIR / "universe" / "fx_candles_5m_cache.json",
++                env_dir_resolver=get_universe_dir,
++                filename="fx_candles_5m_cache.json",
++            )
+         if not disk_path.exists():
+             return []
+         try:
+@@ -679,10 +700,18 @@
+             try:
+                 import json as _json
+ 
++                target_disk = resolve_storage_path(
++                    None,
++                    current_module_path=DISK_CACHE_PATH,
++                    repo_default_path=PROD_DATA_DIR / "universe" / "fx_candles_cache.json",
++                    env_dir_resolver=get_universe_dir,
++                    filename="fx_candles_cache.json",
++                )
++                assert_isolated_storage_write(target_disk)
+                 disk_data = {}
+-                if DISK_CACHE_PATH.exists():
++                if target_disk.exists():
+                     try:
+-                        disk_data = _json.loads(DISK_CACHE_PATH.read_text(encoding="utf-8"))
++                        disk_data = _json.loads(target_disk.read_text(encoding="utf-8"))
+                     except Exception:
+                         disk_data = {}
+                 disk_data[clean_sym] = [
+@@ -696,7 +725,10 @@
+                     }
+                     for c in candles
+                 ]
+-                DISK_CACHE_PATH.write_text(_json.dumps(disk_data, indent=2), encoding="utf-8")
++                target_disk.parent.mkdir(parents=True, exist_ok=True)
++                target_disk.write_text(_json.dumps(disk_data, indent=2), encoding="utf-8")
++            except PermissionError:
++                raise
+             except Exception as exc:
+                 return True, len(candles), f"Validated and cached in memory, but disk write failed: {exc}"
+ 
+--- a/data/ingestion/nse.py
++++ b/data/ingestion/nse.py
+@@ -18,6 +18,12 @@
+ from core.events import Candle, DataSourceState, ProviderState, RawMarketEvent
+ from core.instrument import MarketType
+ from core.logging import get_logger
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_universe_dir,
++    resolve_storage_path,
++)
+ from core.symbol_resolver import SymbolResolver
+ from data.ingestion.base import MarketDataProvider
+ 
+@@ -39,15 +45,34 @@
+     return _SHARED_HTTP_CLIENT
+ 
+ 
+-_EQUITY_CACHE_FILE = Path(__file__).resolve().parent.parent / "universe" / "equity_candles_cache.json"
++_DEFAULT_EQUITY_CACHE_FILE = Path(__file__).resolve().parent.parent / "universe" / "equity_candles_cache.json"
++_EQUITY_CACHE_FILE = _DEFAULT_EQUITY_CACHE_FILE
++
++
++def _resolve_equity_cache_path() -> Path:
++    return resolve_storage_path(
++        None,
++        current_module_path=_EQUITY_CACHE_FILE,
++        repo_default_path=PROD_DATA_DIR / "universe" / "equity_candles_cache.json",
++        priority_env_file_vars=("JARVIS_EQUITY_CACHE_PATH",),
++        env_dir_resolver=get_universe_dir,
++        filename="equity_candles_cache.json",
++    )
+ 
+ 
+ def _load_equity_cache(key: str) -> list[Candle]:
+     """Load cached historical candles for offline and fast recovery."""
+     try:
+-        if not _EQUITY_CACHE_FILE.exists():
++        cache_file = _resolve_equity_cache_path()
++        if not cache_file.exists():
++            seed_env = os.environ.get("JARVIS_EQUITY_CACHE_SEED", "").strip()
++            if seed_env:
++                seed_path = Path(seed_env)
++                if seed_path.exists():
++                    cache_file = seed_path
++        if not cache_file.exists():
+             return []
+-        data = json.loads(_EQUITY_CACHE_FILE.read_text(encoding="utf-8"))
++        data = json.loads(cache_file.read_text(encoding="utf-8"))
+         records = data.get(key, [])
+         candles = []
+         now_utc = datetime.now(UTC)
+@@ -80,11 +105,13 @@
+     """Save authentic fetched candles to local persistent equity cache."""
+     if not candles or (os.environ.get("PYTEST_CURRENT_TEST") and not force):
+         return
++    cache_file = _resolve_equity_cache_path()
++    assert_isolated_storage_write(cache_file)
+     try:
+         data: dict[str, Any] = {}
+-        if _EQUITY_CACHE_FILE.exists():
++        if cache_file.exists():
+             try:
+-                data = json.loads(_EQUITY_CACHE_FILE.read_text(encoding="utf-8"))
++                data = json.loads(cache_file.read_text(encoding="utf-8"))
+             except Exception:
+                 data = {}
+         records = []
+@@ -101,10 +128,12 @@
+                 "source_provider": c.source_provider,
+             })
+         data[key] = records
+-        _EQUITY_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+-        temp_file = _EQUITY_CACHE_FILE.with_suffix(".tmp")
++        cache_file.parent.mkdir(parents=True, exist_ok=True)
++        temp_file = cache_file.with_suffix(".tmp")
+         temp_file.write_text(json.dumps(data, indent=2), encoding="utf-8")
+-        temp_file.replace(_EQUITY_CACHE_FILE)
++        temp_file.replace(cache_file)
++    except PermissionError:
++        raise
+     except Exception as exc:
+         logger.debug("NSE equity cache save failed", key=key, error=str(exc))
+ 
+--- a/desktop/app.py
++++ b/desktop/app.py
+@@ -19,6 +19,11 @@
+ from PySide6.QtCore import QTimer
+ from PySide6.QtWidgets import QApplication
+ 
++from core.storage_paths import (
++    assert_isolated_storage_write,
++    resolve_desktop_lock_path,
++    resolve_desktop_log_path,
++)
+ from core.system_lock import ProcessFileLock
+ from desktop.main_window import (
+     InstrumentLoadingState,
+@@ -44,16 +49,18 @@
+ 
+ 
+ def setup_desktop_file_logging() -> None:
+-    """Ensure logs directory exists and configure file handler to logs/desktop_app.log."""
++    """Ensure logs directory exists and configure file handler to isolated or default desktop_app.log."""
+     try:
+-        DESKTOP_LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
++        log_path = resolve_desktop_log_path(DESKTOP_LOG_PATH)
++        assert_isolated_storage_write(log_path)
++        log_path.parent.mkdir(parents=True, exist_ok=True)
+         root_logger = logging.getLogger()
+         root_logger.setLevel(logging.INFO)
+         for h in root_logger.handlers:
+-            if isinstance(h, (RotatingFileHandler, SafeRotatingFileHandler)) and Path(getattr(h, "baseFilename", "")).name == "desktop_app.log":
++            if isinstance(h, (RotatingFileHandler, SafeRotatingFileHandler)) and Path(getattr(h, "baseFilename", "")).name == log_path.name:
+                 return
+         file_handler = SafeRotatingFileHandler(
+-            DESKTOP_LOG_PATH,
++            log_path,
+             maxBytes=10 * 1024 * 1024,
+             backupCount=5,
+             encoding="utf-8",
+@@ -94,8 +101,10 @@
+     logger.info("Initializing JARVIS Desktop Trading Platform (Just A Rather Very Intelligent System)...")
+     _set_windows_app_id()
+ 
+-    # Enforce Windows single-instance execution
+-    app_lock = ProcessFileLock(DESKTOP_LOCK_PATH)
++    # Enforce Windows single-instance execution inside active storage root
++    lock_path = resolve_desktop_lock_path(DESKTOP_LOCK_PATH)
++    assert_isolated_storage_write(lock_path)
++    app_lock = ProcessFileLock(lock_path)
+     if not app_lock.acquire():
+         if verify_and_exit:
+             # In headless verification mode, test startup sequence directly without launching duplicate GUI
+--- a/desktop/main_window.py
++++ b/desktop/main_window.py
+@@ -23,6 +23,15 @@
+ from zoneinfo import ZoneInfo
+ 
+ from core.config import settings
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    PROD_REPORTS_DIR,
++    get_exports_dir,
++    get_reports_dir,
++    resolve_desktop_lock_path,
++    resolve_desktop_log_path,
++    resolve_storage_path,
++)
+ 
+ DESKTOP_LOCK_PATH = Path("data/.desktop_app.lock")
+ DESKTOP_LOG_PATH = Path("logs/desktop_app.log")
+@@ -2386,7 +2395,11 @@
+ 
+     def _save_report_to_disk(self) -> None:
+         try:
+-            rpt_dir = Path("reports")
++            rpt_dir = resolve_storage_path(
++                None,
++                repo_default_path=PROD_REPORTS_DIR,
++                env_dir_resolver=get_reports_dir,
++            )
+             rpt_dir.mkdir(parents=True, exist_ok=True)
+             ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+             rpt_fmt = self.combo_report_fmt.currentText() if hasattr(self, "combo_report_fmt") else "Markdown"
+@@ -5031,7 +5044,11 @@
+                 self.scanner_status_lbl.setText("No scan results to export.")
+                 return
+ 
+-            export_dir = Path("data/exports")
++            export_dir = resolve_storage_path(
++                None,
++                repo_default_path=PROD_DATA_DIR / "exports",
++                env_dir_resolver=get_exports_dir,
++            )
+             export_dir.mkdir(parents=True, exist_ok=True)
+             ts_str = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+             csv_path = export_dir / f"scanner_results_{ts_str}.csv"
+--- a/desktop/quotex_tab.py
++++ b/desktop/quotex_tab.py
+@@ -85,6 +85,14 @@
+         b_lay.addWidget(self.lbl_quarantine_lock)
+         b_lay.addStretch()
+ 
++        self.lbl_qx_live_status = QLabel("LIVE MODE: UNAVAILABLE (NO OFFICIAL API)")
++        self.lbl_qx_live_status.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
++        self.lbl_qx_live_status.setStyleSheet(
++            "background-color: #1F1F23; color: #F87171; border: 1px solid #7F1D1D; "
++            "border-radius: 4px; padding: 3px 8px;"
++        )
++        b_lay.addWidget(self.lbl_qx_live_status)
++
+         self.lbl_qx_mode_badge = QLabel("MODE: QUOTEX DATA UNAVAILABLE")
+         self.lbl_qx_mode_badge.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+         self.lbl_qx_mode_badge.setStyleSheet(
+@@ -344,6 +352,27 @@
+         ta_lay.addWidget(self.txt_qx_audit_details)
+         self.qx_subtabs.addTab(tab_audit, "  Import History & Gaps/Errors  ")
+ 
++        # Subtab 4: Persisted JARVIS Historical Analysis & Prediction History
++        tab_pred_hist = QWidget()
++        tp_lay = QVBoxLayout(tab_pred_hist)
++        tp_lay.setContentsMargins(6, 6, 6, 6)
++        tp_lay.setSpacing(6)
++        self.lbl_qx_pred_note = QLabel(
++            "Read-Only Imported Historical Analysis & Prediction History (persisted inside isolated Quotex store; execution permanently quarantined)."
++        )
++        self.lbl_qx_pred_note.setStyleSheet("color: #94A3B8; font-size: 11px; border: none;")
++        tp_lay.addWidget(self.lbl_qx_pred_note)
++
++        self.table_qx_prediction_history = QTableWidget(0, 8)
++        self.table_qx_prediction_history.setHorizontalHeaderLabels([
++            "Timestamp (UTC)", "Symbol", "TF", "Horizon", "Research Bias", "Execution Action", "Conf / Uncert", "Provenance"
++        ])
++        self.table_qx_prediction_history.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
++        self.table_qx_prediction_history.horizontalHeader().setStretchLastSection(True)
++        self.table_qx_prediction_history.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
++        tp_lay.addWidget(self.table_qx_prediction_history)
++        self.qx_subtabs.addTab(tab_pred_hist, "  Prediction History  ")
++
+         r_lay.addWidget(self.qx_subtabs, stretch=1)
+         splitter.addWidget(right_box)
+         splitter.setSizes([430, 770])
+@@ -444,6 +473,7 @@
+         self.refresh_catalog()
+         self.refresh_selected_symbol()
+         self.refresh_import_history()
++        self.refresh_prediction_history()
+ 
+     def refresh_catalog(self) -> None:
+         q_text = self.edit_qx_search.text().strip() if hasattr(self, "edit_qx_search") else ""
+@@ -483,6 +513,15 @@
+                 self.table_qx_catalog.setItem(r_idx, c_idx, it)
+ 
+     def refresh_selected_symbol(self) -> None:
++        raw_live = (
++            self.controller.get_quotex_live_mode_status()
++            if hasattr(self.controller, "get_quotex_live_mode_status")
++            else {}
++        )
++        live_info = raw_live if isinstance(raw_live, dict) else {}
++        live_st = str(live_info.get("live_mode_status", "UNAVAILABLE") or "UNAVAILABLE").upper()
++        self.lbl_qx_live_status.setText(f"LIVE MODE: {live_st} (NO OFFICIAL API)")
++
+         raw_detail = self.controller.get_quotex_symbol_data(
+             self.active_symbol, timeframe=self.active_timeframe
+         )
+@@ -638,7 +677,36 @@
+         raw_bullets = res.get("why_bullets", [])
+         bullets = raw_bullets if isinstance(raw_bullets, list) else []
+         self.txt_qx_reasoning.setText("\n".join(f"• {b}" for b in bullets) if bullets else "Analysis completed.")
++        self.refresh_prediction_history()
+         return res
++
++    def refresh_prediction_history(self) -> None:
++        raw_hist = (
++            self.controller.get_quotex_prediction_history(limit=50)
++            if hasattr(self.controller, "get_quotex_prediction_history")
++            else []
++        )
++        hist = [rec for rec in raw_hist if isinstance(rec, dict)] if isinstance(raw_hist, list) else []
++        self.table_qx_prediction_history.setRowCount(len(hist))
++        for r_idx, rec in enumerate(hist):
++            conf_v = int(self._num(rec.get("confidence_pct"), 0))
++            unc_v = self._num(rec.get("uncertainty_score"), 0.0)
++            cols = [
++                str(rec.get("recorded_at_utc", ""))[:19],
++                str(rec.get("canonical_symbol", "")),
++                str(rec.get("timeframe", "")),
++                str(rec.get("horizon", "")),
++                str(rec.get("research_bias", "NEUTRAL")),
++                str(rec.get("action", "NO-TRADE (QUARANTINED)")),
++                f"{conf_v}% / {unc_v:.2f}",
++                str(rec.get("provenance", "IMPORTED_HISTORICAL")),
++            ]
++            for c_idx, val in enumerate(cols):
++                it = QTableWidgetItem(val)
++                it.setData(Qt.ItemDataRole.UserRole, rec)
++                if c_idx == 7:
++                    it.setForeground(QColor("#38BDF8"))
++                self.table_qx_prediction_history.setItem(r_idx, c_idx, it)
+ 
+     def refresh_import_history(self) -> None:
+         raw_hist = self.controller.get_quotex_import_history(limit=50)
+--- a/desktop/service_controller.py
++++ b/desktop/service_controller.py
+@@ -20,6 +20,14 @@
+ from core.events import FeedState
+ from core.instrument import Instrument, MarketType
+ from core.logging import get_logger
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    get_recovery_dir,
++    get_universe_dir,
++    resolve_ledger_file,
++    resolve_paper_file,
++    resolve_storage_path,
++)
+ from core.symbol_resolver import SymbolResolver
+ from core.universe import (
+     BSEUniverseManager,
+@@ -1466,6 +1474,18 @@
+ 
+         return QuotexMarketDataProvider.get_instance().get_import_audit_history(symbol=symbol, limit=limit)
+ 
++    def get_quotex_prediction_history(self, symbol: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
++        """Retrieve persisted read-only historical Quotex analysis/prediction records."""
++        from market_data.providers.quotex.provider import QuotexMarketDataProvider
++
++        return QuotexMarketDataProvider.get_instance().get_analysis_prediction_history(symbol=symbol, limit=limit)
++
++    def get_quotex_live_mode_status(self) -> dict[str, Any]:
++        """Return honest status of authorized Quotex live market-data access."""
++        from market_data.providers.quotex.provider import QuotexMarketDataProvider
++
++        return QuotexMarketDataProvider.get_instance().get_authorized_live_mode_status()
++
+     def get_quotex_symbol_data(self, symbol: str, timeframe: str = "5m") -> dict[str, Any]:
+         """Return persisted imported candles, timezone, volume presence & gap telemetry for a Quotex symbol."""
+         from market_data.providers.quotex.normalizer import QuotexNormalizer
+@@ -1562,14 +1582,40 @@
+             if ml_pred is not None
+             else "UNAVAILABLE (No approved ML model for synthetic/imported OTC; deterministic indicators & statistical forecast active)"
+         )
++        from market_data.providers.quotex.provider import QuotexMarketDataProvider
++
+         bullets = list(getattr(decision, "reasons", []) or []) if decision else []
+         bullets.insert(
+             0,
+             f"Imported CSV/JSON Analysis ({len(candles)} {timeframe} bars, TZ=UTC, Volume={'Present' if detail.get('has_volume') else 'Not Supplied'})",
+         )
++        conf_pct_val = int(round(max(p_up_pct, p_dn_pct) if bias != "NEUTRAL" else 100 - p_fl_pct))
++        provenance_label = f"IMPORTED_HISTORICAL ({detail.get('min_timestamp_utc', '')[:10]}..{detail.get('max_timestamp_utc', '')[:19]} UTC)"
++        qx_prov = QuotexMarketDataProvider.get_instance()
++        live_mode_info = qx_prov.get_authorized_live_mode_status()
++        pred_record = qx_prov.record_analysis_prediction({
++            "canonical_symbol": canon,
++            "timeframe": timeframe,
++            "horizon": horizon,
++            "bar_count": len(candles),
++            "last_price": float(candles[-1]["close"]),
++            "research_bias": bias,
++            "action": "NO-TRADE (QUARANTINED)",
++            "confidence_pct": conf_pct_val,
++            "uncertainty_score": round(entropy_val, 3),
++            "uncertainty_level": unc_lvl,
++            "ml_model_status": ml_status,
++            "provenance": "IMPORTED_HISTORICAL",
++            "data_provenance_label": provenance_label,
++            "is_live_verified": False,
++            "execution_prohibited": True,
++            "source_provider": "quotex_import",
++            "live_mode_status": live_mode_info.get("live_mode_status", "UNAVAILABLE"),
++        })
+         return {
+             "has_imported_data": True,
+             "execution_prohibited": True,
++            "prediction_id": pred_record.get("prediction_id", ""),
+             "canonical_symbol": canon,
+             "timeframe": timeframe,
+             "horizon": horizon,
+@@ -1579,10 +1625,13 @@
+             "structure": analysis.get("structure", {}),
+             "regime": analysis.get("regime", {}),
+             "ml_model_status": ml_status,
+-            "data_provenance_label": f"IMPORTED CSV/JSON ({detail.get('min_timestamp_utc', '')[:10]}..{detail.get('max_timestamp_utc', '')[:19]} UTC)",
++            "data_provenance_label": provenance_label,
++            "freshness_label": "IMPORTED_HISTORICAL",
++            "is_live_verified": False,
++            "live_mode_status": live_mode_info.get("live_mode_status", "UNAVAILABLE"),
+             "analytical_outlook": {
+                 "bias": bias,
+-                "confidence_pct": int(round(max(p_up_pct, p_dn_pct) if bias != "NEUTRAL" else 100 - p_fl_pct)),
++                "confidence_pct": conf_pct_val,
+                 "actionable_execution": "NO-TRADE (QUARANTINED)",
+             },
+             "uncertainty": {
+@@ -1652,7 +1701,12 @@
+ 
+         import os
+         import threading
+-        cache_file = Path("data/universe/equity_candles_cache.json")
++        cache_file = resolve_storage_path(
++            None,
++            repo_default_path=PROD_DATA_DIR / "universe" / "equity_candles_cache.json",
++            env_dir_resolver=get_universe_dir,
++            filename="equity_candles_cache.json",
++        )
+         cache_size = cache_file.stat().st_size if cache_file.exists() else 0
+         cache_keys = 0
+         if cache_file.exists():
+@@ -3509,8 +3563,11 @@
+         except Exception:
+             rss_mb = 0.0
+ 
++        paper_engine = self.get_paper_engine()
++        bridge_mgr = self.get_bridge_manager()
++
+         order_ledger_count = 0
+-        p_ord = Path("data/paper_trading/paper_order_ledger.jsonl")
++        p_ord = getattr(getattr(paper_engine, "_ledger", None), "ledger_path", None) or resolve_paper_file("paper_order_ledger.jsonl")
+         if p_ord.exists():
+             try:
+                 order_ledger_count = sum(1 for _ in p_ord.open(encoding="utf-8") if _.strip())
+@@ -3518,7 +3575,7 @@
+                 pass
+ 
+         pos_ledger_count = 0
+-        p_pos = Path("data/paper_trading/paper_positions.jsonl")
++        p_pos = getattr(getattr(paper_engine, "_ledger", None), "positions_path", None) or resolve_paper_file("paper_positions.jsonl")
+         if p_pos.exists():
+             try:
+                 pos_ledger_count = sum(1 for _ in p_pos.open(encoding="utf-8") if _.strip())
+@@ -3526,15 +3583,12 @@
+                 pass
+ 
+         outcomes_count = 0
+-        p_out = Path("data/ledger/prediction_outcomes.jsonl")
++        p_out = resolve_ledger_file()
+         if p_out.exists():
+             try:
+                 outcomes_count = sum(1 for _ in p_out.open(encoding="utf-8") if _.strip())
+             except Exception:
+                 pass
+-
+-        bridge_mgr = self.get_bridge_manager()
+-        paper_engine = self.get_paper_engine()
+ 
+         # Real market & provider connectivity states (fail closed to STANDBY/QUARANTINED unless verified)
+         ms_svc = MarketStateService.get_instance()
+@@ -3672,7 +3726,7 @@
+                 "pid": os.getpid(),
+             },
+             "recovery_breakers": {
+-                "snapshot_status": "FRESH" if (Path("data/recovery").exists() and any(Path("data/recovery").glob("*"))) else "NONE",
++                "snapshot_status": "FRESH" if (lambda rd: rd.exists() and any(rd.glob("*")))(resolve_storage_path(None, repo_default_path=PROD_DATA_DIR / "recovery", env_dir_resolver=get_recovery_dir)) else "NONE",
+                 "circuit_breaker": paper_engine.portfolio_risk_status,
+             },
+             "recovery_and_errors": {
+@@ -3691,12 +3745,15 @@
+ 
+         provider = QuotexMarketDataProvider.get_instance()
+         health_snap = provider.get_health_status()
++        live_mode = provider.get_authorized_live_mode_status()
+ 
+         return {
+             "provider_name": "Quotex",
+             "connection_status": health_snap.get("connection_status", "DISCONNECTED"),
+             "authorization_status": "NOT_REQUIRED (IMPORT_MODE)",
+             "direct_api_availability": "UNSUPPORTED",
++            "authorized_live_mode_status": live_mode.get("live_mode_status", "UNAVAILABLE"),
++            "official_api_documented": bool(live_mode.get("official_api_documented", False)),
+             "data_mode": health_snap.get("data_mode", "DATA IMPORT MODE"),
+             "last_successful_update": health_snap.get("last_successful_update"),
+             "data_age_seconds": health_snap.get("data_age_seconds"),
+--- a/dualmind:tests/test_jarvis_bridge_client.py
++++ b/dualmind:tests/test_jarvis_bridge_client.py
+@@ -741,6 +741,9 @@
+     sandbox_dir = tmp_path / "jarvis_sandbox"
+     sandbox_dir.mkdir(parents=True, exist_ok=True)
+     sub_env = os.environ.copy()
++    sub_env["JARVIS_STORAGE_ROOT"] = str(sandbox_dir)
++    sub_env["JARVIS_ENFORCE_ISOLATED_STORAGE"] = "1"
++    sub_env["PYTHONDONTWRITEBYTECODE"] = "1"
+     sub_env["JARVIS_UNIVERSE_SYNC_LOG_PATH"] = str(sandbox_dir / "universe_sync_log.jsonl")
+     proc = subprocess.Popen(
+         [str(jarvis_python), "-c", script, str(sandbox_dir)],
+--- a/forex/learning/lifecycle.py
++++ b/forex/learning/lifecycle.py
+@@ -19,12 +19,23 @@
+ 
+ from forex.providers.manager import ForexProviderManager
+ from forex.registry import ForexRegistry
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_forex_ledger_dir,
++    get_research_dir,
++    paths_equal,
++    resolve_storage_path,
++)
+ 
+ logger = logging.getLogger("forex.learning.lifecycle")
+ 
+ FOREX_PRED_LEDGER = Path("data/ledger/forex_prediction_ledger.jsonl")
+ FOREX_OUTCOMES_LEDGER = Path("data/ledger/forex_prediction_outcomes.jsonl")
+ FOREX_DATASETS_DIR = Path("data/research/datasets")
++_PROD_FX_PRED_LEDGER = PROD_DATA_DIR / "ledger" / "forex_prediction_ledger.jsonl"
++_PROD_FX_OUTCOMES_LEDGER = PROD_DATA_DIR / "ledger" / "forex_prediction_outcomes.jsonl"
++_PROD_FX_DATASETS_DIR = PROD_DATA_DIR / "research" / "datasets"
+ 
+ 
+ class ForexLearningLifecycle:
+@@ -32,15 +43,57 @@
+ 
+     _instance: ForexLearningLifecycle | None = None
+ 
+-    def __init__(self) -> None:
++    @staticmethod
++    def _resolve_paths(
++        pred_ledger: Path | str | None = None,
++        outcomes_ledger: Path | str | None = None,
++        datasets_dir: Path | str | None = None,
++    ) -> tuple[Path, Path, Path]:
++        p_led = resolve_storage_path(
++            pred_ledger,
++            current_module_path=FOREX_PRED_LEDGER,
++            repo_default_path=_PROD_FX_PRED_LEDGER,
++            env_dir_resolver=get_forex_ledger_dir,
++            filename="forex_prediction_ledger.jsonl",
++        )
++        o_led = resolve_storage_path(
++            outcomes_ledger,
++            current_module_path=FOREX_OUTCOMES_LEDGER,
++            repo_default_path=_PROD_FX_OUTCOMES_LEDGER,
++            env_dir_resolver=get_forex_ledger_dir,
++            filename="forex_prediction_outcomes.jsonl",
++        )
++        d_dir = resolve_storage_path(
++            datasets_dir,
++            current_module_path=FOREX_DATASETS_DIR,
++            repo_default_path=_PROD_FX_DATASETS_DIR,
++            env_dir_resolver=lambda: (get_research_dir() / "datasets") if get_research_dir() else None,
++        )
++        return p_led, o_led, d_dir
++
++    def __init__(
++        self,
++        pred_ledger: Path | str | None = None,
++        outcomes_ledger: Path | str | None = None,
++        datasets_dir: Path | str | None = None,
++    ) -> None:
+         self._provider_mgr = ForexProviderManager.get_instance()
+-        FOREX_PRED_LEDGER.parent.mkdir(parents=True, exist_ok=True)
+-        FOREX_DATASETS_DIR.mkdir(parents=True, exist_ok=True)
++        self.pred_ledger_path, self.outcomes_ledger_path, self.datasets_dir_path = self._resolve_paths(
++            pred_ledger, outcomes_ledger, datasets_dir
++        )
++        assert_isolated_storage_write(self.pred_ledger_path)
++        assert_isolated_storage_write(self.datasets_dir_path)
++        self.pred_ledger_path.parent.mkdir(parents=True, exist_ok=True)
++        self.datasets_dir_path.mkdir(parents=True, exist_ok=True)
+ 
+     @classmethod
+     def get_instance(cls) -> ForexLearningLifecycle:
+-        if cls._instance is None:
+-            cls._instance = cls()
++        p_led, o_led, d_dir = cls._resolve_paths()
++        if cls._instance is None or (
++            not paths_equal(cls._instance.pred_ledger_path, p_led)
++            or not paths_equal(cls._instance.outcomes_ledger_path, o_led)
++        ):
++            cls._instance = cls(pred_ledger=p_led, outcomes_ledger=o_led, datasets_dir=d_dir)
+         return cls._instance
+ 
+     def record_prediction(self, pred_dict: Any) -> str:
+@@ -64,25 +117,28 @@
+             "status": "PENDING",
+             "features": pred_dict.get("features", {}),
+         }
++        assert_isolated_storage_write(self.pred_ledger_path)
+         try:
+-            with open(FOREX_PRED_LEDGER, "a", encoding="utf-8") as f:
++            with open(self.pred_ledger_path, "a", encoding="utf-8") as f:
+                 f.write(json.dumps(record) + "\n")
++        except PermissionError:
++            raise
+         except Exception as exc:
+             logger.error("Failed to record forex prediction: %s", exc)
+         return pid
+ 
+     def resolve_pending_predictions(self) -> list[dict[str, Any]]:
+         """Scans pending predictions and resolves outcomes for matured horizons."""
+-        if not FOREX_PRED_LEDGER.exists():
++        if not self.pred_ledger_path.exists():
+             return []
+ 
+         now = datetime.now(UTC)
+         pending: list[dict[str, Any]] = []
+         already_resolved_ids: set[str] = set()
+ 
+-        if FOREX_OUTCOMES_LEDGER.exists():
+-            try:
+-                with open(FOREX_OUTCOMES_LEDGER, "r", encoding="utf-8") as f:
++        if self.outcomes_ledger_path.exists():
++            try:
++                with open(self.outcomes_ledger_path, "r", encoding="utf-8") as f:
+                     for line in f:
+                         if line.strip():
+                             r = json.loads(line)
+@@ -91,7 +147,7 @@
+                 pass
+ 
+         try:
+-            with open(FOREX_PRED_LEDGER, "r", encoding="utf-8") as f:
++            with open(self.pred_ledger_path, "r", encoding="utf-8") as f:
+                 for line in f:
+                     if line.strip():
+                         r = json.loads(line)
+@@ -189,9 +245,13 @@
+             }
+             resolved.append(out_record)
+ 
+-            try:
+-                with open(FOREX_OUTCOMES_LEDGER, "a", encoding="utf-8") as f:
++            assert_isolated_storage_write(self.outcomes_ledger_path)
++            try:
++                self.outcomes_ledger_path.parent.mkdir(parents=True, exist_ok=True)
++                with open(self.outcomes_ledger_path, "a", encoding="utf-8") as f:
+                     f.write(json.dumps(out_record) + "\n")
++            except PermissionError:
++                raise
+             except Exception as exc:
+                 logger.error("Failed to append resolved outcome: %s", exc)
+ 
+@@ -205,16 +265,16 @@
+         losses = 0
+         neutrals = 0
+ 
+-        if FOREX_PRED_LEDGER.exists():
+-            try:
+-                with open(FOREX_PRED_LEDGER, "r", encoding="utf-8") as f:
++        if self.pred_ledger_path.exists():
++            try:
++                with open(self.pred_ledger_path, "r", encoding="utf-8") as f:
+                     total_predictions = sum(1 for line in f if line.strip())
+             except Exception:
+                 pass
+ 
+-        if FOREX_OUTCOMES_LEDGER.exists():
+-            try:
+-                with open(FOREX_OUTCOMES_LEDGER, "r", encoding="utf-8") as f:
++        if self.outcomes_ledger_path.exists():
++            try:
++                with open(self.outcomes_ledger_path, "r", encoding="utf-8") as f:
+                     for line in f:
+                         if line.strip():
+                             r = json.loads(line)
+@@ -233,9 +293,9 @@
+ 
+         recent_outcomes: list[dict[str, Any]] = []
+         outcomes_by_id: dict[str, dict[str, Any]] = {}
+-        if FOREX_OUTCOMES_LEDGER.exists():
+-            try:
+-                with open(FOREX_OUTCOMES_LEDGER, "r", encoding="utf-8") as f:
++        if self.outcomes_ledger_path.exists():
++            try:
++                with open(self.outcomes_ledger_path, "r", encoding="utf-8") as f:
+                     for line in f:
+                         if line.strip():
+                             o = json.loads(line)
+@@ -245,9 +305,9 @@
+             except Exception:
+                 pass
+ 
+-        if FOREX_PRED_LEDGER.exists():
+-            try:
+-                with open(FOREX_PRED_LEDGER, "r", encoding="utf-8") as f:
++        if self.pred_ledger_path.exists():
++            try:
++                with open(self.pred_ledger_path, "r", encoding="utf-8") as f:
+                     preds = [json.loads(line) for line in f if line.strip()]
+                 for p in reversed(preds[-50:]):
+                     pid = str(p.get("prediction_id", ""))
+--- a/forex/market_data/cache.py
++++ b/forex/market_data/cache.py
+@@ -14,6 +14,12 @@
+ from pathlib import Path
+ from typing import Any
+ 
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_universe_dir,
++    resolve_storage_path,
++)
+ from data.contracts.forex_contract import (
+     ForexCandleContractV1,
+     validate_forex_candle_contract,
+@@ -31,12 +37,30 @@
+     """Manages clean verified Forex candle caches."""
+ 
+     @staticmethod
++    def _resolve_cache_path(timeframe: str) -> Path:
++        if timeframe == "1d":
++            return resolve_storage_path(
++                None,
++                current_module_path=CLEAN_DAILY_CACHE,
++                repo_default_path=PROD_DATA_DIR / "universe" / "clean_fx_daily_reference_cache.json",
++                env_dir_resolver=get_universe_dir,
++                filename="clean_fx_daily_reference_cache.json",
++            )
++        return resolve_storage_path(
++            None,
++            current_module_path=CLEAN_INTRADAY_CACHE,
++            repo_default_path=PROD_DATA_DIR / "universe" / "clean_fx_intraday_5m_cache.json",
++            env_dir_resolver=get_universe_dir,
++            filename="clean_fx_intraday_5m_cache.json",
++        )
++
++    @staticmethod
+     def load_clean_candles(
+         symbol: str,
+         timeframe: str = "5m",
+     ) -> list[ForexCandleContractV1]:
+         """Loads clean verified candles from disk."""
+-        target_path = CLEAN_DAILY_CACHE if timeframe == "1d" else CLEAN_INTRADAY_CACHE
++        target_path = ForexCacheManager._resolve_cache_path(timeframe)
+         if not target_path.exists():
+             return []
+ 
+@@ -62,7 +86,8 @@
+             return False
+ 
+         sym_key = symbol.replace("FX:", "").upper()
+-        target_path = CLEAN_DAILY_CACHE if timeframe == "1d" else CLEAN_INTRADAY_CACHE
++        target_path = ForexCacheManager._resolve_cache_path(timeframe)
++        assert_isolated_storage_write(target_path)
+ 
+         try:
+             target_path.parent.mkdir(parents=True, exist_ok=True)
+--- a/forex/paper/account.py
++++ b/forex/paper/account.py
+@@ -16,7 +16,15 @@
+ from pathlib import Path
+ from typing import Any
+ 
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_forex_dir,
++    resolve_storage_path,
++)
++
+ ACCOUNT_STATE_PATH = Path("data/paper_trading/forex_account_state.json")
++_PROD_FX_ACCOUNT_STATE = PROD_DATA_DIR / "paper_trading" / "forex_account_state.json"
+ 
+ 
+ @dataclass
+@@ -74,8 +82,19 @@
+     def from_dict(cls, data: dict[str, Any]) -> ForexVirtualAccount:
+         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+ 
++    @staticmethod
++    def resolve_state_path(state_path: Path | str | None = None) -> Path:
++        return resolve_storage_path(
++            state_path,
++            current_module_path=ACCOUNT_STATE_PATH,
++            repo_default_path=_PROD_FX_ACCOUNT_STATE,
++            env_dir_resolver=get_forex_dir,
++            filename="forex_account_state.json",
++        )
++
+     def save(self, state_path: Path | str | None = None) -> bool:
+-        target = Path(state_path) if state_path is not None else ACCOUNT_STATE_PATH
++        target = self.resolve_state_path(state_path)
++        assert_isolated_storage_write(target)
+         try:
+             target.parent.mkdir(parents=True, exist_ok=True)
+             tmp_path = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+@@ -85,6 +104,8 @@
+                 os.fsync(f.fileno())
+             os.replace(tmp_path, target)
+             return True
++        except PermissionError:
++            raise
+         except Exception:
+             return False
+ 
+@@ -94,7 +115,7 @@
+         default_currency: str = "USD",
+         state_path: Path | str | None = None,
+     ) -> ForexVirtualAccount:
+-        target = Path(state_path) if state_path is not None else ACCOUNT_STATE_PATH
++        target = cls.resolve_state_path(state_path)
+         if target.exists():
+             try:
+                 with open(target, "r", encoding="utf-8") as f:
+--- a/forex/paper/execution.py
++++ b/forex/paper/execution.py
+@@ -22,8 +22,17 @@
+ from typing import Any
+ 
+ from core.config import settings
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_forex_dir,
++    paths_equal,
++    resolve_replay_db_path,
++    resolve_storage_path,
++)
+ from core.tokens import (
+     RiskApprovalToken,
++    TokenReplayCache,
+     assert_risk_token_policy_enforced,
+     is_quarantined_symbol,
+     verify_risk_token_for_order,
+@@ -39,6 +48,8 @@
+ 
+ POSITIONS_FILE = Path("data/paper_trading/forex_paper_positions.json")
+ ORDERS_LEDGER_FILE = Path("data/paper_trading/forex_paper_ledger.jsonl")
++_PROD_FX_POSITIONS_FILE = PROD_DATA_DIR / "paper_trading" / "forex_paper_positions.json"
++_PROD_FX_ORDERS_LEDGER_FILE = PROD_DATA_DIR / "paper_trading" / "forex_paper_ledger.jsonl"
+ 
+ 
+ @dataclass
+@@ -82,15 +93,38 @@
+         positions_file: Path | str | None = None,
+         orders_ledger_file: Path | str | None = None,
+         account_state_path: Path | str | None = None,
++        storage_dir: Path | str | None = None,
++        replay_db_path: Path | str | None = None,
++        replay_cache: TokenReplayCache | None = None,
+     ) -> None:
+         self._lock = threading.RLock()
+-        self.positions_file = Path(positions_file) if positions_file is not None else POSITIONS_FILE
+-        self.orders_ledger_file = Path(orders_ledger_file) if orders_ledger_file is not None else ORDERS_LEDGER_FILE
+-        self.account_state_path = (
++        eff_dir = Path(storage_dir) if storage_dir is not None else None
++        self.positions_file = resolve_storage_path(
++            positions_file if positions_file is not None else ((eff_dir / "forex_paper_positions.json") if eff_dir else None),
++            current_module_path=POSITIONS_FILE,
++            repo_default_path=_PROD_FX_POSITIONS_FILE,
++            env_dir_resolver=get_forex_dir,
++            filename="forex_paper_positions.json",
++        )
++        self.orders_ledger_file = resolve_storage_path(
++            orders_ledger_file if orders_ledger_file is not None else ((eff_dir / "forex_paper_ledger.jsonl") if eff_dir else None),
++            current_module_path=ORDERS_LEDGER_FILE,
++            repo_default_path=_PROD_FX_ORDERS_LEDGER_FILE,
++            env_dir_resolver=get_forex_dir,
++            filename="forex_paper_ledger.jsonl",
++        )
++        self.account_state_path: Path | None = (
+             Path(account_state_path)
+             if account_state_path is not None
+-            else None
++            else ((eff_dir / "forex_account_state.json") if eff_dir is not None else None)
+         )
++        self.replay_cache: TokenReplayCache | None = replay_cache
++        if replay_db_path is not None:
++            self.replay_db_path: Path | None = Path(replay_db_path)
++        elif eff_dir is not None:
++            self.replay_db_path = eff_dir / "token_replay.db"
++        else:
++            self.replay_db_path = None
+         self.account = ForexVirtualAccount.load_or_create(state_path=self.account_state_path)
+         self.positions: dict[str, ForexPaperPosition] = {}
+         self.slippage_pips: float = 0.2
+@@ -99,10 +133,56 @@
+         self._load_positions()
+ 
+     @classmethod
+-    def get_instance(cls) -> ForexPaperTradingEngine:
++    def get_instance(
++        cls,
++        *,
++        storage_dir: Path | str | None = None,
++        replay_db_path: Path | str | None = None,
++        replay_cache: TokenReplayCache | None = None,
++    ) -> ForexPaperTradingEngine:
+         with cls._singleton_lock:
++            eff_dir = Path(storage_dir) if storage_dir is not None else None
++            desired_pos = resolve_storage_path(
++                (eff_dir / "forex_paper_positions.json") if eff_dir else None,
++                current_module_path=POSITIONS_FILE,
++                repo_default_path=_PROD_FX_POSITIONS_FILE,
++                env_dir_resolver=get_forex_dir,
++                filename="forex_paper_positions.json",
++            )
++            desired_led = resolve_storage_path(
++                (eff_dir / "forex_paper_ledger.jsonl") if eff_dir else None,
++                current_module_path=ORDERS_LEDGER_FILE,
++                repo_default_path=_PROD_FX_ORDERS_LEDGER_FILE,
++                env_dir_resolver=get_forex_dir,
++                filename="forex_paper_ledger.jsonl",
++            )
++            desired_replay = (
++                Path(replay_db_path)
++                if replay_db_path is not None
++                else (
++                    (eff_dir / "token_replay.db")
++                    if eff_dir is not None
++                    else resolve_replay_db_path(None, settings_path=getattr(settings, "RISK_TOKEN_REPLAY_DB_PATH", None))
++                )
++            )
++            if cls._instance is not None:
++                cur_replay = (
++                    cls._instance.replay_db_path
++                    if cls._instance.replay_db_path is not None
++                    else resolve_replay_db_path(None, settings_path=getattr(settings, "RISK_TOKEN_REPLAY_DB_PATH", None))
++                )
++                if (
++                    not paths_equal(cls._instance.positions_file, desired_pos)
++                    or not paths_equal(cls._instance.orders_ledger_file, desired_led)
++                    or not paths_equal(cur_replay, desired_replay)
++                ):
++                    cls._instance = None
+             if cls._instance is None:
+-                cls._instance = cls()
++                cls._instance = cls(
++                    storage_dir=storage_dir,
++                    replay_db_path=replay_db_path,
++                    replay_cache=replay_cache,
++                )
+             return cls._instance
+ 
+     @classmethod
+@@ -123,6 +203,7 @@
+ 
+     def _save_positions(self) -> None:
+         """Persist open positions to disk atomically."""
++        assert_isolated_storage_write(self.positions_file)
+         try:
+             self.positions_file.parent.mkdir(parents=True, exist_ok=True)
+             tmp_path = self.positions_file.with_name(
+@@ -133,17 +214,22 @@
+                 f.flush()
+                 os.fsync(f.fileno())
+             os.replace(tmp_path, self.positions_file)
++        except PermissionError:
++            raise
+         except Exception as exc:
+             logger.error("Failed to save forex positions: %s", exc)
+ 
+     def _append_ledger(self, order_event: dict[str, Any]) -> None:
+         """Log order event to append-only JSONL ledger."""
++        assert_isolated_storage_write(self.orders_ledger_file)
+         try:
+             self.orders_ledger_file.parent.mkdir(parents=True, exist_ok=True)
+             with open(self.orders_ledger_file, "a", encoding="utf-8") as f:
+                 f.write(json.dumps(order_event) + "\n")
+                 f.flush()
+                 os.fsync(f.fileno())
++        except PermissionError:
++            raise
+         except Exception as exc:
+             logger.error("Failed to append forex ledger: %s", exc)
+ 
+@@ -268,6 +354,8 @@
+                 order_type="MARKET",
+                 order_account_id=self.account.account_id,
+                 order_currency=self.account.currency,
++                replay_cache=self.replay_cache,
++                replay_db_path=self.replay_db_path,
+             )
+             if not valid:
+                 return False, None, f"Risk Token Rejection ({code}): {msg}"
+--- a/forex/providers/configurable_adapters.py
++++ b/forex/providers/configurable_adapters.py
+@@ -24,6 +24,12 @@
+ 
+ import requests
+ 
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_data_root,
++    resolve_storage_path,
++)
+ from data.contracts.forex_contract import (
+     PriceBasis,
+     ForexCandleContractV1,
+@@ -38,7 +44,18 @@
+ 
+ logger = logging.getLogger("forex.providers.configurable")
+ 
+-CREDENTIALS_FILE = Path("data/config/forex_credentials.json")
++_DEFAULT_CREDENTIALS_FILE = Path("data/config/forex_credentials.json")
++CREDENTIALS_FILE = _DEFAULT_CREDENTIALS_FILE
++
++
++def _resolve_credentials_file() -> Path:
++    return resolve_storage_path(
++        None,
++        current_module_path=CREDENTIALS_FILE,
++        repo_default_path=PROD_DATA_DIR / "config" / "forex_credentials.json",
++        env_dir_resolver=get_data_root,
++        filename="config/forex_credentials.json",
++    )
+ 
+ 
+ def load_forex_credentials() -> dict[str, str]:
+@@ -50,9 +67,10 @@
+         "FINNHUB_API_KEY": os.getenv("FINNHUB_API_KEY", ""),
+         "POLYGON_API_KEY": os.getenv("POLYGON_API_KEY", ""),
+     }
+-    if CREDENTIALS_FILE.exists():
+-        try:
+-            with open(CREDENTIALS_FILE, "r", encoding="utf-8") as f:
++    creds_path = _resolve_credentials_file()
++    if creds_path.exists():
++        try:
++            with open(creds_path, "r", encoding="utf-8") as f:
+                 saved = json.load(f)
+                 for k, v in saved.items():
+                     if not creds.get(k) and v:
+@@ -65,18 +83,22 @@
+ def save_forex_credentials(creds_dict: dict[str, str]) -> bool:
+     """Safely saves user-configured credentials to local secure configuration."""
+     try:
+-        CREDENTIALS_FILE.parent.mkdir(parents=True, exist_ok=True)
++        creds_path = _resolve_credentials_file()
++        assert_isolated_storage_write(creds_path)
++        creds_path.parent.mkdir(parents=True, exist_ok=True)
+         existing = {}
+-        if CREDENTIALS_FILE.exists():
++        if creds_path.exists():
+             try:
+-                with open(CREDENTIALS_FILE, "r", encoding="utf-8") as f:
++                with open(creds_path, "r", encoding="utf-8") as f:
+                     existing = json.load(f)
+             except Exception:
+                 pass
+         existing.update({k: v for k, v in creds_dict.items() if v is not None})
+-        with open(CREDENTIALS_FILE, "w", encoding="utf-8") as f:
++        with open(creds_path, "w", encoding="utf-8") as f:
+             json.dump(existing, f, indent=2)
+         return True
++    except PermissionError:
++        raise
+     except Exception as exc:
+         logger.error("Failed to save forex credentials: %s", exc)
+         return False
+--- a/learning/controller.py
++++ b/learning/controller.py
+@@ -30,6 +30,14 @@
+ from pydantic import BaseModel, Field
+ 
+ from core.logging import get_logger
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_learning_dir,
++    paths_equal,
++    resolve_ledger_file,
++    resolve_storage_path,
++)
+ from models.base import BasePredictorModel, ModelMetadata, ModelPrediction, SignalAction
+ from models.ml_classifier import LightGBMPredictor
+ from models.registry import ModelRegistry
+@@ -160,10 +168,27 @@
+         rollback_window_size: int = 25,
+         check_interval_seconds: float = 60.0,
+     ) -> None:
+-        self.state_file = Path(state_file or DEFAULT_STATE_FILE)
+-        self.audit_log_file = Path(audit_log_file or DEFAULT_AUDIT_LOG_FILE)
++        self._used_default_path: bool = (
++            state_file is None
++            and audit_log_file is None
++            and ledger_file is None
++        )
++        self.state_file = resolve_storage_path(
++            state_file,
++            current_module_path=DEFAULT_STATE_FILE,
++            repo_default_path=PROD_STATE_FILE,
++            env_dir_resolver=get_learning_dir,
++            filename="learning_controller_state.json",
++        )
++        self.audit_log_file = resolve_storage_path(
++            audit_log_file,
++            current_module_path=DEFAULT_AUDIT_LOG_FILE,
++            repo_default_path=PROD_AUDIT_LOG_FILE,
++            env_dir_resolver=get_learning_dir,
++            filename="learning_audit_ledger.jsonl",
++        )
+         from learning.ledger import LEDGER_FILE_PATH
+-        self.ledger_file = Path(ledger_file or LEDGER_FILE_PATH)
++        self.ledger_file = resolve_ledger_file(ledger_file, current_module_path=LEDGER_FILE_PATH)
+         self.registry = model_registry or ModelRegistry()
+ 
+         self.min_samples_to_retrain = min_samples_to_retrain
+@@ -217,6 +242,23 @@
+     @classmethod
+     def get_instance(cls, **kwargs: Any) -> ContinuousLearningController:
+         with cls._singleton_lock:
++            desired_state = resolve_storage_path(
++                kwargs.get("state_file"),
++                current_module_path=DEFAULT_STATE_FILE,
++                repo_default_path=PROD_STATE_FILE,
++                env_dir_resolver=get_learning_dir,
++                filename="learning_controller_state.json",
++            )
++            has_explicit = any(
++                kwargs.get(k) is not None for k in ("state_file", "audit_log_file", "ledger_file")
++            )
++            if (
++                cls._instance is not None
++                and not paths_equal(cls._instance.state_file, desired_state)
++                and (has_explicit or getattr(cls._instance, "_used_default_path", False))
++            ):
++                cls._instance.stop_background_loop()
++                cls._instance = None
+             if cls._instance is None:
+                 cls._instance = ContinuousLearningController(**kwargs)
+             return cls._instance
+--- a/learning/dataset.py
++++ b/learning/dataset.py
+@@ -29,6 +29,12 @@
+ from core.config import settings
+ from core.instrument import Instrument, MarketType
+ from core.logging import get_logger
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_learning_dir,
++    resolve_storage_path,
++)
+ from core.symbol_resolver import SymbolResolver
+ from core.universe import CanonicalInstrumentRegistry, UniverseService
+ 
+@@ -779,7 +785,13 @@
+     """Builds point-in-time, leakage-safe datasets with cryptographic provenance."""
+ 
+     def __init__(self, output_dir: Path | str | None = None) -> None:
+-        self.output_dir = Path(output_dir or DATASETS_DIR)
++        self.output_dir = resolve_storage_path(
++            output_dir,
++            current_module_path=DATASETS_DIR,
++            repo_default_path=PROD_DATA_DIR / "learning" / "datasets",
++            env_dir_resolver=lambda: (get_learning_dir() / "datasets") if get_learning_dir() else None,
++        )
++        assert_isolated_storage_write(self.output_dir)
+         self.output_dir.mkdir(parents=True, exist_ok=True)
+         self.feature_engine = PointInTimeFeatureEngine()
+         self.quality_gates = DatasetQualityGates()
+--- a/learning/evaluator.py
++++ b/learning/evaluator.py
+@@ -69,6 +69,12 @@
+ )
+ 
+ logger = get_logger("model_evaluator")
++
++from core.storage_paths import (
++    PROD_DATA_DIR as _PROD_DATA_DIR,
++    get_learning_dir as _get_learning_dir,
++    resolve_storage_path as _resolve_storage_path,
++)
+ 
+ REPORTS_EVAL_DIR = Path("data/learning/reports/evaluations")
+ EVALUATIONS_LEDGER_FILE = Path("data/learning/model_evaluations_ledger.jsonl")
+@@ -328,8 +334,19 @@
+         self.min_sample_size = min_sample_size
+         self.min_directional_samples = min_directional_samples
+         self.transaction_cost_bps = transaction_cost_bps
+-        self.reports_dir = Path(reports_dir or REPORTS_EVAL_DIR)
+-        self.ledger_file = Path(ledger_file or EVALUATIONS_LEDGER_FILE)
++        self.reports_dir = _resolve_storage_path(
++            reports_dir,
++            current_module_path=REPORTS_EVAL_DIR,
++            repo_default_path=_PROD_DATA_DIR / "learning" / "reports" / "evaluations",
++            env_dir_resolver=lambda: (_get_learning_dir() / "reports" / "evaluations") if _get_learning_dir() else None,
++        )
++        self.ledger_file = _resolve_storage_path(
++            ledger_file,
++            current_module_path=EVALUATIONS_LEDGER_FILE,
++            repo_default_path=_PROD_DATA_DIR / "learning" / "model_evaluations_ledger.jsonl",
++            env_dir_resolver=_get_learning_dir,
++            filename="model_evaluations_ledger.jsonl",
++        )
+         self.reports_dir.mkdir(parents=True, exist_ok=True)
+         self.ledger_file.parent.mkdir(parents=True, exist_ok=True)
+ 
+--- a/learning/ledger.py
++++ b/learning/ledger.py
+@@ -25,6 +25,12 @@
+ 
+ from core.database import get_db_session
+ from core.logging import get_logger
++from core.storage_paths import (
++    assert_isolated_storage_write,
++    paths_equal,
++    resolve_ledger_file,
++    resolve_pending_ledger_file,
++)
+ from data.market_state import MarketStateService
+ from models.base import SignalAction
+ from signals.forecast import ProbabilisticForecast
+@@ -49,7 +55,7 @@
+ 
+ 
+ def _assert_not_writing_to_production_in_test(target_file: Path) -> None:
+-    """Safety guardrail preventing automated tests from modifying production ledger files."""
++    """Safety guardrail preventing automated tests or isolated runs from modifying production ledger files."""
+     if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("ALLOW_PRODUCTION_FILE_MUTATION_IN_TEST"):
+         try:
+             resolved_target = target_file.resolve()
+@@ -61,6 +67,7 @@
+         except Exception as exc:
+             if isinstance(exc, PermissionError):
+                 raise
++    assert_isolated_storage_write(target_file)
+ 
+ 
+ def get_market_friction_rate(market: str | None) -> float:
+@@ -172,14 +179,29 @@
+         ledger_file: Path | str | None = None,
+         pending_ledger_file: Path | str | None = None,
+         pending_file: Path | str | None = None,
++        storage_dir: Path | str | None = None,
+         max_pending_active: int = 5000,
+     ) -> None:
+         self._session_factory = session_factory or get_db_session
+         self.state_service = MarketStateService.get_instance()
+         self._ledger_lock = threading.RLock()
+-        self.ledger_file = Path(ledger_file or LEDGER_FILE_PATH)
+-        self.pending_ledger_file = Path(pending_file or pending_ledger_file or PENDING_LEDGER_FILE_PATH)
++        self.ledger_file = resolve_ledger_file(
++            ledger_file,
++            current_module_path=LEDGER_FILE_PATH,
++            storage_dir=storage_dir,
++        )
++        self.pending_ledger_file = resolve_pending_ledger_file(
++            pending_file or pending_ledger_file,
++            current_module_path=PENDING_LEDGER_FILE_PATH,
++            storage_dir=storage_dir,
++        )
+         self.max_pending_active = max_pending_active
++        self._used_default_path: bool = (
++            ledger_file is None
++            and pending_ledger_file is None
++            and pending_file is None
++            and storage_dir is None
++        )
+         if PredictionLedgerService._instance is None:
+             PredictionLedgerService._instance = self
+         self._active_predictions: dict[str, RecordedPrediction] = {}
+@@ -487,9 +509,41 @@
+         return resolved_count
+ 
+     @classmethod
+-    def get_instance(cls) -> "PredictionLedgerService":
++    def get_instance(
++        cls,
++        *,
++        storage_dir: Path | str | None = None,
++        ledger_file: Path | str | None = None,
++        pending_ledger_file: Path | str | None = None,
++        pending_file: Path | str | None = None,
++        load_persisted: bool = True,
++    ) -> "PredictionLedgerService":
++        desired_ledger = resolve_ledger_file(
++            ledger_file,
++            current_module_path=LEDGER_FILE_PATH,
++            storage_dir=storage_dir,
++        )
++        desired_pending = resolve_pending_ledger_file(
++            pending_file or pending_ledger_file,
++            current_module_path=PENDING_LEDGER_FILE_PATH,
++            storage_dir=storage_dir,
++        )
++        has_explicit = any(
++            arg is not None for arg in (storage_dir, ledger_file, pending_ledger_file, pending_file)
++        )
++        if cls._instance is not None and (
++            not paths_equal(cls._instance.ledger_file, desired_ledger)
++            or not paths_equal(cls._instance.pending_ledger_file, desired_pending)
++        ) and (has_explicit or getattr(cls._instance, "_used_default_path", False)):
++            cls._instance.stop_background_resolver()
++            cls._instance = None
++
+         if cls._instance is None:
+-            cls._instance = PredictionLedgerService(load_persisted=True)
++            cls._instance = PredictionLedgerService(
++                load_persisted=load_persisted,
++                ledger_file=desired_ledger,
++                pending_ledger_file=desired_pending,
++            )
+             if cls._instance.total_resolved < 10:
+                 cls._instance.evaluate_walk_forward_on_real_candles()
+             if not cls._instance.last_self_dev_report:
+--- a/learning/model_registry_governance.py
++++ b/learning/model_registry_governance.py
+@@ -23,6 +23,12 @@
+ from pydantic import BaseModel, ConfigDict, Field
+ 
+ from core.logging import get_logger
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_learning_dir,
++    resolve_storage_path,
++)
+ 
+ logger = get_logger(__name__)
+ 
+@@ -91,7 +97,13 @@
+         production_champion_id: str = "lgbm_champion_v1.0",
+         allow_autonomous_promotion: bool = False,
+     ) -> None:
+-        self.registry_dir = Path(registry_dir) if registry_dir else Path("data/learning/registry")
++        self.registry_dir = resolve_storage_path(
++            registry_dir,
++            repo_default_path=PROD_DATA_DIR / "learning" / "registry",
++            env_dir_resolver=get_learning_dir,
++            filename="registry",
++        )
++        assert_isolated_storage_write(self.registry_dir)
+         self.registry_dir.mkdir(parents=True, exist_ok=True)
+         self.production_champion_id = production_champion_id
+         self.allow_autonomous_promotion = allow_autonomous_promotion
+--- a/learning/orchestrator.py
++++ b/learning/orchestrator.py
+@@ -68,6 +68,13 @@
+ 
+ logger = get_logger("learning_orchestrator")
+ 
++from core.storage_paths import (
++    PROD_DATA_DIR as _PROD_DATA_DIR,
++    assert_isolated_storage_write as _assert_isolated_write,
++    get_learning_dir as _get_learning_dir,
++    resolve_storage_path as _resolve_storage_path,
++)
++
+ DEFAULT_ORCHESTRATOR_STATE_FILE = Path("data/learning/orchestrator_state.json")
+ DEFAULT_ORCHESTRATOR_AUDIT_FILE = Path("data/learning/orchestrator_audit_ledger.jsonl")
+ 
+@@ -213,8 +220,22 @@
+         self.max_retries = max_retries
+         self.retry_backoff_base_s = retry_backoff_base_s
+ 
+-        self.state_file = Path(state_file or DEFAULT_ORCHESTRATOR_STATE_FILE)
+-        self.audit_file = Path(audit_file or DEFAULT_ORCHESTRATOR_AUDIT_FILE)
++        self.state_file = _resolve_storage_path(
++            state_file,
++            current_module_path=DEFAULT_ORCHESTRATOR_STATE_FILE,
++            repo_default_path=_PROD_DATA_DIR / "learning" / "orchestrator_state.json",
++            env_dir_resolver=_get_learning_dir,
++            filename="orchestrator_state.json",
++        )
++        self.audit_file = _resolve_storage_path(
++            audit_file,
++            current_module_path=DEFAULT_ORCHESTRATOR_AUDIT_FILE,
++            repo_default_path=_PROD_DATA_DIR / "learning" / "orchestrator_audit_ledger.jsonl",
++            env_dir_resolver=_get_learning_dir,
++            filename="orchestrator_audit_ledger.jsonl",
++        )
++        _assert_isolated_write(self.state_file)
++        _assert_isolated_write(self.audit_file)
+         self.state_file.parent.mkdir(parents=True, exist_ok=True)
+         self.audit_file.parent.mkdir(parents=True, exist_ok=True)
+ 
+--- a/learning/shadow.py
++++ b/learning/shadow.py
+@@ -21,6 +21,7 @@
+ 
+ from core.config import settings
+ from core.logging import get_logger
++from core.storage_paths import PROD_DATA_DIR, get_learning_dir, resolve_storage_path
+ from models.base import BasePredictorModel
+ 
+ logger = get_logger("shadow_manager")
+@@ -87,7 +88,13 @@
+         if getattr(self, "_initialized", False) and candidates_dir is None and registry_file is None:
+             return
+         self.candidates_dir = Path(candidates_dir or CANDIDATES_DIR)
+-        self.registry_file = Path(registry_file or SHADOW_REGISTRY_FILE)
++        self.registry_file = resolve_storage_path(
++            registry_file,
++            current_module_path=SHADOW_REGISTRY_FILE,
++            repo_default_path=PROD_DATA_DIR / "learning" / "shadow_candidates.json",
++            env_dir_resolver=get_learning_dir,
++            filename="shadow_candidates.json",
++        )
+         self.candidates_dir.mkdir(parents=True, exist_ok=True)
+         self.registry_file.parent.mkdir(parents=True, exist_ok=True)
+         self._records: dict[str, ShadowModelRecord] = {}
+--- a/learning/workers.py
++++ b/learning/workers.py
+@@ -37,6 +37,12 @@
+ from core.events import DataSourceState
+ from core.instrument import MarketType
+ from core.logging import get_logger
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_learning_dir,
++    resolve_storage_path,
++)
+ from features.pipeline import FeaturePipeline
+ from learning.dataset import DatasetBuilder, DatasetManifest
+ from learning.drift import DriftAlert, DriftDetector
+@@ -220,12 +226,20 @@
+     NEVER touches or rewrites the production prediction ledger.
+     """
+ 
+-    def __init__(self, interval_seconds: float = 45.0) -> None:
++    def __init__(self, interval_seconds: float = 45.0, outcomes_file: Path | str | None = None) -> None:
+         super().__init__("outcome_resolution", interval_seconds)
+         self.resolved_count: int = 0
+         self.excluded_count: int = 0
+         self.exclusion_reasons: dict[str, int] = {}
+-        RESOLVED_OUTCOMES_FILE.parent.mkdir(parents=True, exist_ok=True)
++        self.outcomes_file = resolve_storage_path(
++            outcomes_file,
++            current_module_path=RESOLVED_OUTCOMES_FILE,
++            repo_default_path=PROD_DATA_DIR / "learning" / "resolved_learning_outcomes.jsonl",
++            env_dir_resolver=get_learning_dir,
++            filename="resolved_learning_outcomes.jsonl",
++        )
++        assert_isolated_storage_write(self.outcomes_file)
++        self.outcomes_file.parent.mkdir(parents=True, exist_ok=True)
+ 
+     def _execute(self) -> bool:
+         from data.market_state import MarketStateService
+@@ -272,8 +286,11 @@
+             # Test safety guard
+             if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("ALLOW_PRODUCTION_FILE_MUTATION_IN_TEST"):
+                 return
+-            with open(RESOLVED_OUTCOMES_FILE, "a", encoding="utf-8") as f:
++            assert_isolated_storage_write(self.outcomes_file)
++            with open(self.outcomes_file, "a", encoding="utf-8") as f:
+                 f.write(json.dumps(record) + "\n")
++        except PermissionError:
++            raise
+         except Exception as exc:
+             logger.warning("Failed writing resolved learning outcome", error=str(exc))
+ 
+@@ -578,9 +595,15 @@
+ class ReportingWorker(BaseLearningWorker):
+     """Compiles learning audit reports and persists telemetry to disk."""
+ 
+-    def __init__(self, interval_seconds: float = 120.0) -> None:
++    def __init__(self, interval_seconds: float = 120.0, reports_dir: Path | str | None = None) -> None:
+         super().__init__("reporting", interval_seconds)
+-        self.reports_dir = Path(getattr(settings, "LEARNING_REPORTS_DIR", "data/learning/reports"))
++        self.reports_dir = resolve_storage_path(
++            reports_dir,
++            current_module_path=Path(getattr(settings, "LEARNING_REPORTS_DIR", "data/learning/reports")),
++            repo_default_path=PROD_DATA_DIR / "learning" / "reports",
++            env_dir_resolver=lambda: (get_learning_dir() / "reports") if get_learning_dir() else None,
++        )
++        assert_isolated_storage_write(self.reports_dir)
+         self.reports_dir.mkdir(parents=True, exist_ok=True)
+         self.latest_report_file: str | None = None
+ 
+--- a/market_data/providers/quotex/config.py
++++ b/market_data/providers/quotex/config.py
+@@ -11,23 +11,34 @@
+ import os
+ from pydantic import BaseModel, Field
+ 
++from core.storage_paths import PROD_DATA_DIR, get_quotex_import_dir
++
++
++def _default_quotex_import_dir() -> str:
++    resolved_dir = get_quotex_import_dir()
++    return str(resolved_dir) if resolved_dir is not None else str(PROD_DATA_DIR / "universe" / "quotex")
++
+ 
+ class QuotexProviderConfig(BaseModel):
+     """Configuration schema for Quotex integration."""
+ 
+     enabled: bool = Field(default=False, description="Must remain False by default.")
+     data_mode: str = Field(default="IMPORT", description="'IMPORT' for compliant CSV/JSON import; direct is unsupported.")
+-    import_directory: str = Field(default="data/universe/quotex")
++    import_directory: str = Field(default_factory=_default_quotex_import_dir)
+     stale_threshold_seconds: float = Field(default=30.0, ge=5.0)
+     enforce_strict_quarantine: bool = Field(default=True, description="Enforces execution quarantine for all Quotex assets.")
+     api_endpoint: str | None = Field(default=None, description="Explicitly unsupported.")
++    official_api_documented: bool = Field(default=False, description="No official Quotex public REST/WS API exists.")
++    authorized_live_mode_available: bool = Field(default=False, description="Authorized live feed unavailable.")
+ 
+     @classmethod
+     def from_env(cls) -> QuotexProviderConfig:
+         """Load configuration from environment variables with safe defaults."""
+         enabled_raw = os.getenv("JARVIS_QUOTEX_ENABLED", "false").lower() in ("true", "1", "yes")
+         data_mode = os.getenv("JARVIS_QUOTEX_DATA_MODE", "IMPORT").upper()
+-        import_dir = os.getenv("JARVIS_QUOTEX_IMPORT_DIR", "data/universe/quotex")
++        env_dir = os.getenv("JARVIS_QUOTEX_IMPORT_DIR", "").strip()
++        resolved_dir = get_quotex_import_dir()
++        import_dir = env_dir or (str(resolved_dir) if resolved_dir is not None else str(PROD_DATA_DIR / "universe" / "quotex"))
+         stale_thresh = float(os.getenv("JARVIS_QUOTEX_STALE_THRESHOLD", "30.0"))
+ 
+         return cls(
+@@ -37,4 +48,6 @@
+             stale_threshold_seconds=stale_thresh,
+             enforce_strict_quarantine=True,
+             api_endpoint=None,
++            official_api_documented=False,
++            authorized_live_mode_available=False,
+         )
+--- a/market_data/providers/quotex/importer.py
++++ b/market_data/providers/quotex/importer.py
+@@ -19,6 +19,12 @@
+ from typing import Any
+ 
+ from core.logging import get_logger
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_quotex_import_dir,
++    resolve_storage_path,
++)
+ from market_data.providers.quotex.exceptions import QuotexInvalidResponseError, QuotexSymbolUnsupportedError
+ from market_data.providers.quotex.models import QuotexCandle, QuotexDataStatus
+ from market_data.providers.quotex.normalizer import QuotexNormalizer
+@@ -42,11 +48,17 @@
+     """Institutional parser and storage repository for user-exported Quotex data."""
+ 
+     def __init__(self, storage_dir: Path | str | None = None) -> None:
+-        env_dir = os.getenv("JARVIS_QUOTEX_IMPORT_DIR", "").strip()
+-        self.storage_dir = Path(storage_dir) if storage_dir else Path(env_dir or "data/universe/quotex")
++        self.storage_dir = resolve_storage_path(
++            storage_dir,
++            repo_default_path=PROD_DATA_DIR / "universe" / "quotex",
++            priority_env_file_vars=("JARVIS_QUOTEX_IMPORT_DIR",),
++            env_dir_resolver=get_quotex_import_dir,
++        )
++        assert_isolated_storage_write(self.storage_dir)
+         self.storage_dir.mkdir(parents=True, exist_ok=True)
+         self._candles_dir = self.storage_dir / "candles"
+         self._history_path = self.storage_dir / "import_history.jsonl"
++        self._prediction_history_path = self.storage_dir / "analysis_prediction_history.jsonl"
+         self._lock = threading.RLock()
+         # In-memory store: (canonical_symbol, timeframe) -> sorted list of QuotexCandle
+         self._store: dict[tuple[str, str], list[QuotexCandle]] = {}
+@@ -86,6 +98,7 @@
+                 logger.warning("Failed to load persisted Quotex candles", file=str(path), error=str(exc))
+ 
+     def _persist_series(self, canonical_symbol: str, timeframe: str, candles: list[QuotexCandle]) -> None:
++        assert_isolated_storage_write(self._candles_dir)
+         self._candles_dir.mkdir(parents=True, exist_ok=True)
+         target = self._candles_dir / self._candle_filename(canonical_symbol, timeframe)
+         tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+@@ -100,9 +113,57 @@
+         os.replace(tmp, target)
+ 
+     def _append_import_audit(self, record: dict[str, Any]) -> None:
++        assert_isolated_storage_write(self._history_path)
+         self.storage_dir.mkdir(parents=True, exist_ok=True)
+         with self._history_path.open("a", encoding="utf-8") as f:
+             f.write(json.dumps(record) + "\n")
++
++    def record_analysis_prediction(self, record: dict[str, Any]) -> dict[str, Any]:
++        """Persist read-only Quotex historical analysis/prediction record inside isolated store."""
++        assert_isolated_storage_write(self._prediction_history_path)
++        payload = dict(record)
++        payload.setdefault("prediction_id", f"qx_pred_{uuid.uuid4().hex[:12]}")
++        payload.setdefault("recorded_at_utc", datetime.now(UTC).isoformat())
++        payload.setdefault("provenance", "IMPORTED_HISTORICAL")
++        payload.setdefault("is_live_verified", False)
++        payload.setdefault("execution_prohibited", True)
++        with self._lock:
++            self.storage_dir.mkdir(parents=True, exist_ok=True)
++            with self._prediction_history_path.open("a", encoding="utf-8") as f:
++                f.write(json.dumps(payload, ensure_ascii=False) + "\n")
++                f.flush()
++                os.fsync(f.fileno())
++        return payload
++
++    def get_analysis_prediction_history(
++        self,
++        symbol: str | None = None,
++        limit: int = 50,
++    ) -> list[dict[str, Any]]:
++        """Read persisted read-only Quotex historical analysis/prediction records newest first."""
++        if not self._prediction_history_path.exists():
++            return []
++        canon_filter: str | None = None
++        if symbol:
++            try:
++                canon_filter = QuotexSymbolRegistry.resolve_symbol(symbol).canonical_symbol
++            except Exception:
++                canon_filter = symbol.strip().upper()
++        records: list[dict[str, Any]] = []
++        with self._lock:
++            for line in self._prediction_history_path.read_text(encoding="utf-8", errors="ignore").splitlines():
++                line = line.strip()
++                if not line:
++                    continue
++                try:
++                    rec = json.loads(line)
++                except json.JSONDecodeError:
++                    continue
++                if canon_filter and rec.get("canonical_symbol") != canon_filter:
++                    continue
++                records.append(rec)
++        records.reverse()
++        return records[: max(1, limit)]
+ 
+     def parse_csv_content(
+         self,
+--- a/market_data/providers/quotex/provider.py
++++ b/market_data/providers/quotex/provider.py
+@@ -88,6 +88,33 @@
+         """Quotex direct platform feed is unavailable (proxy substitution prohibited)."""
+         return False
+ 
++    def get_authorized_live_mode_status(self) -> dict[str, Any]:
++        """Report honest availability of official authorized Quotex live market-data access."""
++        return {
++            "provider": "Quotex",
++            "live_mode_status": "UNAVAILABLE",
++            "official_api_documented": False,
++            "authorized": False,
++            "api_endpoint": None,
++            "historical_import_mode": "ACTIVE",
++            "execution_prohibited": True,
++            "reason": (
++                "Quotex (qxbroker.com) provides no official documented public REST API, WebSocket API, "
++                "or developer API keys. Unofficial reverse-engineered protocols, browser automation, "
++                "scraping, and binary-options execution are prohibited; Historical CSV/JSON Import mode remains active."
++            ),
++        }
++
++    def record_analysis_prediction(self, record: dict[str, Any]) -> dict[str, Any]:
++        """Persist read-only historical Quotex analysis prediction record into importer store."""
++        return self.importer.record_analysis_prediction(record)
++
++    def get_analysis_prediction_history(
++        self, symbol: str | None = None, limit: int = 50
++    ) -> list[dict[str, Any]]:
++        """Retrieve persisted historical Quotex analysis prediction records newest first."""
++        return self.importer.get_analysis_prediction_history(symbol=symbol, limit=limit)
++
+     async def connect(self, allow_direct: bool = False) -> None:
+         """Connect adapter:
+         - If allow_direct is requested: fails closed with QUOTEX_UNSUPPORTED_API.
+--- a/models/registry.py
++++ b/models/registry.py
+@@ -11,6 +11,7 @@
+ from core.config import settings
+ from core.database import get_db_session
+ from core.logging import get_logger
++from core.storage_paths import assert_isolated_storage_write
+ from data.storage.models import ModelRegistryModel
+ from models.base import BasePredictorModel
+ from models.ml_classifier import LightGBMPredictor
+@@ -29,8 +30,14 @@
+         base_dir: str | Path | None = None,
+         session_factory: Any | None = None,
+     ) -> None:
+-        env_dir = os.environ.get("MODEL_STORAGE_DIR")
+-        default_dir = env_dir or getattr(settings, "MODEL_STORAGE_DIR", PROD_MODELS_DIR)
++        env_dir = os.environ.get("JARVIS_MODELS_DIR", "").strip() or os.environ.get("MODEL_STORAGE_DIR", "").strip()
++        cfg_dir = getattr(settings, "MODEL_STORAGE_DIR", PROD_MODELS_DIR)
++        if cfg_dir and Path(cfg_dir).resolve() != PROD_MODELS_DIR.resolve():
++            default_dir = Path(cfg_dir)
++        elif env_dir:
++            default_dir = Path(env_dir)
++        else:
++            default_dir = PROD_MODELS_DIR
+         self.base_dir = Path(base_dir) if base_dir else Path(default_dir)
+         self.base_dir.mkdir(parents=True, exist_ok=True)
+         self._session_factory = session_factory or get_db_session
+@@ -53,6 +60,7 @@
+             except Exception as exc:
+                 if isinstance(exc, PermissionError):
+                     raise
++        assert_isolated_storage_write(self.base_dir)
+ 
+         target_dir = self._get_model_dir(model.metadata.model_id, model.metadata.version)
+         model.save(target_dir)
+--- a/paper_trading/engine.py
++++ b/paper_trading/engine.py
+@@ -11,6 +11,7 @@
+ import threading
+ import uuid
+ from datetime import UTC, datetime, timedelta
++from pathlib import Path
+ from typing import Any
+ 
+ 
+@@ -19,9 +20,11 @@
+ from core.events import Candle
+ from core.instrument import AssetClass, MarketType
+ from core.logging import get_logger
++from core.storage_paths import paths_equal, resolve_replay_db_path
+ from core.symbol_resolver import SymbolResolver
+ from core.tokens import (
+     RiskApprovalToken,
++    TokenReplayCache,
+     assert_risk_token_policy_enforced,
+     is_quarantined_symbol,
+     verify_risk_token_for_order,
+@@ -56,8 +59,19 @@
+         max_daily_loss_pct: float | None = None,
+         ledger: PaperOrderLedger | None = None,
+         risk_engine: Any | None = None,
++        storage_dir: Path | str | None = None,
++        replay_db_path: Path | str | None = None,
++        replay_cache: TokenReplayCache | None = None,
+     ) -> None:
+         self.risk_engine = risk_engine
++        self.storage_dir: Path | None = Path(storage_dir) if storage_dir is not None else None
++        self.replay_cache: TokenReplayCache | None = replay_cache
++        if replay_db_path is not None:
++            self.replay_db_path: Path | None = Path(replay_db_path)
++        elif self.storage_dir is not None:
++            self.replay_db_path = self.storage_dir / "token_replay.db"
++        else:
++            self.replay_db_path = None
+         self.initial_cash: float = float(initial_cash)
+         start_usd = float(initial_cash_usd) if initial_cash_usd is not None else float(getattr(settings, "PAPER_STARTING_CAPITAL_USD", 100000.0))
+         self.initial_cash_by_currency: dict[str, float] = {
+@@ -116,7 +130,7 @@
+         self.pending_orders: dict[str, PaperOrder] = {}  # order_id -> pending limit/stop order
+ 
+         self._lock = threading.RLock()
+-        self._ledger = ledger or PaperOrderLedger.get_instance()
++        self._ledger = ledger or PaperOrderLedger.get_instance(storage_dir=self.storage_dir)
+         self.recover_state_from_ledger()
+ 
+     def recover_state_from_ledger(self) -> None:
+@@ -293,12 +307,51 @@
+         self._ledger.save_session_state(state)
+ 
+     @classmethod
+-    def get_instance(cls) -> PaperTradingEngine:
+-
++    def get_instance(
++        cls,
++        *,
++        storage_dir: Path | str | None = None,
++        ledger: PaperOrderLedger | None = None,
++        replay_db_path: Path | str | None = None,
++        replay_cache: TokenReplayCache | None = None,
++    ) -> PaperTradingEngine:
+         with cls._singleton_lock:
++            start_cap = getattr(settings, "PAPER_STARTING_CAPITAL", 100000.0)
++            desired_ledger = ledger or PaperOrderLedger.get_instance(storage_dir=storage_dir)
++            desired_replay = (
++                Path(replay_db_path)
++                if replay_db_path is not None
++                else (
++                    Path(storage_dir) / "token_replay.db"
++                    if storage_dir is not None
++                    else resolve_replay_db_path(
++                        None,
++                        settings_path=getattr(settings, "RISK_TOKEN_REPLAY_DB_PATH", None),
++                    )
++                )
++            )
++            if cls._instance is not None:
++                cur_replay = (
++                    cls._instance.replay_db_path
++                    if cls._instance.replay_db_path is not None
++                    else resolve_replay_db_path(
++                        None,
++                        settings_path=getattr(settings, "RISK_TOKEN_REPLAY_DB_PATH", None),
++                    )
++                )
++                if (
++                    not paths_equal(cls._instance._ledger.ledger_path, desired_ledger.ledger_path)
++                    or not paths_equal(cur_replay, desired_replay)
++                ):
++                    cls._instance = None
+             if cls._instance is None:
+-                start_cap = getattr(settings, "PAPER_STARTING_CAPITAL", 100000.0)
+-                cls._instance = cls(initial_cash=start_cap)
++                cls._instance = cls(
++                    initial_cash=start_cap,
++                    ledger=desired_ledger,
++                    storage_dir=storage_dir,
++                    replay_db_path=replay_db_path,
++                    replay_cache=replay_cache,
++                )
+             return cls._instance
+ 
+     @classmethod
+@@ -925,6 +978,8 @@
+                 order_type=type_enum.value,
+                 order_account_id="paper_portfolio_default",
+                 order_currency=order_curr,
++                replay_cache=self.replay_cache,
++                replay_db_path=self.replay_db_path,
+             )
+             if not valid:
+                 return False, self._make_rejected_order(order_id, canon_sym, side_enum, type_enum, quantity, code, msg, canon=canon_sym, exch=exchange), msg
+@@ -1054,11 +1109,13 @@
+                 return False, self._make_rejected_order(order_id, canon_sym, side_enum, type_enum, quantity, "INVALID_MARKET_DATA_TIMESTAMP", reject_reason, canon=canon_sym, exch=exchange), reject_reason
+ 
+             # Enforce live freshness during active trading sessions; when market is closed, allow synchronized closing prices for simulation
+-            if getattr(st, "is_stale", False) or (st.session_open and getattr(st, "data_age_seconds", 0.0) > 300.0):
++            if (st is not None and getattr(st, "is_stale", False)) or (
++                st is not None and st.session_open and getattr(st, "data_age_seconds", 0.0) > 300.0
++            ):
+                 reject_reason = f"Market data for {canon_sym} is STALE ({getattr(st, 'data_age_seconds', 0.0):.1f}s old). Orders blocked."
+                 return False, self._make_rejected_order(order_id, canon_sym, side_enum, type_enum, quantity, "STALE_DATA", reject_reason, canon=canon_sym, exch=exchange), f"Market data is STALE for {canon_sym}."
+ 
+-            if (st.feed_state in ("UNAVAILABLE", "ERROR", "DISCONNECTED")) or ref_price <= 0:
++            if (st is not None and st.feed_state in ("UNAVAILABLE", "ERROR", "DISCONNECTED")) or ref_price <= 0:
+                 reject_reason = "Market data feed is disconnected or unavailable."
+                 return False, self._make_rejected_order(order_id, canon_sym, side_enum, type_enum, quantity, "STALE_OR_UNAVAILABLE_DATA", reject_reason, canon=canon_sym, exch=exchange), reject_reason
+ 
+@@ -1899,6 +1956,8 @@
+             order_type=OrderType.MARKET.value,
+             order_account_id="paper_portfolio_default",
+             order_currency=order_curr,
++            replay_cache=self.replay_cache,
++            replay_db_path=self.replay_db_path,
+         )
+         if not valid:
+             rej_ord = self._make_rejected_order(order_id, canon_sym, side_enum, OrderType.MARKET, target_qty, code, msg, canon=canon_sym, exch=market_val)
+@@ -2159,6 +2218,8 @@
+                 order_quantity=order.quantity,
+                 order_price=current_market_price,
+                 consume=True,
++                replay_cache=self.replay_cache,
++                replay_db_path=self.replay_db_path,
+             )
+             if not valid:
+                 order.status = OrderStatus.REJECTED
+--- a/paper_trading/evaluator.py
++++ b/paper_trading/evaluator.py
+@@ -19,6 +19,8 @@
+ import numpy as np
+ import pandas as pd
+ from sklearn.metrics import accuracy_score, balanced_accuracy_score, confusion_matrix, log_loss
++
++from core.storage_paths import resolve_paper_dir
+ 
+ logger = logging.getLogger("paper_trading.evaluator")
+ 
+@@ -117,8 +119,11 @@
+ class PaperTradingEvaluator:
+     """Evaluates prospective paper-trading records in strict accordance with POL-GOV-2026-001."""
+ 
+-    def __init__(self, store_dir: Path | str = DEFAULT_PAPER_STORE_DIR):
+-        self.store_dir = Path(store_dir)
++    def __init__(self, store_dir: Path | str | None = None):
++        self.store_dir = resolve_paper_dir(
++            store_dir,
++            current_module_path=DEFAULT_PAPER_STORE_DIR,
++        )
+         self.predictions_file = self.store_dir / "paper_predictions.jsonl"
+         self.outcomes_file = self.store_dir / "paper_outcomes.jsonl"
+ 
+--- a/paper_trading/fsm.py
++++ b/paper_trading/fsm.py
+@@ -34,12 +34,18 @@
+ 
+ from core.config import settings
+ from core.logging import get_logger
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    resolve_paper_file,
++)
+ from paper_trading.engine import PaperTradingEngine
+ from risk.engine import RiskEngine
+ 
+ logger = get_logger(__name__)
+ 
+ DEFAULT_FSM_STATE_PATH = Path("data/paper_trading/fsm_state.json")
++_PROD_FSM_STATE_PATH = PROD_DATA_DIR / "paper_trading" / "fsm_state.json"
+ 
+ 
+ class AutonomousState(str, Enum):
+@@ -127,7 +133,11 @@
+         self._lock = threading.RLock()
+         self.engine = engine or PaperTradingEngine.get_instance()
+         self.risk_engine = risk_engine or RiskEngine.get_instance()
+-        self.persistence_path = persistence_path or DEFAULT_FSM_STATE_PATH
++        self.persistence_path = resolve_paper_file(
++            "fsm_state.json",
++            persistence_path,
++            current_module_path=DEFAULT_FSM_STATE_PATH,
++        )
+ 
+         self._state: AutonomousState = AutonomousState.STOPPED
+         self._state_reason: str = "System initialized in STOPPED state."
+@@ -497,6 +507,7 @@
+ 
+     def _persist_state(self) -> None:
+         """Persist FSM state to disk."""
++        assert_isolated_storage_write(self.persistence_path)
+         try:
+             self.persistence_path.parent.mkdir(parents=True, exist_ok=True)
+             payload = {
+@@ -509,6 +520,8 @@
+             with open(tmp_path, "w", encoding="utf-8") as f:
+                 json.dump(payload, f, indent=2)
+             tmp_path.replace(self.persistence_path)
++        except PermissionError:
++            raise
+         except Exception as exc:
+             logger.error("Failed to persist FSM state: %s", exc)
+ 
+--- a/paper_trading/ledger.py
++++ b/paper_trading/ledger.py
+@@ -17,6 +17,11 @@
+ from pathlib import Path
+ from typing import Any
+ 
++from core.storage_paths import (
++    assert_isolated_storage_write,
++    paths_equal,
++    resolve_paper_file,
++)
+ from paper_trading.models import OrderSide, OrderStatus, OrderType, PaperOrder, PaperPosition
+ 
+ logger = logging.getLogger("paper_trading.ledger")
+@@ -37,21 +42,46 @@
+ 
+     def __init__(
+         self,
+-        ledger_path: Path | str = DEFAULT_PAPER_LEDGER_PATH,
+-        positions_path: Path | str = DEFAULT_PAPER_POSITIONS_PATH,
+-        outcomes_path: Path | str = DEFAULT_PAPER_OUTCOMES_PATH,
++        ledger_path: Path | str | None = None,
++        positions_path: Path | str | None = None,
++        outcomes_path: Path | str | None = None,
+         risk_state_path: Path | str | None = None,
+         session_state_path: Path | str | None = None,
++        storage_dir: Path | str | None = None,
+         **kwargs: Any,
+     ) -> None:
+-        self.ledger_path = Path(ledger_path)
+-        self.positions_path = Path(positions_path)
+-        self.outcomes_path = Path(outcomes_path)
+-        self.risk_state_path = Path(risk_state_path or DEFAULT_PAPER_RISK_STATE_PATH)
+-        self.session_state_path = Path(session_state_path or DEFAULT_PAPER_SESSION_STATE_PATH)
++        self.ledger_path = resolve_paper_file(
++            "paper_order_ledger.jsonl",
++            ledger_path,
++            current_module_path=DEFAULT_PAPER_LEDGER_PATH,
++            storage_dir=storage_dir,
++        )
++        self.positions_path = resolve_paper_file(
++            "paper_positions.jsonl",
++            positions_path,
++            current_module_path=DEFAULT_PAPER_POSITIONS_PATH,
++            storage_dir=storage_dir,
++        )
++        self.outcomes_path = resolve_paper_file(
++            "paper_trade_outcomes.jsonl",
++            outcomes_path,
++            current_module_path=DEFAULT_PAPER_OUTCOMES_PATH,
++            storage_dir=storage_dir,
++        )
++        self.risk_state_path = resolve_paper_file(
++            "paper_risk_state.json",
++            risk_state_path,
++            current_module_path=DEFAULT_PAPER_RISK_STATE_PATH,
++            storage_dir=storage_dir,
++        )
++        self.session_state_path = resolve_paper_file(
++            "paper_session_state.json",
++            session_state_path,
++            current_module_path=DEFAULT_PAPER_SESSION_STATE_PATH,
++            storage_dir=storage_dir,
++        )
+         self._io_lock = threading.Lock()
+         self._known_order_ids: set[str] = set()
+-
+ 
+         self._ensure_storage_dir()
+         self._index_existing_records()
+@@ -59,7 +89,23 @@
+     @classmethod
+     def get_instance(cls, **kwargs: Any) -> PaperOrderLedger:
+         with cls._lock:
+-            if cls._instance is None:
++            storage_dir = kwargs.get("storage_dir")
++            desired_ledger = resolve_paper_file(
++                "paper_order_ledger.jsonl",
++                kwargs.get("ledger_path"),
++                current_module_path=DEFAULT_PAPER_LEDGER_PATH,
++                storage_dir=storage_dir,
++            )
++            desired_pos = resolve_paper_file(
++                "paper_positions.jsonl",
++                kwargs.get("positions_path"),
++                current_module_path=DEFAULT_PAPER_POSITIONS_PATH,
++                storage_dir=storage_dir,
++            )
++            if cls._instance is None or (
++                not paths_equal(cls._instance.ledger_path, desired_ledger)
++                or not paths_equal(cls._instance.positions_path, desired_pos)
++            ):
+                 cls._instance = cls(**kwargs)
+             return cls._instance
+ 
+@@ -69,7 +115,11 @@
+             cls._instance = None
+ 
+     def _ensure_storage_dir(self) -> None:
++        for target in (self.ledger_path, self.positions_path, self.outcomes_path):
++            assert_isolated_storage_write(target)
+         self.ledger_path.parent.mkdir(parents=True, exist_ok=True)
++        self.positions_path.parent.mkdir(parents=True, exist_ok=True)
++        self.outcomes_path.parent.mkdir(parents=True, exist_ok=True)
+         if not self.ledger_path.exists():
+             self.ledger_path.touch(exist_ok=True)
+         if not self.positions_path.exists():
+@@ -179,6 +229,7 @@
+             self._append_jsonl(self.positions_path, record)
+ 
+     def _append_jsonl(self, path: Path, data: dict[str, Any]) -> None:
++        assert_isolated_storage_write(path)
+         line = json.dumps(data, ensure_ascii=False)
+         with open(path, "a", encoding="utf-8") as f:
+             f.write(line + "\n")
+@@ -355,6 +406,7 @@
+ 
+     def save_risk_state(self, state: dict[str, Any]) -> None:
+         """Persist multi-currency risk and halt state to disk."""
++        assert_isolated_storage_write(self.risk_state_path)
+         with self._io_lock:
+             self.risk_state_path.parent.mkdir(parents=True, exist_ok=True)
+             temp_path = self.risk_state_path.with_suffix(".tmp")
+@@ -378,6 +430,7 @@
+ 
+     def save_session_state(self, state: dict[str, Any]) -> None:
+         """Persist session baseline and risk state to disk atomically."""
++        assert_isolated_storage_write(self.session_state_path)
+         with self._io_lock:
+             self.session_state_path.parent.mkdir(parents=True, exist_ok=True)
+             temp_path = self.session_state_path.with_suffix(".tmp")
+--- a/paper_trading/prediction_store.py
++++ b/paper_trading/prediction_store.py
+@@ -16,6 +16,8 @@
+ from datetime import UTC, datetime
+ from pathlib import Path
+ from typing import Any
++
++from core.storage_paths import resolve_paper_dir
+ 
+ logger = logging.getLogger("paper_trading.prediction_store")
+ 
+@@ -84,8 +86,11 @@
+ class PaperTradingPredictionStore:
+     """Append-only, crash-safe store for prospective paper-trading predictions and outcomes."""
+ 
+-    def __init__(self, store_dir: Path | str = DEFAULT_PAPER_STORE_DIR):
+-        self.store_dir = Path(store_dir)
++    def __init__(self, store_dir: Path | str | None = None):
++        self.store_dir = resolve_paper_dir(
++            store_dir,
++            current_module_path=DEFAULT_PAPER_STORE_DIR,
++        )
+         self.store_dir.mkdir(parents=True, exist_ok=True)
+         self.predictions_file = self.store_dir / "paper_predictions.jsonl"
+         self.outcomes_file = self.store_dir / "paper_outcomes.jsonl"
+--- a/paper_trading/reporting.py
++++ b/paper_trading/reporting.py
+@@ -12,6 +12,7 @@
+ from pathlib import Path
+ from typing import Any
+ 
++from core.storage_paths import assert_isolated_storage_write, resolve_paper_file
+ from paper_trading.engine import PaperTradingEngine
+ from paper_trading.models import OrderStatus, PaperOrder, PaperPosition
+ 
+@@ -21,8 +22,9 @@
+ class PaperTradingReporter:
+     """Computes comprehensive performance statistics for paper trading sessions."""
+ 
+-    def __init__(self, engine: PaperTradingEngine | None = None) -> None:
++    def __init__(self, engine: PaperTradingEngine | None = None, report_path: Path | str | None = None) -> None:
+         self.engine = engine or PaperTradingEngine.get_instance()
++        self.report_path = report_path
+ 
+     def generate_report(self) -> dict[str, Any]:
+         """Aggregate trade metrics, P&L, risk violations, and regime performance."""
+@@ -147,10 +149,19 @@
+         }
+ 
+         # Save to disk
++        target_report = resolve_paper_file(
++            "paper_performance_report.json",
++            self.report_path,
++            current_module_path=DEFAULT_REPORT_PATH,
++            storage_dir=getattr(self.engine, "storage_dir", None),
++        )
+         try:
+-            DEFAULT_REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
+-            with open(DEFAULT_REPORT_PATH, "w", encoding="utf-8") as f:
++            assert_isolated_storage_write(target_report)
++            target_report.parent.mkdir(parents=True, exist_ok=True)
++            with open(target_report, "w", encoding="utf-8") as f:
+                 json.dump(report, f, indent=2)
++        except PermissionError:
++            raise
+         except Exception as exc:
+             pass
+ 
+--- a/paper_trading/worker.py
++++ b/paper_trading/worker.py
+@@ -30,6 +30,12 @@
+ from core.config import settings
+ from core.events import Candle
+ from core.instrument import MarketType
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    get_universe_dir,
++    resolve_paper_dir,
++    resolve_storage_path,
++)
+ from core.symbol_resolver import SymbolResolver
+ from core.system_lock import ProcessFileLock
+ from data.ingestion.bse import BSEDataProvider
+@@ -135,7 +141,7 @@
+ 
+     def __init__(
+         self,
+-        store_dir: Path | str = DEFAULT_PAPER_STORE_DIR,
++        store_dir: Path | str | None = None,
+         instruments: list[str] | None = None,
+         allowlist: list[str] | None = None,
+         blocklist: list[str] | None = None,
+@@ -145,9 +151,12 @@
+         commission_rate: float = 0.000050,  # 0.50 bps external broker commission
+         financing_rate: float = 0.000020,   # 0.20 bps overnight financing / rollover
+         max_candle_age_hours: float | None = None,
+-        fx_cache_path: Path | str = "data/universe/fx_candles_cache.json",
++        fx_cache_path: Path | str | None = None,
+     ):
+-        self.store_dir = Path(store_dir)
++        self.store_dir = resolve_paper_dir(
++            store_dir,
++            current_module_path=DEFAULT_PAPER_STORE_DIR,
++        )
+ 
+         # Permanent governance enforcement: cannot be overridden by arguments or configuration
+         raw_allowlist = list(allowlist if allowlist is not None else ACTIVE_GOVERNANCE_ALLOWLIST)
+@@ -169,7 +178,12 @@
+         self.commission_rate = commission_rate
+         self.financing_rate = financing_rate
+         self.max_candle_age_seconds = (max_candle_age_hours * 3600.0) if max_candle_age_hours is not None else None
+-        self.fx_cache_path = Path(fx_cache_path)
++        self.fx_cache_path = resolve_storage_path(
++            fx_cache_path,
++            repo_default_path=PROD_DATA_DIR / "universe" / "fx_candles_cache.json",
++            env_dir_resolver=get_universe_dir,
++            filename="fx_candles_cache.json",
++        )
+ 
+         self.store = PaperTradingPredictionStore(store_dir=self.store_dir)
+         self.lock = ProcessFileLock(self.store_dir / ".paper_worker.lock")
+@@ -1135,7 +1149,7 @@
+             }
+ 
+     @classmethod
+-    def get_operational_status(cls, store_dir: Path | str = DEFAULT_PAPER_STORE_DIR) -> dict[str, Any]:
++    def get_operational_status(cls, store_dir: Path | str | None = None) -> dict[str, Any]:
+         """Provides full operational diagnostics without requiring a running worker instance in this process.
+ 
+         Guarantees:
+@@ -1144,7 +1158,10 @@
+         - Store counts (pending, resolved, deferred, expired, invalid) are calculated directly.
+         - Model and configuration hashes are verified.
+         """
+-        store_path = Path(store_dir)
++        store_path = resolve_paper_dir(
++            store_dir,
++            current_module_path=DEFAULT_PAPER_STORE_DIR,
++        )
+         lock_path = store_path / ".paper_worker.lock"
+         heartbeat_path = store_path / "worker_heartbeat.json"
+ 
+@@ -1254,8 +1271,9 @@
+         }
+ 
+     @classmethod
+-    def inspect_system_health(cls, store_dir: Path | str = DEFAULT_PAPER_STORE_DIR) -> dict[str, Any]:
++    def inspect_system_health(cls, store_dir: Path | str | None = None) -> dict[str, Any]:
+         """Provides comprehensive multi-market paper trading system health diagnostics and audit metrics."""
+         from paper_trading.health_report import generate_daily_health_report
+ 
+-        return generate_daily_health_report(store_dir=store_dir or DEFAULT_PAPER_STORE_DIR)
++        effective_dir = resolve_paper_dir(store_dir, current_module_path=DEFAULT_PAPER_STORE_DIR)
++        return generate_daily_health_report(store_dir=effective_dir)
+--- a/research/forex_research_pipeline.py
++++ b/research/forex_research_pipeline.py
+@@ -25,6 +25,12 @@
+ import numpy as np
+ import pandas as pd
+ 
++from core.storage_paths import (
++    PROD_DATA_DIR,
++    assert_isolated_storage_write,
++    get_research_dir,
++    resolve_storage_path,
++)
+ from data.contracts.forex_contract import (
+     APPROVED_FX_SYMBOLS,
+     PERMANENT_BLOCKLIST,
+@@ -98,8 +104,14 @@
+ class ResearchDatasetManager:
+     """Manages isolated research datasets outside production ledgers."""
+ 
+-    def __init__(self, base_dir: Path | str = RESEARCH_BASE_DIR):
+-        self.base_dir = Path(base_dir)
++    def __init__(self, base_dir: Path | str | None = None):
++        self.base_dir = resolve_storage_path(
++            base_dir,
++            current_module_path=RESEARCH_BASE_DIR,
++            repo_default_path=PROD_DATA_DIR / "research",
++            env_dir_resolver=get_research_dir,
++        )
++        assert_isolated_storage_write(self.base_dir)
+         self.datasets_dir = self.base_dir / "datasets"
+         self.models_dir = self.base_dir / "models"
+         self.audit_log = self.base_dir / "research_audit_ledger.jsonl"
+--- a/signals/scanner.py
++++ b/signals/scanner.py
+@@ -21,6 +21,7 @@
+ from core.events import DataSourceState, NormalizedQuoteEvent
+ from core.instrument import MarketType
+ from core.logging import get_logger
++from core.storage_paths import PROD_DATA_DIR, get_universe_dir, resolve_storage_path
+ from core.symbol_resolver import SymbolResolver
+ from core.universe import QuotexDiscoveryAdapter, UniverseService
+ from data.ingestion.nse import _get_http_client
+@@ -360,7 +361,18 @@
+         self, now: datetime, search_query: str | None = None
+     ) -> list[dict[str, Any]]:
+         """Fallback to authentic cached equity candles if exchange scan is offline or blocked."""
+-        cache_file = Path(__file__).resolve().parent.parent / "data" / "universe" / "equity_candles_cache.json"
++        cache_file = resolve_storage_path(
++            None,
++            repo_default_path=PROD_DATA_DIR / "universe" / "equity_candles_cache.json",
++            priority_env_file_vars=("JARVIS_EQUITY_CACHE_PATH",),
++            env_dir_resolver=get_universe_dir,
++            filename="equity_candles_cache.json",
++        )
++        if not cache_file.exists():
++            import os as _os
++            seed_env = _os.environ.get("JARVIS_EQUITY_CACHE_SEED", "").strip()
++            if seed_env and Path(seed_env).exists():
++                cache_file = Path(seed_env)
+         if not cache_file.exists():
+             return []
+         try:
+--- a/tests/conftest.py
++++ b/tests/conftest.py
+@@ -22,11 +22,18 @@
+ 
+ 
+ def pytest_configure(config):
+-    """Redirect session-level universe sync log path before test collection imports project modules."""
++    """Redirect session-level sandbox paths before test collection imports project modules."""
+     global _SESSION_SANDBOX_DIR
+     if _SESSION_SANDBOX_DIR is None:
+         _SESSION_SANDBOX_DIR = Path(tempfile.mkdtemp(prefix="jarvis_pytest_session_"))
+-        os.environ["JARVIS_UNIVERSE_SYNC_LOG_PATH"] = str(_SESSION_SANDBOX_DIR / "universe_sync_log.jsonl")
++        (_SESSION_SANDBOX_DIR / "data" / "universe" / "quotex").mkdir(parents=True, exist_ok=True)
++        os.environ["JARVIS_STORAGE_ROOT"] = str(_SESSION_SANDBOX_DIR)
++        os.environ["JARVIS_UNIVERSE_SYNC_LOG_PATH"] = str(_SESSION_SANDBOX_DIR / "data" / "universe" / "universe_sync_log.jsonl")
++        prod_eq_cache = Path(__file__).resolve().parent.parent / "data" / "universe" / "equity_candles_cache.json"
++        if prod_eq_cache.exists():
++            ro_cache = _SESSION_SANDBOX_DIR / "ro_equity_candles_cache.json"
++            shutil.copy2(prod_eq_cache, ro_cache)
++            os.environ["JARVIS_EQUITY_CACHE_SEED"] = str(ro_cache)
+ 
+ 
+ def pytest_unconfigure(config):
+@@ -52,6 +59,7 @@
+     import core.recovery.snapshot as c_snapshot
+     import core.universe as c_universe
+     import data.ingestion.forex as d_forex
++    import data.ingestion.nse as d_nse
+     import forex.learning.lifecycle as fx_lifecycle
+     import forex.market_data.cache as fx_cache
+     import forex.paper.account as fx_account
+@@ -110,6 +118,7 @@
+     iso_quotex_dir = iso_universe_dir / "quotex"
+     iso_quotex_dir.mkdir(parents=True, exist_ok=True)
+     iso_sync_log = iso_universe_dir / "universe_sync_log.jsonl"
++    iso_equity_cache = iso_universe_dir / "equity_candles_cache.json"
+     iso_fx_cache = iso_universe_dir / "fx_candles_cache.json"
+     iso_fx_cache_5m = iso_universe_dir / "fx_candles_5m_cache.json"
+     iso_fx_clean_daily = iso_universe_dir / "clean_fx_daily_reference_cache.json"
+@@ -174,6 +183,7 @@
+     monkeypatch.setattr(l_workers, "RESOLVED_OUTCOMES_FILE", iso_resolved_outcomes)
+ 
+     monkeypatch.setattr(c_universe, "SYNC_LOG_PATH", iso_sync_log)
++    monkeypatch.setattr(d_nse, "_EQUITY_CACHE_FILE", iso_equity_cache)
+     monkeypatch.setattr(d_forex, "DISK_CACHE_PATH", iso_fx_cache)
+     monkeypatch.setattr(d_forex, "DISK_CACHE_5M_PATH", iso_fx_cache_5m)
+ 
+@@ -214,8 +224,11 @@
+     monkeypatch.setattr(c_config.settings, "BRIDGE_REGISTRY_PATH", iso_bridge_registry)
+     monkeypatch.setattr(c_config.settings, "ENABLE_LOCAL_BRIDGE", False)
+     monkeypatch.setattr(c_config.settings, "BRIDGE_HOST", "127.0.0.1")
++    monkeypatch.setenv("JARVIS_STORAGE_ROOT", str(tmp_path / "test_sandbox_root"))
+     monkeypatch.setenv("MODEL_STORAGE_DIR", str(iso_models_dir))
+     monkeypatch.setenv("SNAPSHOT_DIR", str(iso_snapshots_dir))
++    monkeypatch.setenv("JARVIS_UNIVERSE_DIR", str(iso_universe_dir))
++    monkeypatch.setenv("JARVIS_EQUITY_CACHE_PATH", str(iso_equity_cache))
+     monkeypatch.setenv("JARVIS_QUOTEX_IMPORT_DIR", str(iso_quotex_dir))
+ 
+     # 4. Patch ModelRegistry, SnapshotManager, PaperOrderLedger, and PaperTrading defaults
+@@ -258,6 +271,30 @@
+         session_state_path=None,
+         **kwargs,
+     ):
++        storage_dir = kwargs.get("storage_dir")
++        use_storage_dir = False
++        if storage_dir is not None:
++            try:
++                sp = Path(storage_dir).resolve()
++                if sp != prod_paper_dir and prod_paper_dir not in sp.parents:
++                    use_storage_dir = True
++                else:
++                    kwargs["storage_dir"] = None
++            except Exception:
++                kwargs["storage_dir"] = None
++
++        if use_storage_dir:
++            orig_pt_ledger_init(
++                self,
++                ledger_path=_resolve_paper_file(ledger_path, None) if ledger_path is not None else None,
++                positions_path=_resolve_paper_file(positions_path, None) if positions_path is not None else None,
++                outcomes_path=_resolve_paper_file(outcomes_path, None) if outcomes_path is not None else None,
++                risk_state_path=_resolve_paper_file(risk_state_path, None) if risk_state_path is not None else None,
++                session_state_path=_resolve_paper_file(session_state_path, None) if session_state_path is not None else None,
++                **kwargs,
++            )
++            return
++
+         orig_pt_ledger_init(
+             self,
+             ledger_path=_resolve_paper_file(ledger_path, iso_paper_orders),
+@@ -305,6 +342,7 @@
+             else getattr(c_config.settings, "RISK_TOKEN_REPLAY_DB_PATH", None)
+         )
+         orig_token_cache_init(self, persistence_path=_resolve_paper_file(effective, iso_consumed_tokens))
++        self._used_default_path = persistence_path is None
+ 
+     monkeypatch.setattr(c_tokens.TokenReplayCache, "__init__", patched_token_cache_init)
+     monkeypatch.setattr(c_tokens.TokenReplayCache, "_instance", None)

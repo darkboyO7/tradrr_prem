@@ -1,0 +1,60 @@
+{
+  "persistence_discrepancy_audit": {
+    "misaligned_method_A": {
+      "source": "df.dropna(subset=['ret']).iloc[-173:]",
+      "accuracy_pct": 62.04,
+      "balanced_accuracy_pct": 62.43,
+      "net_return_reported_pct": -1.18,
+      "defect": "Indices 187..359 extracted as a contiguous block, shifting observations by 5 bars relative to Fold 1 (182..240) and incorporating embargo bars."
+    },
+    "properly_aligned_method_B": {
+      "source": "Exact fold slices: [182:240], [242:300], [302:359]",
+      "accuracy_pct": 38.34,
+      "balanced_accuracy_pct": 34.8,
+      "active_trades": 431,
+      "coverage_pct": 83.04,
+      "gross_win_rate_pct": 48.72,
+      "net_win_rate_realistic_pct": 47.1,
+      "net_return_baseline_pct": -5.71,
+      "net_return_realistic_pct": -7.72,
+      "net_return_adverse_pct": -13.49,
+      "max_drawdown_pct": 10.67
+    }
+  },
+  "strategies_summary": {
+    "lgbm_candidate": {
+      "accuracy_pct": 28.32,
+      "balanced_accuracy_pct": 33.42,
+      "brier_score": 0.6389,
+      "log_loss": 1.0542,
+      "ece_pct": 1.1,
+      "active_trades": 220,
+      "coverage_pct": 42.39,
+      "gross_win_rate_pct": 52.73,
+      "net_win_rate_realistic_pct": 51.36,
+      "net_return_baseline_pct": 1.64,
+      "net_return_realistic_pct": 0.53,
+      "net_return_adverse_pct": -2.73,
+      "max_drawdown_realistic_pct": 3.31
+    },
+    "class_prior": {
+      "brier_score": 0.6238,
+      "log_loss": 1.0295,
+      "net_return_pct": 0.0,
+      "max_drawdown_pct": 0.0
+    },
+    "majority_class": {
+      "accuracy_pct": 42.58,
+      "balanced_accuracy_pct": 33.33,
+      "net_return_daily_rebalanced_pct": -12.22,
+      "max_drawdown_pct": 12.57,
+      "passive_buy_and_hold_net_ret_pct": -5.21
+    },
+    "no_trade_hurdle": {
+      "accuracy_pct": 17.15,
+      "balanced_accuracy_pct": 33.33,
+      "net_return_pct": 0.0,
+      "max_drawdown_pct": 0.0
+    }
+  }
+}

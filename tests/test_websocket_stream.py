@@ -73,7 +73,10 @@ async def test_connection_manager_dead_socket_pruning():
 def test_fastapi_websocket_stream_lifecycle():
     """Verify client interaction with /ws/stream endpoint over TestClient."""
     client = TestClient(app)
-    with client.websocket_connect("/ws/stream") as websocket:
+    tkt_resp = client.post("/ws/ticket", headers={"X-API-Key": "jarvis-default-admin-key"})
+    assert tkt_resp.status_code == 200
+    ticket = tkt_resp.json()["ticket"]
+    with client.websocket_connect(f"/ws/stream?ticket={ticket}") as websocket:
         # 1. Ping / Pong
         websocket.send_text(json.dumps({"action": "ping"}))
         resp1 = json.loads(websocket.receive_text())

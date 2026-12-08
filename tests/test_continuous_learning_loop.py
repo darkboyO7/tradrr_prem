@@ -506,8 +506,17 @@ def test_10_production_inference_uses_promoted_champion(temp_learning_env):
         }
     )
     cand.fit(seed_X, np.array([2, 0, 1, 0]))
+    cand.metadata.is_production_ready = False
     ctrl.registry.save_model(cand)
     ctrl.active_champion_id = cand.metadata.model_id
+    ctrl.active_champion_model = cand
+
+    # Fail-closed gate rejects candidates not marked production-ready
+    assert ctrl.get_active_champion_model() is None
+
+    # Mark promoted test candidate production-ready inside isolated test registry
+    cand.metadata.is_production_ready = True
+    ctrl.registry.save_model(cand)
     ctrl.active_champion_model = cand
 
     # Verify controller serves this champion

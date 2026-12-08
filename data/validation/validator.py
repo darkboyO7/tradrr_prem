@@ -15,6 +15,13 @@ from core.events import (
     NormalizedTradeEvent,
     RawMarketEvent,
 )
+from core.exceptions import (
+    DataIntegrityError,
+    InvalidPriceError,
+    InvalidQuantityError,
+    InvalidTimestampError,
+    OHLCIntegrityError,
+)
 from core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -294,3 +301,173 @@ class DataValidator:
             self._record_anomaly(a)
 
         return is_valid, anomalies
+
+    def assert_candle_integrity(self, candle: Candle) -> None:
+        """Fail-closed assertion for candle bar validity.
+
+        Raises a domain exception if the candle fails validation.
+        """
+        is_valid, anomalies = self.validate_candle(candle)
+        if not is_valid:
+            for a in anomalies:
+                if a.check_name == "invalid_candle_price":
+                    raise InvalidPriceError(a.description, details=a.metrics)
+                if a.check_name in ("ohlc_high_less_than_low", "ohlc_high_violation", "ohlc_low_violation"):
+                    raise OHLCIntegrityError(a.description, details=a.metrics)
+            # Default fallback for other critical/error anomalies (e.g. negative volume)
+            desc = anomalies[0].description if anomalies else "Candle failed integrity validation"
+            raise DataIntegrityError(desc, details=anomalies[0].metrics if anomalies else {})
+
+    def assert_trade_integrity(self, trade: NormalizedTradeEvent) -> None:
+        """Fail-closed assertion for normalized trade event validity.
+
+        Raises a domain exception if the trade fails validation.
+        """
+        is_valid, anomalies = self.validate_trade(trade)
+        if not is_valid:
+            for a in anomalies:
+                if a.check_name == "invalid_price":
+                    raise InvalidPriceError(a.description, details=a.metrics)
+                if a.check_name == "invalid_size":
+                    raise InvalidQuantityError(a.description, details=a.metrics)
+                if a.check_name == "future_timestamp":
+                    raise InvalidTimestampError(a.description, details=a.metrics)
+            desc = anomalies[0].description if anomalies else "Trade failed integrity validation"
+            raise DataIntegrityError(desc, details=anomalies[0].metrics if anomalies else {})
+
+    def validate_candle_series(
+        self,
+        candles: list[Candle],
+        expected_timeframe: str | None = None,
+    ) -> tuple[bool, list[DataQualityAnomaly]]:
+        """Validate sequence integrity across an OHLCV candle series.
+
+        Checks:
+        - Non-empty sequence.
+        - Validity of each individual candle (OHLC bounds, non-negative volume, positive finite prices).
+        - Strictly monotonically increasing timestamps (no duplicate timestamps, no chronological inversions).
+        - Timeframe interval consistency if expected_timeframe is provided.
+        - Interval underflow detection.
+        """
+        anomalies: list[DataQualityAnomaly] = []
+        if not candles:
+            return True, anomalies
+
+        is_valid = True
+        tf_seconds_map = {
+            "1m": 60.0,
+            "3m": 180.0,
+            "5m": 300.0,
+            "15m": 900.0,
+            "30m": 1800.0,
+            "1h": 3600.0,
+            "2h": 7200.0,
+            "4h": 14400.0,
+            "6h": 21600.0,
+            "8h": 28800.0,
+            "12h": 43200.0,
+            "1d": 86400.0,
+            "1w": 604800.0,
+        }
+        prev_candle: Candle | None = None
+
+        for idx, candle in enumerate(candles):
+            # 1. Bar-level validation
+            bar_valid, bar_anomalies = self.validate_candle(candle)
+            if not bar_valid:
+                is_valid = False
+                anomalies.extend(bar_anomalies)
+
+            # 2. Timeframe match
+            if expected_timeframe and candle.timeframe != expected_timeframe:
+                anomalies.append(
+                    DataQualityAnomaly(
+                        provider=getattr(candle, "source_provider", "unknown") or "candle_engine",
+                        symbol=candle.symbol,
+                        check_name="timeframe_mismatch",
+                        severity=DataQualitySeverity.ERROR,
+                        description=(
+                            f"Candle at index {idx} has timeframe '{candle.timeframe}', expected '{expected_timeframe}'"
+                        ),
+                        metrics={"index": idx, "candle_tf": candle.timeframe, "expected_tf": expected_timeframe},
+                    )
+                )
+                is_valid = False
+
+            # 3. Sequence order and duplicates
+            if prev_candle is not None:
+                if candle.timestamp < prev_candle.timestamp:
+                    anomalies.append(
+                        DataQualityAnomaly(
+                            provider=getattr(candle, "source_provider", "unknown") or "candle_engine",
+                            symbol=candle.symbol,
+                            check_name="chronological_inversion",
+                            severity=DataQualitySeverity.CRITICAL,
+                            description=(
+                                f"Chronological inversion at index {idx}: candle timestamp "
+                                f"{candle.timestamp.isoformat()} precedes previous timestamp {prev_candle.timestamp.isoformat()}"
+                            ),
+                            metrics={
+                                "index": idx,
+                                "previous_timestamp": prev_candle.timestamp.isoformat(),
+                                "current_timestamp": candle.timestamp.isoformat(),
+                            },
+                        )
+                    )
+                    is_valid = False
+
+                elif candle.timestamp == prev_candle.timestamp:
+                    anomalies.append(
+                        DataQualityAnomaly(
+                            provider=getattr(candle, "source_provider", "unknown") or "candle_engine",
+                            symbol=candle.symbol,
+                            check_name="duplicate_candle_timestamp",
+                            severity=DataQualitySeverity.CRITICAL,
+                            description=f"Duplicate candle timestamp {candle.timestamp.isoformat()} at index {idx}",
+                            metrics={"index": idx, "timestamp": candle.timestamp.isoformat()},
+                        )
+                    )
+                    is_valid = False
+
+                else:
+                    delta_s = (candle.timestamp - prev_candle.timestamp).total_seconds()
+                    tf_key = expected_timeframe or candle.timeframe
+                    expected_sec = tf_seconds_map.get(tf_key)
+                    if expected_sec is not None:
+                        min_delta = expected_sec * 0.8 if tf_key != "1d" else 20.0 * 3600.0
+                        if delta_s < min_delta:
+                            anomalies.append(
+                                DataQualityAnomaly(
+                                    provider=getattr(candle, "source_provider", "unknown") or "candle_engine",
+                                    symbol=candle.symbol,
+                                    check_name="interval_underflow",
+                                    severity=DataQualitySeverity.ERROR,
+                                    description=(
+                                        f"Interval underflow at index {idx}: delta {delta_s:.1f}s is less than minimum expected {min_delta:.1f}s"
+                                    ),
+                                    metrics={"index": idx, "delta_s": delta_s, "min_delta": min_delta},
+                                )
+                            )
+                            is_valid = False
+
+            prev_candle = candle
+
+        return is_valid, anomalies
+
+    def assert_candle_series_integrity(
+        self,
+        candles: list[Candle],
+        expected_timeframe: str | None = None,
+    ) -> None:
+        """Fail-closed assertion for candle series sequence validity."""
+        is_valid, anomalies = self.validate_candle_series(candles, expected_timeframe=expected_timeframe)
+        if not is_valid:
+            for a in anomalies:
+                if a.check_name in ("chronological_inversion", "duplicate_candle_timestamp"):
+                    raise InvalidTimestampError(a.description, details=a.metrics)
+                if a.check_name == "invalid_candle_price":
+                    raise InvalidPriceError(a.description, details=a.metrics)
+                if a.check_name in ("ohlc_high_less_than_low", "ohlc_high_violation", "ohlc_low_violation"):
+                    raise OHLCIntegrityError(a.description, details=a.metrics)
+            desc = anomalies[0].description if anomalies else "Candle series failed integrity validation"
+            raise DataIntegrityError(desc, details=anomalies[0].metrics if anomalies else {})

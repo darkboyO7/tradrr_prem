@@ -1,5 +1,16 @@
 """Trading Intelligence Platform - Feature Engineering Package."""
 
+from features.contracts import (
+    BaseFeatureGroup,
+    CompositeFeatureVector,
+    MarketStructureFeatureGroup,
+    MicrostructureFeatureGroup,
+    MomentumFeatureGroup,
+    PriceFeatureGroup,
+    TrendFeatureGroup,
+    VolatilityFeatureGroup,
+    VolumeFeatureGroup,
+)
 from features.incremental import IncrementalFeatureCalculator
 from features.momentum import compute_momentum_features, compute_rsi, compute_stochastic
 from features.pipeline import FEATURE_ENGINE_VERSION, FeaturePipeline
@@ -18,6 +29,15 @@ __all__ = [
     "FEATURE_ENGINE_VERSION",
     "FeaturePipeline",
     "IncrementalFeatureCalculator",
+    "BaseFeatureGroup",
+    "PriceFeatureGroup",
+    "TrendFeatureGroup",
+    "MomentumFeatureGroup",
+    "VolatilityFeatureGroup",
+    "VolumeFeatureGroup",
+    "MarketStructureFeatureGroup",
+    "MicrostructureFeatureGroup",
+    "CompositeFeatureVector",
     "compute_price_features",
     "compute_trend_features",
     "compute_adx",

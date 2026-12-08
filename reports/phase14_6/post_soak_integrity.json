@@ -1,0 +1,25 @@
+{
+  "verified_at_utc": "2026-12-08T13:52:37.047529+00:00",
+  "prod_counts": {
+    "data": 138,
+    "models_store": 101,
+    "logs": 23
+  },
+  "total_protected_files": 262,
+  "prod_diffs_vs_pre_attempt2_baseline": [],
+  "safety_flags": {
+    "ENABLE_AUTONOMOUS_PAPER_TRADING": false,
+    "ENABLE_LIVE_TRADING": false,
+    "ENABLE_SIMULATED_EXECUTION": true
+  },
+  "quotex_live_mode_status": {
+    "provider": "Quotex",
+    "live_mode_status": "UNAVAILABLE",
+    "official_api_documented": false,
+    "authorized": false,
+    "api_endpoint": null,
+    "historical_import_mode": "ACTIVE",
+    "execution_prohibited": true,
+    "reason": "Quotex (qxbroker.com) provides no official documented public REST API, WebSocket API, or developer API keys. Unofficial reverse-engineered protocols, browser automation, scraping, and binary-options execution are prohibited; Historical CSV/JSON Import mode remains active."
+  }
+}

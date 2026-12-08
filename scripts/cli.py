@@ -59,18 +59,24 @@ def main(args: list[str] | None = None) -> int:
     p_ingest = subparsers.add_parser("ingest", help="Start live market data ingestion pipeline")
     p_ingest.add_argument("--provider", choices=["coinbase", "binance"], default="coinbase", help="Market data venue")
     p_ingest.add_argument("--symbols", type=str, default="BTC-USD,ETH-USD", help="Comma-separated symbols")
+    p_ingest.add_argument("--enable-live-ingestion", action="store_true", help="Explicitly allow live market-data ingestion")
 
     # 3. Paper Trading Command
-    p_paper = subparsers.add_parser("paper", help="Run live paper trading and simulated execution")
+    p_paper = subparsers.add_parser("paper", help="Run opt-in paper trading with supplied historical data")
     p_paper.add_argument("--symbol", type=str, default="BTC-USD", help="Ticker symbol")
     p_paper.add_argument("--candles", type=int, default=100, help="Number of simulated candles")
     p_paper.add_argument("--delay", type=float, default=0.0, help="Delay between ticks (seconds)")
+    p_paper.add_argument("--data-csv", type=str, help="User-supplied chronological OHLCV CSV")
+    p_paper.add_argument("--enable-paper-trading", action="store_true", help="Explicitly allow a simulated order run")
+    p_paper.add_argument("--timeframe", type=str, default="1m", help="Timeframe represented by the supplied CSV")
 
     # 4. Backtest Command
     p_backtest = subparsers.add_parser("backtest", help="Run event-driven walk-forward backtest")
     p_backtest.add_argument("--symbol", type=str, default="BTC-USD", help="Ticker symbol")
     p_backtest.add_argument("--candles", type=int, default=150, help="Historical candle count")
     p_backtest.add_argument("--initial-capital", type=float, default=100000.0, help="Starting balance ($)")
+    p_backtest.add_argument("--timeframe", type=str, default="1h", help="Candle timeframe")
+    p_backtest.add_argument("--data-csv", type=str, help="User-supplied chronological OHLCV CSV; otherwise use existing local Parquet history")
 
     # 5. Model Governance Command
     p_govern = subparsers.add_parser("govern", help="Run strict out-of-sample model governance audit")
@@ -82,6 +88,8 @@ def main(args: list[str] | None = None) -> int:
     p_learn.add_argument("--symbol", type=str, default="BTC-USD", help="Ticker symbol")
     p_learn.add_argument("--candles", type=int, default=150, help="Training + OOS candle size")
     p_learn.add_argument("--force", action="store_true", help="Force retraining cycle")
+    p_learn.add_argument("--enable-learning", action="store_true", help="Explicitly allow a learning cycle")
+    p_learn.add_argument("--data-csv", type=str, help="User-supplied chronological OHLCV CSV")
 
     # 7. Serve Command
     p_serve = subparsers.add_parser("serve", help="Start FastAPI REST, Prometheus & Web Dashboard server")
@@ -97,13 +105,38 @@ def main(args: list[str] | None = None) -> int:
         return asyncio.run(run_status_command())
 
     elif parsed.command == "paper":
+        if not parsed.enable_paper_trading:
+            print("Paper trading is disabled. Pass --enable-paper-trading and --data-csv to opt in.")
+            return 2
+        if not parsed.data_csv:
+            print("Paper trading requires --data-csv with authentic chronological OHLCV data.")
+            return 2
+        if parsed.candles < 61:
+            print("Paper trading requires at least 61 candles for feature warm-up.")
+            return 2
         from scripts.run_paper_trader import run_paper_trader
-        asyncio.run(run_paper_trader(symbol=parsed.symbol, num_candles=parsed.candles, delay_s=parsed.delay))
+        asyncio.run(run_paper_trader(
+            symbol=parsed.symbol,
+            num_candles=parsed.candles,
+            delay_s=parsed.delay,
+            enable_paper_trading=parsed.enable_paper_trading,
+            data_csv=parsed.data_csv,
+            timeframe=parsed.timeframe,
+        ))
         return 0
 
     elif parsed.command == "backtest":
         from scripts.run_backtest import run_backtest_cli
-        run_backtest_cli(symbol=parsed.symbol, candles_count=parsed.candles, initial_capital=parsed.initial_capital)
+        try:
+            run_backtest_cli(
+                symbol=parsed.symbol,
+                candles_count=parsed.candles,
+                initial_capital=parsed.initial_capital,
+                timeframe=parsed.timeframe,
+                data_csv=parsed.data_csv,
+            )
+        except (FileNotFoundError, ValueError, OSError) as exc:
+            parser.error(str(exc))
         return 0
 
     elif parsed.command == "govern":
@@ -112,15 +145,25 @@ def main(args: list[str] | None = None) -> int:
         return 0
 
     elif parsed.command == "learn":
+        if not parsed.enable_learning:
+            print("Continuous learning is disabled. Pass --enable-learning and --data-csv to opt in.")
+            return 2
+        if not parsed.data_csv:
+            print("Learning requires --data-csv with authentic chronological OHLCV data.")
+            return 2
+        if parsed.candles < 100:
+            print("Learning requires at least 100 requested candles for chronological evaluation.")
+            return 2
+
         from learning.loop import ContinuousLearningCoordinator
         from models.ml_classifier import LightGBMPredictor
-        from scripts.run_continuous_learning import generate_market_data
+        from scripts.run_continuous_learning import load_historical_market_data
 
-        df = generate_market_data(count=parsed.candles)
+        df = load_historical_market_data(parsed.data_csv).tail(parsed.candles).reset_index(drop=True)
         coordinator = ContinuousLearningCoordinator()
         initial_prod = LightGBMPredictor(model_id="prod_baseline_v1", version="v1.0.0", n_estimators=30)
         coordinator.set_production_model(initial_prod)
-        res = coordinator.execute_governance_cycle(historical_candles_df=df, force_retrain=parsed.force or True)
+        res = coordinator.execute_governance_cycle(historical_candles_df=df, force_retrain=parsed.force)
         print(f"Autonomous Learning Verdict: Promoted={res.promoted_to_production}, Triggered={res.triggered}")
         return 0
 
@@ -131,8 +174,11 @@ def main(args: list[str] | None = None) -> int:
         return 0
 
     elif parsed.command == "ingest":
+        if not parsed.enable_live_ingestion:
+            print("Live ingestion is disabled. Pass --enable-live-ingestion to opt in.")
+            return 2
         from scripts.run_live_ingestion import main as run_ingest
-        asyncio.run(run_ingest())
+        asyncio.run(run_ingest(enable_live_ingestion=True))
         return 0
 
     return 0

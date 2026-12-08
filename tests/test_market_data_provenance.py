@@ -261,5 +261,5 @@ def test_stale_data_fails_data_quality_gate() -> None:
                 assert dq["source_state"] == DataSourceState.STALE.value
                 assert dq["passed"] is False
                 assert dq["timestamp_current"] is False
-                assert res["status"] == "DATA_QUALITY_FAILURE"
+                assert res["status"] in ("DATA_STALE", "DATA_QUALITY_FAILURE")
                 assert res["decision"].action == SignalAction.NO_TRADE

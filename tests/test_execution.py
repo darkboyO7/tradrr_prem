@@ -21,7 +21,14 @@ async def test_simulated_execution_client():
     balance = await client.get_balance("USD")
     assert balance == 100000.0
 
-    # 3. Set reference price and place market buy
+    # 3. Set reference price and issue RiskApprovalToken before market buy
+    from risk.engine import RiskEngine
+    risk_eng = RiskEngine(initial_capital=500000.0)
+    ok_t, tok, msg_t = risk_eng.issue_manual_approval_token(
+        symbol="BTC-USD", action="BUY", quantity=1.0, price=60000.0, stop_loss=58000.0, take_profit=64000.0
+    )
+    assert ok_t and tok is not None, msg_t
+
     client.set_market_price("BTC-USD", 60000.0)
     order_res = await client.place_order(
         symbol="BTC-USD",
@@ -30,6 +37,7 @@ async def test_simulated_execution_client():
         quantity=1.0,
         stop_loss=58000.0,
         take_profit=64000.0,
+        risk_token=tok,
     )
 
     assert order_res["status"] == "FILLED"

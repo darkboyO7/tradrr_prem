@@ -12,8 +12,8 @@ Demonstrates end-to-end execution of the complete trading architecture:
 
 import argparse
 import asyncio
+from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from analysis.regime import MarketRegimeDetector
@@ -34,39 +34,43 @@ from signals.technical import TechnicalSignalGenerator
 logger = get_logger("paper_runner")
 
 
-def generate_synthetic_candles(symbol: str, count: int = 100, base_price: float = 65000.0) -> list[Candle]:
-    """Generate realistic synthetic OHLCV candles with micro-trends for simulation."""
-    candles = []
-    current_price = base_price
-    t = pd.Timestamp.now(tz="UTC") - pd.Timedelta(minutes=count)
+async def run_paper_trader(
+    symbol: str,
+    num_candles: int,
+    delay_s: float,
+    enable_paper_trading: bool = False,
+    data_csv: str | Path | None = None,
+    timeframe: str = "1m",
+) -> None:
+    """Run a supplied-data paper simulation only after explicit opt-in."""
+    if not enable_paper_trading:
+        print("Paper trading is disabled. Pass --enable-paper-trading and --data-csv to opt in.")
+        return
+    if data_csv is None:
+        raise ValueError("--data-csv is required when paper trading is enabled.")
+    if num_candles < 61:
+        raise ValueError("At least 61 OHLCV candles are required for the feature warm-up.")
 
-    for i in range(count):
-        drift = 0.0003 * np.sin(i / 10.0)
-        ret = np.random.normal(loc=drift, scale=0.004)
-        open_p = current_price
-        close_p = open_p * (1.0 + ret)
-        high_p = max(open_p, close_p) * (1.0 + abs(np.random.normal(0, 0.002)))
-        low_p = min(open_p, close_p) * (1.0 - abs(np.random.normal(0, 0.002)))
-        vol = float(np.random.uniform(10.0, 50.0))
+    from backtesting.engine import BacktestEngine
+    from data.candle.resampler import parse_timeframe_to_minutes
 
-        c = Candle(
+    parse_timeframe_to_minutes(timeframe)
+    historical = pd.read_csv(data_csv)
+    historical.columns = [str(column).strip().lower() for column in historical.columns]
+    candle_frame = BacktestEngine._validated_candles(historical, minimum_rows=61).tail(num_candles)
+    candle_stream = [
+        Candle(
             symbol=symbol,
-            timeframe="1m",
-            timestamp=(t + pd.Timedelta(minutes=i)).to_pydatetime(),
-            open=round(open_p, 2),
-            high=round(high_p, 2),
-            low=round(low_p, 2),
-            close=round(close_p, 2),
-            volume=round(vol, 4),
+            timeframe=timeframe,
+            timestamp=row.timestamp.to_pydatetime(),
+            open=float(row.open),
+            high=float(row.high),
+            low=float(row.low),
+            close=float(row.close),
+            volume=float(row.volume),
         )
-        candles.append(c)
-        current_price = close_p
-
-    return candles
-
-
-async def run_paper_trader(symbol: str, num_candles: int, delay_s: float) -> None:
-    """Run paper trading loop processing streamed candles."""
+        for row in candle_frame.itertuples(index=False)
+    ]
     logger.info("Initializing Paper Trader with Full Architecture Stack...")
 
     # 1. Initialize Database
@@ -88,8 +92,7 @@ async def run_paper_trader(symbol: str, num_candles: int, delay_s: float) -> Non
     await exec_client.connect()
     reconciler = PositionReconciler()
 
-    logger.info("Generating candle sequence...", symbol=symbol, count=num_candles)
-    candle_stream = generate_synthetic_candles(symbol=symbol, count=num_candles)
+    logger.info("Using validated user-supplied candle sequence...", symbol=symbol, count=len(candle_stream))
 
     # Historical buffer for feature engine
     candle_history: list[Candle] = candle_stream[:60]
@@ -210,10 +213,20 @@ def main() -> None:
     parser.add_argument("--symbol", type=str, default="BTC-USD", help="Ticker symbol to trade")
     parser.add_argument("--candles", type=int, default=120, help="Number of simulated candles")
     parser.add_argument("--delay", type=float, default=0.0, help="Artificial delay per step in seconds")
+    parser.add_argument("--data-csv", type=Path, help="User-supplied chronological OHLCV CSV")
+    parser.add_argument("--enable-paper-trading", action="store_true", help="Explicitly allow a simulated order run")
+    parser.add_argument("--timeframe", type=str, default="1m", help="Timeframe represented by the supplied CSV")
     args = parser.parse_args()
 
     setup_logging(level="INFO")
-    asyncio.run(run_paper_trader(symbol=args.symbol, num_candles=args.candles, delay_s=args.delay))
+    asyncio.run(run_paper_trader(
+        symbol=args.symbol,
+        num_candles=args.candles,
+        delay_s=args.delay,
+        enable_paper_trading=args.enable_paper_trading,
+        data_csv=args.data_csv,
+        timeframe=args.timeframe,
+    ))
 
 
 if __name__ == "__main__":

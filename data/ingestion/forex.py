@@ -11,9 +11,15 @@ from pathlib import Path as _Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from core.events import Candle, ProviderState, RawMarketEvent
+from core.events import Candle, DataSourceState, ProviderState, RawMarketEvent
 from core.instrument import MarketType
 from core.logging import get_logger
+from core.storage_paths import (
+    PROD_DATA_DIR,
+    assert_isolated_storage_write,
+    get_universe_dir,
+    resolve_storage_path,
+)
 from core.symbol_resolver import SymbolResolver
 from data.ingestion.base import MarketDataProvider
 from data.ingestion.nse import _get_http_client
@@ -262,72 +268,19 @@ class ForexDataProvider(MarketDataProvider):
         self.touch_event()
 
     def fetch_live_quote_sync(self, symbol: str, timeout: float = 5.0) -> RawMarketEvent | None:
-        """Fetch real-time Forex bid/ask quote from TradingView Forex Scanner or Kraken FX feed."""
+        """Fetch real-time Forex bid/ask quote prioritizing direct Kraken FX feed or TradingView Scanner."""
         resolved = SymbolResolver.resolve(symbol)
+        raw_sym = resolved.symbol if resolved else symbol
         clean_sym = (
-            resolved.symbol
-            if resolved
-            else symbol.replace("FX:", "").replace("/", "").replace("-", "").strip().upper()
+            raw_sym.replace("FX:", "").replace("/", "").replace("-", "").strip().upper()
         )
         client = _get_http_client()
+        now_dt = datetime.now(UTC)
 
-        # 1. Primary: TradingView Institutional Forex Scanner (supports all 28+ FX pairs with <300ms latency)
-        try:
-            resp = client.post(
-                "https://scanner.tradingview.com/forex/scan",
-                json={
-                    "symbols": {"tickers": [f"FX_IDC:{clean_sym}", f"FX:{clean_sym}"]},
-                    "columns": ["close", "open", "high", "low", "volume", "ATR"],
-                },
-                timeout=min(timeout, 4.0),
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                rows = data.get("data", [])
-                if rows and rows[0].get("d"):
-                    d = rows[0]["d"]
-                    price = float(d[0]) if d[0] is not None else 0.0
-                    if price > 0:
-                        half_spread = 0.00008 if price < 20.0 else 0.008
-                        prec = 3 if clean_sym.endswith("JPY") else 5
-                        bid = round(price - half_spread, prec)
-                        ask = round(price + half_spread, prec)
-                        spread = round(max(0.0, ask - bid), prec)
-                        self._spread_tracker[clean_sym] = spread
-                        now_dt = datetime.now(UTC)
-                        raw_event = RawMarketEvent(
-                            provider=self.name,
-                            symbol=clean_sym,
-                            channel="spread",
-                            received_at=now_dt,
-                            raw_payload={
-                                "type": "quote",
-                                "exchange": "FOREX",
-                                "symbol": clean_sym,
-                                "price": price,
-                                "open": float(d[1]) if d[1] is not None else price,
-                                "high": float(d[2]) if d[2] is not None else price,
-                                "low": float(d[3]) if d[3] is not None else price,
-                                "bid": bid,
-                                "ask": ask,
-                                "mid": price,
-                                "spread": spread,
-                                "volume": float(d[4]) if d[4] is not None and float(d[4]) > 0 else 100000.0,
-                                "atr": float(d[5]) if len(d) > 5 and d[5] is not None else 0.0,
-                                "timestamp": now_dt.timestamp(),
-                                "source": "TRADINGVIEW_FX_LIVE",
-                            },
-                        )
-                        self._raw_queue.append(raw_event)
-                        self.touch_event()
-                        return raw_event
-        except Exception as exc:
-            logger.debug("TradingView FX live quote fallback triggered", symbol=clean_sym, error=str(exc))
-
-        # 2. Secondary: Kraken Public Ticker API
+        # 1. Primary: Kraken Public Ticker API (direct live top-of-book quotes for major FX pairs)
         try:
             url = f"https://api.kraken.com/0/public/Ticker?pair={urllib.parse.quote(clean_sym)}"
-            resp = client.get(url, timeout=min(timeout, 2.0))
+            resp = client.get(url, timeout=min(timeout, 2.5))
             if resp.status_code == 200:
                 data = resp.json()
                 res_dict = data.get("result", {})
@@ -342,7 +295,8 @@ class ForexDataProvider(MarketDataProvider):
                         mid = (bid + ask) / 2.0
                         spread = max(0.0, ask - bid)
                         self._spread_tracker[clean_sym] = spread
-                        now_dt = datetime.now(UTC)
+                        is_open = self.is_market_open(now_dt)
+                        src_state = DataSourceState.LIVE_VERIFIED.value if is_open else DataSourceState.CACHED.value
                         raw_event = RawMarketEvent(
                             provider=self.name,
                             symbol=clean_sym,
@@ -359,14 +313,89 @@ class ForexDataProvider(MarketDataProvider):
                                 "spread": spread,
                                 "volume": vol,
                                 "timestamp": now_dt.timestamp(),
-                                "source": "KRAKEN_FX_LIVE",
+                                "event_timestamp": now_dt.isoformat(),
+                                "exchange_timestamp": now_dt.timestamp(),
+                                "source": "KRAKEN_FX_DIRECT",
+                                "venue": "Kraken Venue Quote",
+                                "source_state": src_state,
                             },
                         )
                         self._raw_queue.append(raw_event)
                         self.touch_event()
                         return raw_event
         except Exception as exc:
-            logger.warning("Forex live quote fetch failed", symbol=clean_sym, error=str(exc))
+            logger.debug("Kraken FX quote attempt skipped or failed", symbol=clean_sym, error=str(exc))
+
+        # 2. Secondary: TradingView Institutional Forex Scanner (supports all 28+ FX pairs)
+        try:
+            resp = client.post(
+                "https://scanner.tradingview.com/forex/scan",
+                json={
+                    "symbols": {"tickers": [f"FX_IDC:{clean_sym}", f"FX:{clean_sym}"]},
+                    "columns": ["close", "open", "high", "low", "volume", "ATR", "update_mode", "time", "bid", "ask"],
+                },
+                timeout=min(timeout, 4.0),
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                rows = data.get("data", [])
+                if rows and rows[0].get("d"):
+                    d = rows[0]["d"]
+                    price = float(d[0]) if d[0] is not None else 0.0
+                    if price > 0:
+                        upd_mode = str(d[6]) if len(d) > 6 and d[6] is not None else ""
+                        is_delayed = "delayed" in upd_mode.lower()
+                        tv_time = float(d[7]) if len(d) > 7 and d[7] is not None else None
+                        event_ts_sec = tv_time if tv_time else now_dt.timestamp()
+                        event_dt = datetime.fromtimestamp(event_ts_sec, tz=UTC)
+
+                        bid_raw = d[8] if len(d) > 8 else None
+                        ask_raw = d[9] if len(d) > 9 else None
+                        bid = float(bid_raw) if (bid_raw is not None and float(bid_raw) > 0) else None
+                        ask = float(ask_raw) if (ask_raw is not None and float(ask_raw) > 0) else None
+                        mid = (bid + ask) / 2.0 if (bid and ask and bid <= ask) else price
+                        spread = round(max(0.0, ask - bid), 5) if (bid and ask and bid <= ask) else 0.0
+                        if spread > 0:
+                            self._spread_tracker[clean_sym] = spread
+
+                        raw_event = RawMarketEvent(
+                            provider=self.name,
+                            symbol=clean_sym,
+                            channel="spread" if (bid and ask) else "trade",
+                            received_at=now_dt,
+                            raw_payload={
+                                "type": "quote" if (bid and ask) else "trade",
+                                "exchange": "FOREX",
+                                "symbol": clean_sym,
+                                "price": price,
+                                "open": float(d[1]) if d[1] is not None else price,
+                                "high": float(d[2]) if d[2] is not None else price,
+                                "low": float(d[3]) if d[3] is not None else price,
+                                "bid": bid,
+                                "ask": ask,
+                                "mid": mid,
+                                "spread": spread,
+                                "volume": float(d[4]) if d[4] is not None and float(d[4]) > 0 else 100000.0,
+                                "atr": float(d[5]) if len(d) > 5 and d[5] is not None else 0.0,
+                                "timestamp": event_ts_sec,
+                                "event_timestamp": event_dt.isoformat(),
+                                "exchange_timestamp": event_ts_sec,
+                                "reception_timestamp": now_dt.isoformat(),
+                                "update_mode": upd_mode,
+                                "is_delayed": is_delayed,
+                                "source": "TRADINGVIEW_FX_LIVE",
+                                "venue": "TradingView Reference Quote",
+                                "source_state": (
+                                    DataSourceState.DELAYED.value if is_delayed
+                                    else (DataSourceState.LIVE_VERIFIED.value if self.is_market_open(now_dt) else DataSourceState.CACHED.value)
+                                ),
+                            },
+                        )
+                        self._raw_queue.append(raw_event)
+                        self.touch_event()
+                        return raw_event
+        except Exception as exc:
+            logger.debug("TradingView FX live quote fallback triggered", symbol=clean_sym, error=str(exc))
 
         return None
 
@@ -418,7 +447,7 @@ class ForexDataProvider(MarketDataProvider):
                                 low=round(l_p, prec),
                                 close=round(c_p, prec),
                                 volume=0.0,
-                                source_provider="ECB_FRANKFURTER",
+                                source_provider="ECB_REFERENCE_RATE",
                                 source_interval="1d",
                                 retrieved_at=now_dt,
                                 is_closed=True,
@@ -435,7 +464,22 @@ class ForexDataProvider(MarketDataProvider):
         """Loads and strictly validates cached candles from disk preserving interval semantics."""
         import json as _json
 
-        disk_path = DISK_CACHE_PATH if expected_timeframe == "1d" else DISK_CACHE_5M_PATH
+        if expected_timeframe == "1d":
+            disk_path = resolve_storage_path(
+                None,
+                current_module_path=DISK_CACHE_PATH,
+                repo_default_path=PROD_DATA_DIR / "universe" / "fx_candles_cache.json",
+                env_dir_resolver=get_universe_dir,
+                filename="fx_candles_cache.json",
+            )
+        else:
+            disk_path = resolve_storage_path(
+                None,
+                current_module_path=DISK_CACHE_5M_PATH,
+                repo_default_path=PROD_DATA_DIR / "universe" / "fx_candles_5m_cache.json",
+                env_dir_resolver=get_universe_dir,
+                filename="fx_candles_5m_cache.json",
+            )
         if not disk_path.exists():
             return []
         try:
@@ -470,6 +514,7 @@ class ForexDataProvider(MarketDataProvider):
                         source_provider="DISK_CACHE",
                         source_interval=expected_timeframe,
                         retrieved_at=now_dt,
+                        source_state=DataSourceState.CACHED,
                         is_closed=True,
                     )
                 )
@@ -480,6 +525,52 @@ class ForexDataProvider(MarketDataProvider):
 
     def _fetch_intraday_5m_candles(self, symbol: str, limit: int = 240, timeout: float = 4.0) -> list[Candle]:
         """Queries true intraday 5m market data. Never fabricates replacement data."""
+        # 1. Primary: Direct Kraken OHLC API
+        try:
+            client = _get_http_client()
+            clean_sym = symbol.replace("FX:", "").replace("/", "").replace("-", "").strip().upper()
+            url = f"https://api.kraken.com/0/public/OHLC?pair={urllib.parse.quote(clean_sym)}&interval=5"
+            resp = client.get(url, timeout=timeout)
+            if resp.status_code == 200:
+                data = resp.json()
+                res_dict = data.get("result", {})
+                if res_dict:
+                    pair_keys = [k for k in res_dict.keys() if k != "last"]
+                    if pair_keys:
+                        raw_bars = res_dict[pair_keys[0]]
+                        candles: list[Candle] = []
+                        now_dt = datetime.now(UTC)
+                        for bar in raw_bars[-limit:]:
+                            ts = datetime.fromtimestamp(float(bar[0]), tz=UTC)
+                            o = float(bar[1])
+                            h = float(bar[2])
+                            l = float(bar[3])
+                            c = float(bar[4])
+                            v = float(bar[6])
+                            candles.append(
+                                Candle(
+                                    symbol=clean_sym,
+                                    timeframe="5m",
+                                    timestamp=ts,
+                                    open=o,
+                                    high=h,
+                                    low=l,
+                                    close=c,
+                                    volume=v,
+                                    source_provider="KRAKEN_FX_DIRECT",
+                                    source_interval="5m",
+                                    retrieved_at=now_dt,
+                                    is_closed=True,
+                                )
+                            )
+                        if len(candles) >= 20:
+                            valid, _ = validate_candle_sequence(candles, expected_timeframe="5m")
+                            if valid:
+                                return candles
+        except Exception as exc:
+            logger.debug("Failed to fetch 5m candles from Kraken API: %s", exc)
+
+        # 2. Fallback to cached observations
         cached = self._load_disk_candles(symbol, expected_timeframe="5m")
         if cached:
             valid, _ = validate_candle_sequence(cached, expected_timeframe="5m")
@@ -506,10 +597,9 @@ class ForexDataProvider(MarketDataProvider):
         - Multi-timeframe aggregation: Only operates on genuinely compatible intervals (e.g. 5m -> 15m/1h/4h).
         """
         resolved = SymbolResolver.resolve(symbol)
+        raw_sym = resolved.symbol if resolved else symbol
         clean_sym = (
-            resolved.symbol
-            if resolved
-            else symbol.replace("FX:", "").replace("/", "").replace("-", "").strip().upper()
+            raw_sym.replace("FX:", "").replace("/", "").replace("-", "").strip().upper()
         )
         now_dt = datetime.now(UTC)
         now_sec = now_dt.timestamp()
@@ -610,10 +700,18 @@ class ForexDataProvider(MarketDataProvider):
             try:
                 import json as _json
 
+                target_disk = resolve_storage_path(
+                    None,
+                    current_module_path=DISK_CACHE_PATH,
+                    repo_default_path=PROD_DATA_DIR / "universe" / "fx_candles_cache.json",
+                    env_dir_resolver=get_universe_dir,
+                    filename="fx_candles_cache.json",
+                )
+                assert_isolated_storage_write(target_disk)
                 disk_data = {}
-                if DISK_CACHE_PATH.exists():
+                if target_disk.exists():
                     try:
-                        disk_data = _json.loads(DISK_CACHE_PATH.read_text(encoding="utf-8"))
+                        disk_data = _json.loads(target_disk.read_text(encoding="utf-8"))
                     except Exception:
                         disk_data = {}
                 disk_data[clean_sym] = [
@@ -627,7 +725,10 @@ class ForexDataProvider(MarketDataProvider):
                     }
                     for c in candles
                 ]
-                DISK_CACHE_PATH.write_text(_json.dumps(disk_data, indent=2), encoding="utf-8")
+                target_disk.parent.mkdir(parents=True, exist_ok=True)
+                target_disk.write_text(_json.dumps(disk_data, indent=2), encoding="utf-8")
+            except PermissionError:
+                raise
             except Exception as exc:
                 return True, len(candles), f"Validated and cached in memory, but disk write failed: {exc}"
 

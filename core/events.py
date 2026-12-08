@@ -4,11 +4,14 @@ Defines immutable Pydantic models for raw and normalized market events,
 candles, provider connection states, and quality issue descriptors.
 """
 
+import math
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from core.exceptions import InvalidPriceError, InvalidQuantityError, OHLCIntegrityError
 
 
 class ProviderState(str, Enum):
@@ -27,7 +30,29 @@ class DataSourceState(str, Enum):
     REFERENCE_ONLY = "REFERENCE_ONLY"
     DELAYED = "DELAYED"
     CACHED = "CACHED"
+    PROXY = "PROXY"
     STALE = "STALE"
+    INVALID = "INVALID"
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class FeedState(str, Enum):
+    """The 7 canonical real-time market data feed operational states.
+
+    - LIVE: Genuine verified real-time data within acceptable staleness limits
+    - DELAYED: Data known to be delayed by exchange or provider
+    - CACHED: Historical or previous-close data served from cache
+    - STALE: Live feed that has exceeded its update interval
+    - DISCONNECTED: Provider connection lost or not responding
+    - ERROR: Feed returned invalid, corrupt, or unparseable data
+    - UNAVAILABLE: No provider configured or instrument not found / unsupported
+    """
+    LIVE = "LIVE"
+    DELAYED = "DELAYED"
+    CACHED = "CACHED"
+    STALE = "STALE"
+    DISCONNECTED = "DISCONNECTED"
+    ERROR = "ERROR"
     UNAVAILABLE = "UNAVAILABLE"
 
 
@@ -118,6 +143,35 @@ class Candle(BaseModel):
     source_provider: str | None = Field(default=None, description="Data provider identifier (e.g. ECB_FRANKFURTER, TRADINGVIEW)")
     source_interval: str | None = Field(default=None, description="Native source interval (e.g. '1d', '5m')")
     retrieved_at: datetime | None = Field(default=None, description="UTC timestamp when data was retrieved")
+    source_state: DataSourceState = Field(default=DataSourceState.LIVE_VERIFIED, description="Data provenance classification")
+
+    def is_valid_ohlc(self) -> bool:
+        """Check whether OHLC numbers are finite, positive, and mathematically consistent."""
+        if any(math.isnan(v) or math.isinf(v) or v <= 0.0 for v in (self.open, self.high, self.low, self.close)):
+            return False
+        if math.isnan(self.volume) or math.isinf(self.volume) or self.volume < 0.0:
+            return False
+        if self.high < self.low:
+            return False
+        if self.high < (self.open - 1e-8) or self.high < (self.close - 1e-8):
+            return False
+        if self.low > (self.open + 1e-8) or self.low > (self.close + 1e-8):
+            return False
+        return True
+
+    def validate_ohlc_integrity(self) -> None:
+        """Validate candle OHLC invariants, raising OHLCIntegrityError if invalid."""
+        for name, v in [("open", self.open), ("high", self.high), ("low", self.low), ("close", self.close)]:
+            if math.isnan(v) or math.isinf(v) or v <= 0.0:
+                raise InvalidPriceError(f"Candle {name} price must be finite and > 0, got {v}")
+        if math.isnan(self.volume) or math.isinf(self.volume) or self.volume < 0.0:
+            raise InvalidQuantityError(f"Candle volume must be finite and >= 0, got {self.volume}")
+        if self.high < self.low:
+            raise OHLCIntegrityError(f"Candle High ({self.high}) is strictly less than Low ({self.low})")
+        if self.high < (self.open - 1e-8) or self.high < (self.close - 1e-8):
+            raise OHLCIntegrityError(f"Candle High ({self.high}) is lower than Open ({self.open}) or Close ({self.close})")
+        if self.low > (self.open + 1e-8) or self.low > (self.close + 1e-8):
+            raise OHLCIntegrityError(f"Candle Low ({self.low}) is higher than Open ({self.open}) or Close ({self.close})")
 
 
 class DataQualitySeverity(str, Enum):

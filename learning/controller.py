@@ -14,10 +14,11 @@ the aspirational 99% accuracy target.
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import Enum
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import threading
@@ -29,7 +30,15 @@ import pandas as pd
 from pydantic import BaseModel, Field
 
 from core.logging import get_logger
-from models.base import BasePredictorModel, ModelPrediction, SignalAction
+from core.storage_paths import (
+    PROD_DATA_DIR,
+    assert_isolated_storage_write,
+    get_learning_dir,
+    paths_equal,
+    resolve_ledger_file,
+    resolve_storage_path,
+)
+from models.base import BasePredictorModel, ModelMetadata, ModelPrediction, SignalAction
 from models.ml_classifier import LightGBMPredictor
 from models.registry import ModelRegistry
 
@@ -159,10 +168,27 @@ class ContinuousLearningController:
         rollback_window_size: int = 25,
         check_interval_seconds: float = 60.0,
     ) -> None:
-        self.state_file = Path(state_file or DEFAULT_STATE_FILE)
-        self.audit_log_file = Path(audit_log_file or DEFAULT_AUDIT_LOG_FILE)
+        self._used_default_path: bool = (
+            state_file is None
+            and audit_log_file is None
+            and ledger_file is None
+        )
+        self.state_file = resolve_storage_path(
+            state_file,
+            current_module_path=DEFAULT_STATE_FILE,
+            repo_default_path=PROD_STATE_FILE,
+            env_dir_resolver=get_learning_dir,
+            filename="learning_controller_state.json",
+        )
+        self.audit_log_file = resolve_storage_path(
+            audit_log_file,
+            current_module_path=DEFAULT_AUDIT_LOG_FILE,
+            repo_default_path=PROD_AUDIT_LOG_FILE,
+            env_dir_resolver=get_learning_dir,
+            filename="learning_audit_ledger.jsonl",
+        )
         from learning.ledger import LEDGER_FILE_PATH
-        self.ledger_file = Path(ledger_file or LEDGER_FILE_PATH)
+        self.ledger_file = resolve_ledger_file(ledger_file, current_module_path=LEDGER_FILE_PATH)
         self.registry = model_registry or ModelRegistry()
 
         self.min_samples_to_retrain = min_samples_to_retrain
@@ -176,7 +202,8 @@ class ContinuousLearningController:
         # Additional governance & anti-leakage attributes
         self.holdout_eval_count: int = 0
         self.min_oos_samples: int = 30
-        self.auto_promote: bool = True
+        # Governance default: models may be evaluated, but automatic promotion stays disabled.
+        self.auto_promote: bool = False
         self._dataset_timestamps: list[Any] = []
         self._dataset_horizons: list[int] = []
 
@@ -215,6 +242,23 @@ class ContinuousLearningController:
     @classmethod
     def get_instance(cls, **kwargs: Any) -> ContinuousLearningController:
         with cls._singleton_lock:
+            desired_state = resolve_storage_path(
+                kwargs.get("state_file"),
+                current_module_path=DEFAULT_STATE_FILE,
+                repo_default_path=PROD_STATE_FILE,
+                env_dir_resolver=get_learning_dir,
+                filename="learning_controller_state.json",
+            )
+            has_explicit = any(
+                kwargs.get(k) is not None for k in ("state_file", "audit_log_file", "ledger_file")
+            )
+            if (
+                cls._instance is not None
+                and not paths_equal(cls._instance.state_file, desired_state)
+                and (has_explicit or getattr(cls._instance, "_used_default_path", False))
+            ):
+                cls._instance.stop_background_loop()
+                cls._instance = None
             if cls._instance is None:
                 cls._instance = ContinuousLearningController(**kwargs)
             return cls._instance
@@ -237,6 +281,13 @@ class ContinuousLearningController:
         Handles crash recovery: if state was in an intermediate transient state,
         resets safely to IDLE and preserves lineage.
         """
+        temp_path = self.state_file.with_suffix(".tmp")
+        if not self.state_file.exists() and temp_path.exists():
+            try:
+                temp_path.replace(self.state_file)
+            except Exception:
+                pass
+
         if not self.state_file.exists():
             logger.info("No prior continuous learning state found; starting fresh", state_file=str(self.state_file))
             return
@@ -275,6 +326,8 @@ class ContinuousLearningController:
             self.last_duration_s = raw.get("last_duration_s", 0.0)
             self.last_error = raw.get("last_error")
             self.consecutive_errors = raw.get("consecutive_errors", 0)
+            # Never restore an enabled promotion flag from persisted state.
+            self.auto_promote = False
 
             # Restore cached report if present
             if "last_metrics_report" in raw and raw["last_metrics_report"]:
@@ -310,6 +363,7 @@ class ContinuousLearningController:
                 "last_duration_s": round(self.last_duration_s, 3),
                 "last_error": self.last_error,
                 "consecutive_errors": self.consecutive_errors,
+                "auto_promote": self.auto_promote,
                 "last_metrics_report": self.last_metrics_report.model_dump(mode="json") if self.last_metrics_report else None,
                 "updated_at": datetime.now(UTC).isoformat(),
             }
@@ -338,49 +392,108 @@ class ContinuousLearningController:
     # =========================================================================
 
     def _ensure_champion_loaded(self) -> None:
-        """Ensure an active champion predictor is instantiated in memory for production inference."""
+        """Ensure an active champion predictor is instantiated in memory for production inference.
+
+        FAIL-CLOSED: If an approved champion artifact is not found in the registry,
+        or if metadata indicates the model is not approved for production
+        (is_production_ready is False or missing), sets active_champion_model to None.
+        Never fabricates synthetic training datasets or fits artificial baseline models.
+        """
         if self.active_champion_model is not None and getattr(self.active_champion_model, "is_fitted", False):
-            return
+            if getattr(getattr(self.active_champion_model, "metadata", None), "is_production_ready", False):
+                return
+            logger.warning(
+                "In-memory champion model rejected: is_production_ready is False",
+                model_id=self.active_champion_id,
+            )
+            self.active_champion_model = None
 
         # Attempt to load from registry
         try:
-            # Check if directory exists
-            model_dir = self.registry._get_model_dir(self.active_champion_id, "v1.0.0")
-            if (model_dir / "model.joblib").exists():
-                self.active_champion_model = self.registry.load_model(self.active_champion_id, "v1.0.0")
-                logger.info("Loaded champion model from registry artifact", model_id=self.active_champion_id)
+            model_root = self.registry.base_dir / self.active_champion_id
+            target_dir = None
+            if (model_root / "v1.0.0" / "model.joblib").exists():
+                target_dir = model_root / "v1.0.0"
+            elif model_root.is_dir():
+                for vdir in model_root.iterdir():
+                    if vdir.is_dir() and (vdir / "model.joblib").exists() and (vdir / "metadata.json").exists():
+                        target_dir = vdir
+                        break
+            if target_dir is not None:
+                # 1. Inspect and validate metadata.json
+                meta_file = target_dir / "metadata.json"
+                if not meta_file.exists():
+                    logger.warning(
+                        "Champion model artifact rejected: metadata.json missing",
+                        model_id=self.active_champion_id,
+                        target_dir=str(target_dir),
+                    )
+                    self.active_champion_model = None
+                    return
+
+                try:
+                    meta_raw = json.loads(meta_file.read_text(encoding="utf-8"))
+                    meta = ModelMetadata(**meta_raw)
+                except Exception as meta_err:
+                    logger.warning(
+                        "Champion model artifact rejected: corrupt or invalid metadata.json schema",
+                        model_id=self.active_champion_id,
+                        error=str(meta_err),
+                    )
+                    self.active_champion_model = None
+                    return
+
+                # 2. Verify is_production_ready is explicitly True
+                if not meta.is_production_ready:
+                    logger.warning(
+                        "Champion model candidate rejected: is_production_ready is False",
+                        model_id=self.active_champion_id,
+                        version=meta.version,
+                    )
+                    self.active_champion_model = None
+                    return
+
+                # 3. Verify feature names contract
+                if not meta.feature_names or not isinstance(meta.feature_names, list) or len(meta.feature_names) == 0:
+                    logger.warning(
+                        "Champion model artifact rejected: empty or invalid feature_names contract",
+                        model_id=self.active_champion_id,
+                    )
+                    self.active_champion_model = None
+                    return
+
+                # 4. Load model and verify hash integrity
+                loaded_model = LightGBMPredictor.load(target_dir)
+                if not getattr(loaded_model, "is_fitted", False):
+                    logger.warning(
+                        "Champion model artifact rejected: model is not fitted",
+                        model_id=self.active_champion_id,
+                    )
+                    self.active_champion_model = None
+                    return
+
+                self.active_champion_model = loaded_model
+                logger.info(
+                    "Loaded approved champion model from registry artifact",
+                    model_id=self.active_champion_id,
+                    version=target_dir.name,
+                )
                 return
         except Exception as exc:
-            logger.debug("Champion artifact not found in registry; creating baseline", error=str(exc))
+            logger.warning(
+                "Error loading champion model from registry artifact",
+                model_id=self.active_champion_id,
+                error=str(exc),
+            )
 
-        # Create calibrated baseline champion predictor
-        baseline = LightGBMPredictor(
+        # Fail-closed: No approved champion model artifact found.
+        # Do NOT fit synthetic or fabricated baseline data.
+        self.active_champion_model = None
+        logger.warning(
+            "Approved champion model unavailable; inference fails closed",
             model_id=self.active_champion_id,
-            version="v1.0.0",
-            n_estimators=35,
-            learning_rate=0.05,
-            max_depth=3,
-            num_leaves=7,
-            min_child_samples=5,
+            status="MODEL_UNAVAILABLE",
         )
-        # Pre-seed baseline with a synthetic balanced seed so it is fitted and immediately operational
-        seed_X = pd.DataFrame(
-            {
-                "return_1": [0.005, -0.005, 0.001, -0.002, 0.007, -0.006, 0.0, 0.004, -0.004, 0.002],
-                "log_return_5": [0.01, -0.01, 0.002, -0.003, 0.015, -0.012, 0.001, 0.008, -0.007, 0.003],
-                "candle_range_pct": [0.008] * 10,
-                "candle_body_ratio": [0.6] * 10,
-                "rsi_14": [65, 35, 50, 45, 70, 30, 52, 60, 40, 55],
-                "macd_hist": [0.001, -0.001, 0.0, -0.0005, 0.002, -0.002, 0.0, 0.0008, -0.0009, 0.0002],
-                "adx_14": [25] * 10,
-                "atr_14": [1.5] * 10,
-                "rvol_20": [1.2] * 10,
-                "volatility_regime": [1.0] * 10,
-            }
-        )
-        seed_y = np.array([2, 0, 1, 0, 2, 0, 1, 2, 0, 1])  # 2=Buy, 0=Sell, 1=Neutral
-        baseline.fit(seed_X, seed_y)
-        self.active_champion_model = baseline
 
     def get_active_champion_model(self) -> BasePredictorModel | None:
         """Get the active champion model currently serving live production inference."""
@@ -461,9 +574,16 @@ class ContinuousLearningController:
             except Exception as exc:
                 logger.warning("Error reading JSONL outcomes during collection", error=str(exc))
 
-        # Sort strictly chronologically by predicted_at / created_at to avoid lookahead
-        def _get_sort_key(item: dict[str, Any]) -> str:
-            return str(item.get("predicted_at") or item.get("created_at") or item.get("resolved_at") or "")
+        # Sort strictly chronologically by parsed datetime to guarantee monotonicity and zero lookahead
+        def _get_sort_key(item: dict[str, Any]) -> datetime:
+            t_str = item.get("predicted_at") or item.get("created_at") or item.get("resolved_at")
+            if not t_str:
+                return datetime.min.replace(tzinfo=UTC)
+            try:
+                dt = datetime.fromisoformat(str(t_str))
+                return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
+            except Exception:
+                return datetime.min.replace(tzinfo=UTC)
 
         eligible.sort(key=_get_sort_key)
         return eligible
@@ -529,10 +649,18 @@ class ContinuousLearningController:
                 else:
                     lbl = 1
             else:
-                raw_ret = float(rec.get("actual_return_pct", 0.0)) / 100.0
-                if raw_ret > 0.002:
+                ret_val = rec.get("actual_return_pct")
+                raw_ret = None
+                if ret_val is not None:
+                    try:
+                        f = float(ret_val)
+                        if math.isfinite(f):
+                            raw_ret = f / 100.0
+                    except (ValueError, TypeError):
+                        raw_ret = None
+                if raw_ret is not None and raw_ret > 0.002:
                     lbl = 2
-                elif raw_ret < -0.002:
+                elif raw_ret is not None and raw_ret < -0.002:
                     lbl = 0
                 else:
                     lbl = 1
@@ -543,11 +671,22 @@ class ContinuousLearningController:
             elif entry_p > 0 and exit_p > 0:
                 m_ret = (exit_p - entry_p) / entry_p
             else:
-                raw_ret = float(rec.get("actual_return_pct", 0.0)) / 100.0
-                if act == "SELL":
-                    m_ret = -abs(raw_ret) if is_win else abs(raw_ret)
+                ret_val = rec.get("actual_return_pct")
+                raw_ret = None
+                if ret_val is not None:
+                    try:
+                        f = float(ret_val)
+                        if math.isfinite(f):
+                            raw_ret = f / 100.0
+                    except (ValueError, TypeError):
+                        raw_ret = None
+                if raw_ret is not None:
+                    if act == "SELL":
+                        m_ret = -abs(raw_ret) if is_win else abs(raw_ret)
+                    else:
+                        m_ret = abs(raw_ret) if is_win else -abs(raw_ret)
                 else:
-                    m_ret = abs(raw_ret) if is_win else -abs(raw_ret)
+                    m_ret = 0.0
 
             # Sanitize features into float values
             clean_feat: dict[str, float] = {}
@@ -612,6 +751,21 @@ class ContinuousLearningController:
         train_indices = list(range(train_end))
         if ts and hs and len(ts) == n and len(hs) == n:
             purged = []
+            cutoff_idx = oos_start if oos_start < n else train_end - 1
+            t_cutoff_val = ts[cutoff_idx]
+            if isinstance(t_cutoff_val, str):
+                cutoff_obj = datetime.fromisoformat(t_cutoff_val)
+            elif isinstance(t_cutoff_val, datetime):
+                cutoff_obj = t_cutoff_val
+            else:
+                cutoff_obj = None
+
+            if cutoff_obj:
+                if cutoff_obj.tzinfo is None:
+                    cutoff_obj = cutoff_obj.replace(tzinfo=UTC)
+                else:
+                    cutoff_obj = cutoff_obj.astimezone(UTC)
+
             for i in train_indices:
                 try:
                     t_val = ts[i]
@@ -622,24 +776,23 @@ class ContinuousLearningController:
                     else:
                         t_obj = None
 
-                    t_cutoff_val = ts[train_end - 1]
-                    if isinstance(t_cutoff_val, str):
-                        cutoff_obj = datetime.fromisoformat(t_cutoff_val)
-                    elif isinstance(t_cutoff_val, datetime):
-                        cutoff_obj = t_cutoff_val
-                    else:
-                        cutoff_obj = None
+                    if t_obj:
+                        if t_obj.tzinfo is None:
+                            t_obj = t_obj.replace(tzinfo=UTC)
+                        else:
+                            t_obj = t_obj.astimezone(UTC)
 
                     if t_obj and cutoff_obj:
-                        exp_time = t_obj + timedelta(seconds=hs[i])
-                        if exp_time > cutoff_obj:
-                            continue  # Purge sample with lookahead across train cutoff
-                except Exception:
-                    pass
+                        h_val = float(hs[i]) if (hs[i] is not None and math.isfinite(float(hs[i]))) else 0.0
+                        exp_time = t_obj + timedelta(seconds=max(0.0, h_val))
+                        if exp_time >= cutoff_obj:
+                            continue  # Purge sample with lookahead across train/test boundary
+                except Exception as exc:
+                    logger.warning("Error evaluating sample lookahead in purge", index=i, error=str(exc))
+                    continue  # Fail-closed: purge unverified sample
                 purged.append(i)
 
-            if len(purged) >= max(5, int(train_end * 0.5)):
-                train_indices = purged
+            train_indices = purged
 
         X_train = X.iloc[train_indices].copy()
         y_train = y[train_indices]
@@ -817,9 +970,6 @@ class ContinuousLearningController:
         5. Directional accuracy: candidate accuracy >= champion accuracy - 2.0%.
         6. Deflated Sharpe / holdout reuse penalty if holdout is repeatedly evaluated.
         """
-        if not getattr(self, "auto_promote", True):
-            return False, "Automated model promotion disabled by governance policy POL-GOV-2026-001 (evaluation-only mode)"
-
         n_oos = candidate_metrics.get("oos_samples", 0)
         min_required_oos = min(self.min_oos_samples, max(4, int(self.min_samples_to_retrain * 0.3)))
         if n_oos < min_required_oos:
@@ -1025,11 +1175,35 @@ class ContinuousLearningController:
         for r in eval_outcomes:
             act = str(r.get("action", "")).upper()
             is_w = r.get("outcome") == "WIN"
-            ret = float(r.get("net_trade_return_pct", r.get("actual_return_pct", 0.0)))
-            returns.append(ret)
-            b = float(r.get("multiclass_brier_score", r.get("brier_score", 0.25)))
+            ret_raw = r.get("net_trade_return_pct")
+            if ret_raw is None:
+                ret_raw = r.get("actual_return_pct")
+            if ret_raw is not None:
+                try:
+                    f = float(ret_raw)
+                    if math.isfinite(f):
+                        returns.append(f)
+                except (ValueError, TypeError):
+                    pass
+            b_val = r.get("multiclass_brier_score") if r.get("multiclass_brier_score") is not None else r.get("brier_score")
+            b = 0.25
+            if b_val is not None:
+                try:
+                    f = float(b_val)
+                    if math.isfinite(f):
+                        b = f
+                except (ValueError, TypeError):
+                    b = 0.25
             briers.append(b)
-            c = float(r.get("confidence", 0.5))
+            c_val = r.get("confidence")
+            c = 0.5
+            if c_val is not None:
+                try:
+                    f = float(c_val)
+                    if math.isfinite(f):
+                        c = f
+                except (ValueError, TypeError):
+                    c = 0.5
             confs.append(c)
 
             target_class = "BUY" if act == "BUY" else ("SELL" if act == "SELL" else "NEUTRAL")
@@ -1093,8 +1267,6 @@ class ContinuousLearningController:
         )
         self.last_metrics_report = report
         return report
-        self.last_metrics_report = report
-        return report
 
     # =========================================================================
     # CORE LEARNING CYCLE EXECUTION
@@ -1139,12 +1311,30 @@ class ContinuousLearningController:
             # Evaluate 99% target metrics report
             self.evaluate_99_target(outcomes)
 
-            # Check if retraining is justified
+            # Check if retraining is justified via autonomous triggers
+            from learning.trainer import RetrainingTriggerConfig, RetrainingTriggerEvaluator
+            trigger_eval = RetrainingTriggerEvaluator(
+                RetrainingTriggerConfig(
+                    min_new_outcomes=self.min_new_outcomes_delta,
+                    collection_interval_seconds=getattr(self, "check_interval_seconds", 60.0),
+                    dataset_growth_threshold_pct=10.0,
+                    enable_drift_trigger=True,
+                )
+            ).evaluate_triggers(
+                current_outcomes_count=self.total_eligible_outcomes,
+                last_trained_outcomes_count=self.last_trained_sample_count,
+                last_retrained_timestamp=self.last_run_timestamp,
+                drift_alerts=getattr(self, "active_drift_alerts", []),
+                force=force,
+            )
+
             new_samples = self.total_eligible_outcomes - self.last_trained_sample_count
             should_retrain = force or (
                 self.total_eligible_outcomes >= self.min_samples_to_retrain
-                and new_samples >= self.min_new_outcomes_delta
+                and trigger_eval.triggered
             )
+            if trigger_eval.triggered and not force:
+                trigger_reason = trigger_eval.summary
 
             if not should_retrain:
                 self.state = LearningState.IDLE
@@ -1157,8 +1347,9 @@ class ContinuousLearningController:
                     state=LearningState.IDLE,
                     triggered=False,
                     trigger_reason=(
-                        f"Insufficient new outcomes ({new_samples} new < {self.min_new_outcomes_delta} threshold, "
-                        f"total {self.total_eligible_outcomes}/{self.min_samples_to_retrain})"
+                        trigger_eval.summary
+                        if self.total_eligible_outcomes >= self.min_samples_to_retrain
+                        else f"Insufficient total outcomes ({self.total_eligible_outcomes} < {self.min_samples_to_retrain} threshold)"
                     ),
                     champion_model_id=self.active_champion_id,
                     total_eligible_samples=self.total_eligible_outcomes,
@@ -1182,6 +1373,34 @@ class ContinuousLearningController:
             if len(df_X) < 10 or len(np.unique(y_arr)) < 2:
                 # Fall back / enrich with walk-forward candles to guarantee model stability
                 df_X, y_arr, ret_arr, fingerprint = self._enrich_with_walk_forward_candles(df_X, y_arr, ret_arr)
+
+            # Evaluate automated Dataset Quality Gates before proceeding to training
+            from learning.dataset import DatasetQualityGates, QualityGateConfig
+            gate_res = DatasetQualityGates.evaluate(
+                X_df=df_X,
+                y=y_arr,
+                sample_ids=[str(o.get("prediction_id", f"s_{i}")) for i, o in enumerate(outcomes)],
+                timestamps=getattr(self, "_dataset_timestamps", []),
+                config=QualityGateConfig(
+                    min_observations=max(4, min(10, len(df_X))),
+                    min_distinct_classes=2 if len(df_X) >= 10 else 1,
+                    enforce_market_isolation=False,
+                ),
+            )
+            if not gate_res.passed:
+                err_msg = f"Dataset quality gate failure: {'; '.join(gate_res.failure_reasons)}"
+                logger.error(err_msg, reasons=gate_res.failure_reasons)
+                self.state = LearningState.IDLE
+                self.last_error = err_msg
+                self._save_state()
+                return LearningCycleResult(
+                    cycle_id=cycle_id,
+                    state=LearningState.IDLE,
+                    triggered=True,
+                    trigger_reason=trigger_reason,
+                    champion_model_id=self.active_champion_id,
+                    verdict_reason=err_msg,
+                )
 
             self.dataset_fingerprint = fingerprint
             X_train, y_train, X_oos, y_oos, ret_oos = self._prepare_chronological_splits(
@@ -1211,6 +1430,10 @@ class ContinuousLearningController:
             qualifies, verdict_reason = self._evaluate_promotion_gates(cand_metrics, champ_metrics)
             promoted = False
 
+            if qualifies and not (getattr(self, "auto_promote", False) or force):
+                qualifies = False
+                verdict_reason = "Automated model promotion disabled by governance policy POL-GOV-2026-001 (evaluation-only mode)"
+
             if qualifies:
                 self.state = LearningState.PROMOTING
                 self._save_state()
@@ -1220,6 +1443,9 @@ class ContinuousLearningController:
                 staging_model_id = candidate.metadata.model_id
                 staging_dir = self.registry.base_dir / ".staging" / staging_model_id
                 staging_dir.mkdir(parents=True, exist_ok=True)
+
+                # Mark model metadata as approved and production-ready upon successful qualification
+                candidate.metadata.is_production_ready = True
 
                 # Persist to registry
                 self.registry.save_model(candidate)

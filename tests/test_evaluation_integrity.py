@@ -15,8 +15,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-FX_CACHE = Path("data/universe/fx_candles_cache.json")
-OUTPUT_DIR = Path("C:/Users/Dark_Boy_/.gemini/antigravity/brain/b6abc64c-efb5-4d29-9019-2edf65681920/scratch")
+FX_CACHE = Path(__file__).resolve().parent.parent / "data" / "universe" / "fx_candles_cache.json"
+OUTPUT_DIR = Path(__file__).resolve().parent / "fixtures" / "evaluation_519"
 WF_LEDGER_CSV = OUTPUT_DIR / "walk_forward_trade_ledger_519.csv"
 WF_REPORT_JSON = OUTPUT_DIR / "walk_forward_reconciled_audit_report.json"
 

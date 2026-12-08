@@ -25,6 +25,12 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from core.storage_paths import (
+    PROD_DATA_DIR,
+    assert_isolated_storage_write,
+    get_research_dir,
+    resolve_storage_path,
+)
 from data.contracts.forex_contract import (
     APPROVED_FX_SYMBOLS,
     PERMANENT_BLOCKLIST,
@@ -98,8 +104,14 @@ class ResearchDatasetMetadata:
 class ResearchDatasetManager:
     """Manages isolated research datasets outside production ledgers."""
 
-    def __init__(self, base_dir: Path | str = RESEARCH_BASE_DIR):
-        self.base_dir = Path(base_dir)
+    def __init__(self, base_dir: Path | str | None = None):
+        self.base_dir = resolve_storage_path(
+            base_dir,
+            current_module_path=RESEARCH_BASE_DIR,
+            repo_default_path=PROD_DATA_DIR / "research",
+            env_dir_resolver=get_research_dir,
+        )
+        assert_isolated_storage_write(self.base_dir)
         self.datasets_dir = self.base_dir / "datasets"
         self.models_dir = self.base_dir / "models"
         self.audit_log = self.base_dir / "research_audit_ledger.jsonl"

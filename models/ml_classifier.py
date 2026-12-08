@@ -16,7 +16,11 @@ import lightgbm as lgb
 import numpy as np
 import pandas as pd
 
+from core.logging import get_logger
+from features.contracts import FeatureSchemaError
 from models.base import BasePredictorModel, ModelMetadata, ModelPrediction, SignalAction
+
+logger = get_logger(__name__)
 
 # =============================================================================
 # DOCUMENTED CLASS CONTRACT CONSTANTS
@@ -140,13 +144,51 @@ class LightGBMPredictor(BasePredictorModel):
         self.is_fitted = False
         self.is_fully_supported = False
         self.fitted_classes_: list[int] = []
+        self.class_prior_probabilities_: list[float] | None = None
 
-    def _prepare_features(self, X: pd.DataFrame) -> pd.DataFrame:
-        """Filter and align DataFrame with model's expected feature contract."""
+    def validate_features(self, X: pd.DataFrame, strict: bool = True) -> tuple[bool, list[str]]:
+        """Validate input DataFrame against the model's registered feature contract.
+
+        Disallows silent zero-filling of missing critical features and detects schema drift.
+        """
+        issues: list[str] = []
+        if X.empty:
+            issues.append("Feature matrix X is empty (0 rows).")
+            if strict:
+                raise FeatureSchemaError(issues[0])
+            return False, issues
+
+        missing = [f for f in self.metadata.feature_names if f not in X.columns]
+        if missing:
+            issues.append(
+                f"Missing required model features {missing}. Silent zero-fill is disallowed under strict schema contract."
+            )
+
+        for f in self.metadata.feature_names:
+            if f in X.columns:
+                series = pd.to_numeric(X[f], errors="coerce")
+                nan_cnt = int(series.isna().sum())
+                if nan_cnt > 0:
+                    issues.append(f"Feature '{f}' contains {nan_cnt} unparseable/NaN values.")
+
+        is_valid = len(issues) == 0
+        if not is_valid and strict:
+            raise FeatureSchemaError("; ".join(issues))
+        return is_valid, issues
+
+    def _prepare_features(self, X: pd.DataFrame, strict: bool = False) -> pd.DataFrame:
+        """Filter and align DataFrame with model's expected feature contract with strict finite values.
+
+        If strict=True, raises FeatureSchemaError on missing features or non-finite values.
+        """
+        if strict:
+            self.validate_features(X, strict=True)
+
         data_dict: dict[str, Any] = {}
         for f in self.metadata.feature_names:
             if f in X.columns:
-                data_dict[f] = pd.to_numeric(X[f], errors="coerce").fillna(0.0)
+                series = pd.to_numeric(X[f], errors="coerce")
+                data_dict[f] = series.replace([np.inf, -np.inf], 0.0).fillna(0.0)
             else:
                 data_dict[f] = 0.0
         return pd.DataFrame(data_dict, index=X.index)
@@ -165,11 +207,32 @@ class LightGBMPredictor(BasePredictorModel):
             strict_multiclass: If True, raises ValueError when any of the 3 classes is missing.
         """
         clean_X = self._prepare_features(X)
-        y_arr = np.asarray(y, dtype=int)
+        raw_labels = np.asarray(y)
+        try:
+            numeric_labels = raw_labels.astype(float)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("Training labels must be numeric class IDs.") from exc
+        if (
+            raw_labels.ndim != 1
+            or (numeric_labels.size and not np.isfinite(numeric_labels).all())
+            or (numeric_labels.size and not np.equal(numeric_labels, np.floor(numeric_labels)).all())
+            or (numeric_labels.size and not np.isin(numeric_labels, (-1, 0, 1, 2)).all())
+        ):
+            raise ValueError("Training labels must be one-dimensional supported class IDs.")
+        y_arr = numeric_labels.astype(int)
 
         # Standardize labels from [-1, 0, 1] to [0, 1, 2] if legacy encoding supplied
         if -1 in y_arr:
             y_arr = np.where(y_arr == -1, CLASS_SELL, np.where(y_arr == 0, CLASS_NEUTRAL, CLASS_BUY))
+
+        if y_arr.ndim != 1 or (y_arr.size and not np.isin(y_arr, SUPPORTED_CLASSES).all()):
+            raise ValueError("Training labels must be one-dimensional class IDs 0, 1, or 2.")
+        if y_arr.size:
+            class_counts = np.bincount(y_arr, minlength=REQUIRED_NUM_CLASSES)
+            self.class_prior_probabilities_ = (class_counts / class_counts.sum()).astype(float).tolist()
+            self.metadata.parameters["class_prior_probabilities"] = self.class_prior_probabilities_
+        else:
+            self.class_prior_probabilities_ = None
 
         unique_classes = sorted([int(c) for c in np.unique(y_arr)])
         self.fitted_classes_ = unique_classes
@@ -402,5 +465,6 @@ class LightGBMPredictor(BasePredictorModel):
         predictor.is_fitted = True
         predictor.is_fully_supported = params.get("is_fully_supported", True)
         predictor.fitted_classes_ = params.get("fitted_classes", [0, 1, 2])
+        predictor.class_prior_probabilities_ = params.get("class_prior_probabilities")
         predictor.metadata = metadata
         return predictor

@@ -25,6 +25,13 @@ from typing import Any
 
 import requests
 
+from core.storage_paths import (
+    PROD_DATA_DIR,
+    assert_isolated_storage_write,
+    get_universe_dir,
+    resolve_storage_path,
+)
+
 logger = logging.getLogger("data.ingestion.clean_forex")
 
 # Clean cache paths strictly separated from legacy / contaminated cache
@@ -215,12 +222,24 @@ class CleanForexDataProvider:
 
     def __init__(
         self,
-        clean_daily_cache: Path | str = CLEAN_DAILY_CACHE_PATH,
-        clean_intraday_cache: Path | str = CLEAN_INTRADAY_CACHE_PATH,
+        clean_daily_cache: Path | str | None = None,
+        clean_intraday_cache: Path | str | None = None,
         timeout: float = 8.0,
     ):
-        self.clean_daily_cache = Path(clean_daily_cache)
-        self.clean_intraday_cache = Path(clean_intraday_cache)
+        self.clean_daily_cache = resolve_storage_path(
+            clean_daily_cache,
+            current_module_path=CLEAN_DAILY_CACHE_PATH,
+            repo_default_path=PROD_DATA_DIR / "universe" / "clean_fx_daily_reference_cache.json",
+            env_dir_resolver=get_universe_dir,
+            filename="clean_fx_daily_reference_cache.json",
+        )
+        self.clean_intraday_cache = resolve_storage_path(
+            clean_intraday_cache,
+            current_module_path=CLEAN_INTRADAY_CACHE_PATH,
+            repo_default_path=PROD_DATA_DIR / "universe" / "clean_fx_intraday_5m_cache.json",
+            env_dir_resolver=get_universe_dir,
+            filename="clean_fx_intraday_5m_cache.json",
+        )
         self.timeout = timeout
 
     def fetch_daily_ecb_reference_rates(

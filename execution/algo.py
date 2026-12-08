@@ -9,8 +9,9 @@ Implements institutional slicing algorithms:
 import asyncio
 from datetime import datetime, timezone
 from enum import Enum
+import inspect
 import math
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 import uuid
 import numpy as np
 from pydantic import BaseModel, Field
@@ -41,6 +42,9 @@ class AlgoSliceSchedule(BaseModel):
     executed_price: Optional[float] = None
     executed_quantity: Optional[float] = None
     execution_fee: Optional[float] = None
+    child_order_id: Optional[str] = None
+    status: str = "PENDING"
+    error_reason: Optional[str] = None
 
 
 class AlgoExecutionPlan(BaseModel):
@@ -78,6 +82,12 @@ class AlgoExecutionReport(BaseModel):
     total_fees_paid: float
     slices_executed_count: int
     slices_total_count: int
+    slices_rejected_count: int = 0
+    slices_failed_count: int = 0
+    slices_unreconciled_count: int = 0
+    reconciliation_required: bool = False
+    duplicate_suppressed: bool = False
+    errors: List[str] = Field(default_factory=list)
 
 
 class AlgoEngine:
@@ -85,6 +95,8 @@ class AlgoEngine:
 
     def __init__(self, volume_profiler: Optional[VolumeProfiler] = None) -> None:
         self.profiler = volume_profiler or VolumeProfiler()
+        self._executed_reports: Dict[str, AlgoExecutionReport] = {}
+        self._active_algo_ids: set[str] = set()
 
     def create_twap_plan(
         self,
@@ -226,87 +238,305 @@ class AlgoEngine:
         client: BaseExecutionClient,
         simulated_prices: Optional[List[float]] = None,
         fast_simulation: bool = True,
+        risk_tokens: Optional[Union[List[Any], Dict[int, Any]]] = None,
+        slice_timeout_seconds: Optional[float] = 10.0,
     ) -> AlgoExecutionReport:
-        """Dispatch child order slices and audit execution quality benchmarks.
-        
-        Args:
-            plan: The planned AlgoExecutionPlan.
-            client: Execution client (Simulated, REST, etc.).
-            simulated_prices: Sequence of market fill prices for testing/simulation.
-            fast_simulation: If True, skips actual asyncio.sleep delays between slices.
-        """
+        """Dispatch child order slices with strict fill accounting, reconciliation & duplicate suppression."""
+        from core.tokens import is_quarantined_symbol
+
+        # 1. Duplicate / In-Flight algo_id Protection
+        if plan.algo_id in self._active_algo_ids:
+            return AlgoExecutionReport(
+                algo_id=plan.algo_id,
+                symbol=plan.symbol,
+                side=plan.side,
+                status="REJECTED",
+                parent_quantity=plan.parent_quantity,
+                filled_quantity=0.0,
+                arrival_price=plan.arrival_price,
+                realized_vwap=0.0,
+                market_vwap=plan.arrival_price,
+                arrival_slippage_bps=0.0,
+                market_vwap_slippage_bps=0.0,
+                total_fees_paid=0.0,
+                slices_executed_count=0,
+                slices_total_count=len(plan.slices),
+                slices_rejected_count=len(plan.slices),
+                duplicate_suppressed=True,
+                errors=[f"Duplicate in-flight execution rejected for algo_id={plan.algo_id}."],
+            )
+        if plan.algo_id in self._executed_reports:
+            prior = self._executed_reports[plan.algo_id]
+            return prior.model_copy(update={"duplicate_suppressed": True})
+
+        # 2. Quotex Quarantine Check
+        quarantined, q_reason = is_quarantined_symbol(plan.symbol)
+        if quarantined:
+            report = AlgoExecutionReport(
+                algo_id=plan.algo_id,
+                symbol=plan.symbol,
+                side=plan.side,
+                status="REJECTED",
+                parent_quantity=plan.parent_quantity,
+                filled_quantity=0.0,
+                arrival_price=plan.arrival_price,
+                realized_vwap=0.0,
+                market_vwap=plan.arrival_price,
+                arrival_slippage_bps=0.0,
+                market_vwap_slippage_bps=0.0,
+                total_fees_paid=0.0,
+                slices_executed_count=0,
+                slices_total_count=len(plan.slices),
+                slices_rejected_count=len(plan.slices),
+                errors=[f"QUOTEX_EXECUTION_QUARANTINED: {q_reason}"],
+            )
+            self._executed_reports[plan.algo_id] = report
+            return report
+
+        if not plan.slices:
+            report = AlgoExecutionReport(
+                algo_id=plan.algo_id,
+                symbol=plan.symbol,
+                side=plan.side,
+                status="REJECTED",
+                parent_quantity=plan.parent_quantity,
+                filled_quantity=0.0,
+                arrival_price=plan.arrival_price,
+                realized_vwap=0.0,
+                market_vwap=plan.arrival_price,
+                arrival_slippage_bps=0.0,
+                market_vwap_slippage_bps=0.0,
+                total_fees_paid=0.0,
+                slices_executed_count=0,
+                slices_total_count=0,
+                errors=["AlgoExecutionPlan has zero child slices."],
+            )
+            self._executed_reports[plan.algo_id] = report
+            return report
+
+        self._active_algo_ids.add(plan.algo_id)
         filled_qty = 0.0
         total_dollars = 0.0
         total_fees = 0.0
         executed_slices = 0
+        rejected_slices = 0
+        failed_slices = 0
+        unreconciled_slices = 0
+        errors: List[str] = []
 
-        # Use simulated price series or fallback to arrival price with minor brownian drift
+        try:
+            place_sig = inspect.signature(client.place_order)
+            accepts_risk_token = (
+                "risk_token" in place_sig.parameters
+                or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD
+                    for p in place_sig.parameters.values()
+                )
+            )
+        except (TypeError, ValueError):
+            accepts_risk_token = False
+
         prices = simulated_prices or [plan.arrival_price] * len(plan.slices)
         market_vwap_dollars = 0.0
         market_vwap_vol = 0.0
 
-        for idx, slc in enumerate(plan.slices):
-            fill_price = prices[idx % len(prices)]
-            market_vwap_dollars += fill_price * slc.quantity
-            market_vwap_vol += slc.quantity
+        try:
+            for idx, slc in enumerate(plan.slices):
+                fill_price = prices[idx % len(prices)]
+                market_vwap_dollars += fill_price * slc.quantity
+                market_vwap_vol += slc.quantity
 
-            if not fast_simulation and slc.time_offset_seconds > 0:
-                await asyncio.sleep(0.01)
+                if not fast_simulation and slc.time_offset_seconds > 0:
+                    await asyncio.sleep(0.01)
 
-            res = await client.place_order(
-                symbol=plan.symbol,
-                side=plan.side,
-                order_type="MARKET",
-                quantity=slc.quantity,
-                price=fill_price,
-                client_order_id=f"{plan.algo_id}_{slc.slice_index}",
-            )
+                child_oid = f"{plan.algo_id}_{slc.slice_index}"
+                slc.child_order_id = child_oid
 
-            executed_qty = float(res.get("executed_quantity", slc.quantity))
-            realized_price = float(res.get("price", fill_price))
-            fee = float(res.get("fee", realized_price * executed_qty * 0.001))
+                slice_token: Any | None = None
+                if isinstance(risk_tokens, dict):
+                    slice_token = risk_tokens.get(slc.slice_index, risk_tokens.get(idx))
+                elif isinstance(risk_tokens, list) and idx < len(risk_tokens):
+                    slice_token = risk_tokens[idx]
 
-            slc.executed = True
-            slc.executed_price = realized_price
-            slc.executed_quantity = executed_qty
-            slc.execution_fee = fee
+                call_kwargs: Dict[str, Any] = {
+                    "symbol": plan.symbol,
+                    "side": plan.side,
+                    "order_type": "MARKET",
+                    "quantity": slc.quantity,
+                    "price": fill_price,
+                    "client_order_id": child_oid,
+                }
+                if accepts_risk_token:
+                    call_kwargs["risk_token"] = slice_token
 
-            filled_qty += executed_qty
-            total_dollars += executed_qty * realized_price
-            total_fees += fee
-            executed_slices += 1
+                res: Optional[Dict[str, Any]] = None
+                had_timeout_or_error = False
+                try:
+                    coro = client.place_order(**call_kwargs)
+                    if slice_timeout_seconds and slice_timeout_seconds > 0:
+                        res = await asyncio.wait_for(coro, timeout=slice_timeout_seconds)
+                    else:
+                        res = await coro
+                except asyncio.TimeoutError:
+                    had_timeout_or_error = True
+                    errors.append(f"Slice {slc.slice_index} timed out after {slice_timeout_seconds}s ({child_oid}).")
+                except Exception as exc:
+                    had_timeout_or_error = True
+                    errors.append(f"Slice {slc.slice_index} error ({child_oid}): {exc}")
 
-        realized_vwap = round(total_dollars / filled_qty, 4) if filled_qty > 0 else plan.arrival_price
+                if had_timeout_or_error:
+                    reconciled: Optional[Dict[str, Any]] = None
+                    try:
+                        status_coro = client.get_order_status(child_oid)
+                        if slice_timeout_seconds and slice_timeout_seconds > 0:
+                            reconciled = await asyncio.wait_for(
+                                status_coro, timeout=min(float(slice_timeout_seconds), 5.0)
+                            )
+                        else:
+                            reconciled = await status_coro
+                    except Exception as rec_exc:
+                        errors.append(f"Slice {slc.slice_index} reconciliation query failed: {rec_exc}")
+
+                    rec_status = str((reconciled or {}).get("status", "UNKNOWN")).strip().upper()
+                    if rec_status in ("FILLED", "PARTIALLY_FILLED"):
+                        res = reconciled
+                    elif rec_status in ("REJECTED", "FAILED", "CANCELLED"):
+                        slc.executed = False
+                        slc.executed_quantity = 0.0
+                        slc.status = rec_status
+                        slc.error_reason = errors[-1]
+                        if rec_status == "REJECTED":
+                            rejected_slices += 1
+                        else:
+                            failed_slices += 1
+                        continue
+                    else:
+                        slc.executed = False
+                        slc.executed_quantity = 0.0
+                        slc.status = "UNKNOWN_REQUIRES_RECONCILIATION"
+                        slc.error_reason = errors[-1]
+                        unreconciled_slices += 1
+                        continue
+
+                if not isinstance(res, dict):
+                    slc.executed = False
+                    slc.executed_quantity = 0.0
+                    slc.status = "FAILED"
+                    slc.error_reason = f"Malformed non-dict execution response for slice {slc.slice_index}."
+                    errors.append(slc.error_reason)
+                    failed_slices += 1
+                    continue
+
+                child_status = str(res.get("status", "UNKNOWN")).strip().upper()
+                slc.status = child_status
+
+                if child_status in ("FILLED", "PARTIALLY_FILLED"):
+                    raw_qty = res.get("filled_quantity")
+                    if raw_qty is None:
+                        raw_qty = res.get("executed_quantity")
+                    try:
+                        executed_qty = float(raw_qty) if raw_qty is not None else 0.0
+                    except (TypeError, ValueError):
+                        executed_qty = 0.0
+
+                    if not math.isfinite(executed_qty) or executed_qty <= 0.0:
+                        slc.executed = False
+                        slc.executed_quantity = 0.0
+                        slc.status = "UNKNOWN_REQUIRES_RECONCILIATION"
+                        slc.error_reason = (
+                            f"Slice {slc.slice_index} reported {child_status} without valid positive fill quantity ({raw_qty!r})."
+                        )
+                        errors.append(slc.error_reason)
+                        unreconciled_slices += 1
+                        continue
+
+                    raw_px = res.get("filled_price", res.get("executed_price", res.get("price")))
+                    try:
+                        realized_price = float(raw_px) if raw_px is not None else float(fill_price)
+                    except (TypeError, ValueError):
+                        realized_price = float(fill_price)
+                    if not math.isfinite(realized_price) or realized_price <= 0.0:
+                        realized_price = float(fill_price)
+
+                    try:
+                        fee = float(res.get("fee") or 0.0)
+                    except (TypeError, ValueError):
+                        fee = 0.0
+                    if not math.isfinite(fee) or fee < 0.0:
+                        fee = 0.0
+
+                    slc.executed = True
+                    slc.executed_price = realized_price
+                    slc.executed_quantity = executed_qty
+                    slc.execution_fee = fee
+
+                    filled_qty += executed_qty
+                    total_dollars += executed_qty * realized_price
+                    total_fees += fee
+                    executed_slices += 1
+                    if child_status == "PARTIALLY_FILLED" or executed_qty < slc.quantity * 0.999:
+                        reason = str(res.get("reason") or f"Partial slice fill ({executed_qty}/{slc.quantity}).")
+                        slc.error_reason = reason
+                elif child_status == "REJECTED":
+                    slc.executed = False
+                    slc.executed_quantity = 0.0
+                    slc.error_reason = str(res.get("reason") or res.get("rejection_code") or "Child order rejected.")
+                    errors.append(f"Slice {slc.slice_index} REJECTED: {slc.error_reason}")
+                    rejected_slices += 1
+                elif child_status in ("FAILED", "ERROR", "CANCELLED"):
+                    slc.executed = False
+                    slc.executed_quantity = 0.0
+                    slc.error_reason = str(res.get("reason") or f"Child status {child_status}.")
+                    errors.append(f"Slice {slc.slice_index} {child_status}: {slc.error_reason}")
+                    failed_slices += 1
+                else:
+                    slc.executed = False
+                    slc.executed_quantity = 0.0
+                    slc.error_reason = str(res.get("reason") or f"Ambiguous child status {child_status}.")
+                    errors.append(f"Slice {slc.slice_index} ambiguous ({child_status}): {slc.error_reason}")
+                    unreconciled_slices += 1
+        finally:
+            self._active_algo_ids.discard(plan.algo_id)
+
+        realized_vwap = round(total_dollars / filled_qty, 4) if filled_qty > 0 else 0.0
         market_vwap = round(market_vwap_dollars / market_vwap_vol, 4) if market_vwap_vol > 0 else plan.arrival_price
 
-        # Arrival Price Slippage:
-        # BUY: (Realized - Arrival) / Arrival * 10,000 (paying more is positive slippage drag)
-        # SELL: (Arrival - Realized) / Arrival * 10,000 (selling lower is positive slippage drag)
-        if plan.side == "BUY":
-            arrival_slip_bps = ((realized_vwap - plan.arrival_price) / plan.arrival_price) * 10_000.0
+        if filled_qty > 0 and plan.arrival_price > 0 and market_vwap > 0:
+            if plan.side == "BUY":
+                arrival_slip_bps = ((realized_vwap - plan.arrival_price) / plan.arrival_price) * 10_000.0
+                vwap_slip_bps = ((realized_vwap - market_vwap) / market_vwap) * 10_000.0
+            else:
+                arrival_slip_bps = ((plan.arrival_price - realized_vwap) / plan.arrival_price) * 10_000.0
+                vwap_slip_bps = ((market_vwap - realized_vwap) / market_vwap) * 10_000.0
         else:
-            arrival_slip_bps = ((plan.arrival_price - realized_vwap) / plan.arrival_price) * 10_000.0
+            arrival_slip_bps = 0.0
+            vwap_slip_bps = 0.0
 
-        # Market VWAP Slippage: (Realized - Market_VWAP) / Market_VWAP * 10,000
-        if plan.side == "BUY":
-            vwap_slip_bps = ((realized_vwap - market_vwap) / market_vwap) * 10_000.0
+        if unreconciled_slices > 0:
+            report_status = "UNKNOWN_REQUIRES_RECONCILIATION"
+        elif filled_qty <= 0.0:
+            report_status = "REJECTED" if (rejected_slices > 0 and failed_slices == 0) else "FAILED"
+        elif filled_qty < plan.parent_quantity * 0.999 or rejected_slices > 0 or failed_slices > 0:
+            report_status = "PARTIALLY_COMPLETED"
         else:
-            vwap_slip_bps = ((market_vwap - realized_vwap) / market_vwap) * 10_000.0
+            report_status = "COMPLETED"
 
         logger.info(
-            "Algorithmic execution completed",
+            "Algorithmic execution finished",
             algo_id=plan.algo_id,
+            status=report_status,
             type=plan.algo_type.value,
             filled=round(filled_qty, 6),
+            parent_qty=plan.parent_quantity,
             realized_vwap=realized_vwap,
             arrival_slippage_bps=round(arrival_slip_bps, 2),
         )
 
-        return AlgoExecutionReport(
+        report = AlgoExecutionReport(
             algo_id=plan.algo_id,
             symbol=plan.symbol,
             side=plan.side,
-            status="COMPLETED" if filled_qty >= plan.parent_quantity * 0.999 else "PARTIALLY_FILLED",
+            status=report_status,
             parent_quantity=plan.parent_quantity,
             filled_quantity=round(filled_qty, 6),
             arrival_price=plan.arrival_price,
@@ -317,4 +547,11 @@ class AlgoEngine:
             total_fees_paid=round(total_fees, 4),
             slices_executed_count=executed_slices,
             slices_total_count=len(plan.slices),
+            slices_rejected_count=rejected_slices,
+            slices_failed_count=failed_slices,
+            slices_unreconciled_count=unreconciled_slices,
+            reconciliation_required=unreconciled_slices > 0,
+            errors=errors,
         )
+        self._executed_reports[plan.algo_id] = report
+        return report

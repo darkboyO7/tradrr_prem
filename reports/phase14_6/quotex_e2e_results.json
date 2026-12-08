@@ -1,0 +1,278 @@
+{
+  "isolated_storage_root": "D:\\ant\\scratch\\phase14_6\\persistent_quotex_e2e_store",
+  "production_storage_100pct_untouched": true,
+  "phase1_session": {
+    "live_mode_status": {
+      "provider": "Quotex",
+      "live_mode_status": "UNAVAILABLE",
+      "official_api_documented": false,
+      "authorized": false,
+      "api_endpoint": null,
+      "historical_import_mode": "ACTIVE",
+      "execution_prohibited": true,
+      "reason": "Quotex (qxbroker.com) provides no official documented public REST API, WebSocket API, or developer API keys. Unofficial reverse-engineered protocols, browser automation, scraping, and binary-options execution are prohibited; Historical CSV/JSON Import mode remains active."
+    },
+    "direct_connect_blocked": true,
+    "csv_import": {
+      "import_id": "qx_imp_a7f3bb61b5",
+      "timestamp_utc": "2026-12-04T13:54:37.502346+00:00",
+      "filename": "quotex_eurusd_otc_5m.csv",
+      "file_sha256": "e6bb9c037f6f80e3",
+      "symbol": "QUOTEX:EURUSD_OTC",
+      "canonical_symbol": "QUOTEX:EURUSD_OTC",
+      "timeframe": "5m",
+      "status": "PARTIAL",
+      "row_count": 63,
+      "imported_count": 61,
+      "total_stored": 60,
+      "error_count": 2,
+      "errors": [
+        "Line 63: [QUOTEX_INVALID_RESPONSE] Volume must be a finite non-negative number: inf.",
+        "Line 64: Unparseable or invalid timezone timestamp format: BAD_TZ"
+      ],
+      "duplicate_count": 1,
+      "out_of_order_count": 0,
+      "gap_count": 0,
+      "gaps": [],
+      "has_volume": false,
+      "timezone": "UTC",
+      "min_ts": "2026-11-20T08:00:00+00:00",
+      "max_ts": "2026-11-20T12:55:00+00:00",
+      "last_close": 1.0968
+    },
+    "json_import": {
+      "import_id": "qx_imp_b17f744ed0",
+      "timestamp_utc": "2026-12-04T13:54:37.721959+00:00",
+      "filename": "quotex_eurusd_15m.json",
+      "file_sha256": "790f38beeec906d0",
+      "symbol": "QUOTEX:EURUSD",
+      "canonical_symbol": "QUOTEX:EURUSD",
+      "timeframe": "15m",
+      "status": "SUCCESS",
+      "row_count": 40,
+      "imported_count": 40,
+      "total_stored": 40,
+      "error_count": 0,
+      "errors": [],
+      "duplicate_count": 0,
+      "out_of_order_count": 0,
+      "gap_count": 0,
+      "gaps": [],
+      "has_volume": true,
+      "timezone": "UTC",
+      "min_ts": "2026-11-20T06:00:00+00:00",
+      "max_ts": "2026-11-20T15:45:00+00:00",
+      "last_close": 1.0998
+    },
+    "analysis": {
+      "has_imported_data": true,
+      "execution_prohibited": true,
+      "prediction_id": "qx_pred_093397cb2288",
+      "canonical_symbol": "QUOTEX:EURUSD_OTC",
+      "timeframe": "5m",
+      "horizon": "1h",
+      "bar_count": 60,
+      "last_price": 1.0968,
+      "indicators": {
+        "ema_9": 1.0957,
+        "ema_20": 1.0941,
+        "ema_50": 1.0906,
+        "ema_200": 1.0844,
+        "ema_stack": "BULLISH",
+        "rsi_14": 100.0,
+        "rsi_state": "OVERBOUGHT",
+        "macd_line": 0.0019,
+        "macd_signal": 0.0019,
+        "macd_hist": 0.0,
+        "bb_upper": 1.0975,
+        "bb_middle": 1.0941,
+        "bb_lower": 1.0908,
+        "atr_14": 0.0007,
+        "vwap": null,
+        "vwap_diff_pct": 0.0,
+        "rvol_20": 0.0
+      },
+      "structure": {
+        "higher_high": true,
+        "higher_low": true,
+        "lower_high": false,
+        "lower_low": false,
+        "trend_structure_score": 2,
+        "resistance_level": 1.0967,
+        "support_level": 1.0907,
+        "dist_to_resistance_pct": -0.01,
+        "dist_to_support_pct": 0.559,
+        "is_breakout": true,
+        "is_breakdown": false,
+        "is_consolidating": true,
+        "momentum_shift": "NONE",
+        "volatility_state": "SQUEEZE"
+      },
+      "regime": {
+        "regime": "STRONG_BULLISH",
+        "confidence": 0.95,
+        "rationale": "Strong bullish trend with full EMA alignment and ADX=98.7 (+DI > -DI)."
+      },
+      "ml_model_status": "UNAVAILABLE (No approved ML model for synthetic/imported OTC; deterministic indicators & statistical forecast active)",
+      "data_provenance_label": "IMPORTED_HISTORICAL (2026-11-20..2026-11-20T12:55:00 UTC)",
+      "freshness_label": "IMPORTED_HISTORICAL",
+      "is_live_verified": false,
+      "live_mode_status": "UNAVAILABLE",
+      "analytical_outlook": {
+        "bias": "BUY",
+        "confidence_pct": 74,
+        "actionable_execution": "NO-TRADE (QUARANTINED)"
+      },
+      "uncertainty": {
+        "score": 0.402,
+        "level": "MODERATE",
+        "probabilities": {
+          "buy_pct": 74.5,
+          "neutral_pct": 20.5,
+          "sell_pct": 5.0
+        }
+      },
+      "why_bullets": [
+        "Imported CSV/JSON Analysis (60 5m bars, TZ=UTC, Volume=Not Supplied)",
+        "MARKET_CLOSED: Trading session is closed; active trade execution paused",
+        "CONVICTION BUY (1h): Composite Score 0.60 >= 0.55 (Margin: 0.55 >= 0.06)",
+        "Technical State: RSI=100.0, +DI/-DI=39.5/0.0, MACD_H=0.000, PctB=0.90",
+        "Pattern Similarity: Bullish historical analog (100.0% win rate across 5 matches)",
+        "Developing Day: Open=1.08, VWAP=1.09117 (+0.52%), OR=BROKEN_UP",
+        "Multi-Timeframe Sync: Bias=BULLISH (Alignment=+1.00, BullTFs=5/BearTFs=0)",
+        "QUOTEX IMPORTED ANALYSIS ONLY: Computed strictly from imported CSV/JSON bars; direct feed unavailable & execution permanently prohibited."
+      ]
+    },
+    "eval_qx_freshness_label": "IMPORTED_HISTORICAL",
+    "eval_qx_is_live_verified": false,
+    "risk_quarantine_code": "QUOTEX_EXECUTION_QUARANTINED",
+    "risk_token_issued": false,
+    "paper_quotex_rejected_code": "QUOTEX_EXECUTION_QUARANTINED",
+    "other_market_nse_status_present": true
+  },
+  "phase2_restart_session": {
+    "prior_prediction_count_before_ui_refresh": 3,
+    "post_restart_mode_badge": "MODE: IMPORTED HISTORICAL (READ-ONLY)",
+    "post_restart_live_badge": "LIVE MODE: UNAVAILABLE (NO OFFICIAL API)",
+    "post_restart_candles_rows": 60,
+    "post_restart_import_history_rows": 2,
+    "post_restart_prediction_history_rows": 7,
+    "post_restart_eval_freshness_label": "IMPORTED_HISTORICAL",
+    "post_restart_eval_is_live_verified": false,
+    "latest_persisted_prediction": {
+      "canonical_symbol": "QUOTEX:EURUSD_OTC",
+      "timeframe": "5m",
+      "horizon": "1h",
+      "bar_count": 60,
+      "last_price": 1.0968,
+      "research_bias": "BUY",
+      "action": "NO-TRADE (QUARANTINED)",
+      "confidence_pct": 74,
+      "uncertainty_score": 0.402,
+      "uncertainty_level": "MODERATE",
+      "ml_model_status": "UNAVAILABLE (No approved ML model for synthetic/imported OTC; deterministic indicators & statistical forecast active)",
+      "provenance": "IMPORTED_HISTORICAL",
+      "data_provenance_label": "IMPORTED_HISTORICAL (2026-11-20..2026-11-20T12:55:00 UTC)",
+      "is_live_verified": false,
+      "execution_prohibited": true,
+      "source_provider": "quotex_import",
+      "live_mode_status": "UNAVAILABLE",
+      "prediction_id": "qx_pred_093397cb2288",
+      "recorded_at_utc": "2026-12-04T13:54:38.183957+00:00"
+    }
+  },
+  "isolated_artifacts": {
+    "data\\paper_trading\\forex_account_state.json": {
+      "size": 438,
+      "sha256": "9755b2ace88b0b2babe0ad58b289b627d9fe62809d68a011e35390e9a46c81ec",
+      "strictly_inside_iso_root": true
+    },
+    "data\\paper_trading\\paper_order_ledger.jsonl": {
+      "size": 1015,
+      "sha256": "426b0e67f4dc0c074562a4498ed81d882495ace9024f47a14ebc21cb09da4859",
+      "strictly_inside_iso_root": true
+    },
+    "data\\paper_trading\\paper_positions.jsonl": {
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "strictly_inside_iso_root": true
+    },
+    "data\\paper_trading\\paper_risk_state.json": {
+      "size": 453,
+      "sha256": "30c7038ecf0347569868df094e03309509272c61fd0cb509cb5b5cb280f45abb",
+      "strictly_inside_iso_root": true
+    },
+    "data\\paper_trading\\paper_session_state.json": {
+      "size": 595,
+      "sha256": "20ec2aeb2d27b189ed22c85448440ee63fd482445aeb1c3091bd91b077041686",
+      "strictly_inside_iso_root": true
+    },
+    "data\\paper_trading\\paper_trade_outcomes.jsonl": {
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "strictly_inside_iso_root": true
+    },
+    "data\\universe\\quotex\\analysis_prediction_history.jsonl": {
+      "size": 5230,
+      "sha256": "4ee5670be9e5d5d5458cb6c4515f4a4301e504c3a5464cd18511f41a2bc32e26",
+      "strictly_inside_iso_root": true
+    },
+    "data\\universe\\quotex\\candles\\QUOTEX_EURUSD__15m.json": {
+      "size": 20565,
+      "sha256": "13af426be6a1d8a5717a6caf65bce7c83a5958bc42327bcceb05437c9e3ebd99",
+      "strictly_inside_iso_root": true
+    },
+    "data\\universe\\quotex\\candles\\QUOTEX_EURUSD_OTC__5m.json": {
+      "size": 30853,
+      "sha256": "c37d0c7a21b850fdf76011d774e5919bba12ea3c4a60d5182dd7473165bcd1d7",
+      "strictly_inside_iso_root": true
+    },
+    "data\\universe\\quotex\\import_history.jsonl": {
+      "size": 1309,
+      "sha256": "1e2a05f0ef2f9882a08884a14d3988f2598a22ffa21f90f685704a68a9f3656d",
+      "strictly_inside_iso_root": true
+    },
+    "inputs\\quotex_eurusd_15m.json": {
+      "size": 6648,
+      "sha256": "d9cd31fc782230a5a4ccd6000b5dac57f76bbab3c843a0792c9056e0768d3bbc",
+      "strictly_inside_iso_root": true
+    },
+    "inputs\\quotex_eurusd_otc_5m.csv": {
+      "size": 3842,
+      "sha256": "fdf6f3febe281584d9099a9c1e55f93f515adaf33264c1999852cacb448f4e39",
+      "strictly_inside_iso_root": true
+    },
+    "logs\\desktop_app.log": {
+      "size": 12955,
+      "sha256": "731b6481c21b1781ae4b4c363ffe7b8a843238b760702376dfe5ef0e68019deb",
+      "strictly_inside_iso_root": true
+    }
+  },
+  "screenshots": {
+    "01_qx_initial_unavailable.png": {
+      "path": "D:\\ant\\reports\\phase14_6\\screenshots\\01_qx_initial_unavailable.png",
+      "size": 176011,
+      "sha256": "27be536bf82a25d606bab978fae02f67df36884e8dbd455681322b2bc0bbb7e0"
+    },
+    "02_qx_imported_chart.png": {
+      "path": "D:\\ant\\reports\\phase14_6\\screenshots\\02_qx_imported_chart.png",
+      "size": 226767,
+      "sha256": "a7b855a17f83a15656c25cf677abf4c2861476740360ad6a45c097bb986e588a"
+    },
+    "03_qx_audit_gaps_errors.png": {
+      "path": "D:\\ant\\reports\\phase14_6\\screenshots\\03_qx_audit_gaps_errors.png",
+      "size": 189220,
+      "sha256": "c250549fc429e80ee67aeb40e407a5542d2752d18db4fb8e18c09d7636d18f27"
+    },
+    "04_qx_prediction_history.png": {
+      "path": "D:\\ant\\reports\\phase14_6\\screenshots\\04_qx_prediction_history.png",
+      "size": 194996,
+      "sha256": "94dfd03e0890ab7ab0a1728addc660210067650f29a7ee3d83d8d927c7b6efc1"
+    },
+    "05_qx_post_restart_reconstruction.png": {
+      "path": "D:\\ant\\reports\\phase14_6\\screenshots\\05_qx_post_restart_reconstruction.png",
+      "size": 201305,
+      "sha256": "dcac9bef1b66ca48f35599a433bd966dc7de5300ccb316597bb78c84c0759039"
+    }
+  }
+}

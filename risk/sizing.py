@@ -1,15 +1,17 @@
 """Trading Intelligence Platform - Position Sizing Engine.
 
 Implements Fixed Fractional, Volatility-Adjusted, and Fractional Kelly sizing algorithms.
+All calculations are strictly research and simulation outputs — no live orders are placed.
 """
 
-
+from __future__ import annotations
 
 import math
+from typing import Any
 
 
 class PositionSizer:
-    """Calculates safe, risk-managed order quantities."""
+    """Calculates safe, risk-managed order quantities for quantitative research and simulation."""
 
     @staticmethod
     def calculate_fixed_fractional_size(
@@ -22,14 +24,14 @@ class PositionSizer:
         """Calculate order quantity such that hitting the stop loss loses exactly `risk_per_trade_pct` of equity.
 
         Args:
-            equity: Current portfolio equity in base currency (e.g., USD).
+            equity: Current portfolio equity in base currency.
             entry_price: Anticipated execution price.
             stop_loss: Validated stop loss level.
             risk_per_trade_pct: Fraction of equity to risk (e.g. 0.015 = 1.5%).
             max_position_pct: Maximum position notional value as fraction of equity.
 
         Returns:
-            Approved asset quantity (e.g. BTC or ETH units).
+            Approved asset quantity (research output only).
         """
         if (
             math.isnan(equity) or math.isinf(equity) or
@@ -66,7 +68,7 @@ class PositionSizer:
         target_vol_dollars: float,
         atr_multiplier: float = 1.5,
     ) -> float:
-        """Calculate quantity scaling inversely with recent market ATR."""
+        """Calculate quantity scaling inversely with recent market ATR (research output only)."""
         if (
             math.isnan(atr) or math.isinf(atr) or
             math.isnan(entry_price) or math.isinf(entry_price) or
@@ -111,3 +113,80 @@ class PositionSizer:
         safe_kelly = full_kelly * fraction
         # Hard ceiling at 5% of equity
         return round(min(0.05, safe_kelly), 4)
+
+    @classmethod
+    def calculate_research_position_envelope(
+        cls,
+        equity: float,
+        entry_price: float,
+        stop_loss: float,
+        take_profit: float,
+        atr: float,
+        fee_rate: float = 0.0003,
+        slippage_rate: float = 0.0005,
+        risk_per_trade_pct: float = 0.015,
+        max_position_pct: float = 0.25,
+    ) -> dict[str, Any]:
+        """Comprehensive research position sizing and transaction cost friction analysis.
+
+        Returns an analytical sizing summary for backtesting and risk research.
+        DOES NOT execute trades or simulate fills.
+        """
+        # Validate inputs
+        if (
+            math.isnan(equity) or math.isinf(equity) or equity <= 0 or
+            math.isnan(entry_price) or math.isinf(entry_price) or entry_price <= 0 or
+            math.isnan(stop_loss) or math.isinf(stop_loss) or stop_loss <= 0 or
+            math.isnan(take_profit) or math.isinf(take_profit) or take_profit <= 0
+        ):
+            return {
+                "is_valid": False,
+                "reason": "Non-numeric or non-positive price/equity inputs",
+                "is_research_output": True,
+            }
+
+        sl_distance = abs(entry_price - stop_loss)
+        tp_distance = abs(take_profit - entry_price)
+
+        if sl_distance <= 0:
+            return {
+                "is_valid": False,
+                "reason": "Stop loss distance is zero",
+                "is_research_output": True,
+            }
+
+        fixed_size = cls.calculate_fixed_fractional_size(
+            equity=equity,
+            entry_price=entry_price,
+            stop_loss=stop_loss,
+            risk_per_trade_pct=risk_per_trade_pct,
+            max_position_pct=max_position_pct,
+        )
+
+        target_vol_dollars = equity * risk_per_trade_pct
+        vol_adj_size = cls.calculate_volatility_adjusted_size(
+            equity=equity,
+            entry_price=entry_price,
+            atr=atr if (atr > 0 and math.isfinite(atr)) else sl_distance,
+            target_vol_dollars=target_vol_dollars,
+        )
+
+        # Transaction cost and friction analysis
+        friction_rate = 2.0 * (fee_rate + slippage_rate)
+        friction_cost_per_unit = entry_price * friction_rate
+        total_friction_dollars = friction_cost_per_unit * fixed_size
+        net_reward_per_unit = tp_distance - friction_cost_per_unit
+        net_rr = net_reward_per_unit / sl_distance if sl_distance > 0 else 0.0
+
+        return {
+            "is_valid": True,
+            "fixed_fractional_quantity": fixed_size,
+            "volatility_adjusted_quantity": vol_adj_size,
+            "notional_exposure": round(fixed_size * entry_price, 2),
+            "effective_leverage": round((fixed_size * entry_price) / equity, 4),
+            "gross_risk_reward_ratio": round(tp_distance / sl_distance, 4),
+            "net_risk_reward_ratio": round(net_rr, 4),
+            "roundtrip_friction_cost_dollars": round(total_friction_dollars, 4),
+            "friction_drag_pct": round((friction_cost_per_unit / tp_distance) * 100.0, 2) if tp_distance > 0 else 100.0,
+            "is_research_output": True,
+        }

@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import sys
+import threading
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
@@ -15,17 +16,58 @@ from typing import Any
 # Context variable for request / correlation tracing
 correlation_id_ctx: ContextVar[str | None] = ContextVar("correlation_id", default=None)
 
+_SECRET_LOCK = threading.RLock()
+_REGISTERED_SECRETS: set[str] = set()
+
 # Regular expressions for scrubbing sensitive keys and tokens
 SENSITIVE_PATTERNS = [
     re.compile(r"(?i)(password|secret|token|api[_-]?key|auth|bearer|passphrase)[\"']?\s*[:=]\s*[\"']?([^\"'\s,]+)[\"']?"),
 ]
+BEARER_PATTERN = re.compile(r"(?i)\bBearer\s+([A-Za-z0-9._~+/=-]{8,})\b")
+BRIDGE_TOKEN_PATTERN = re.compile(r"\bjvb_[A-Za-z0-9_-]{12,}\b")
 
 
-def redact_sensitive_data(text: str) -> str:
-    """Scrub sensitive credentials, passwords, and tokens from log messages."""
+def register_sensitive_secret(secret: str | None) -> None:
+    """Register an opaque runtime secret string so logs always scrub it."""
+    if secret and len(secret) >= 8:
+        with _SECRET_LOCK:
+            _REGISTERED_SECRETS.add(secret)
+
+
+def clear_registered_secrets() -> None:
+    """Clear registered runtime secrets (primarily for isolated test cleanup)."""
+    with _SECRET_LOCK:
+        _REGISTERED_SECRETS.clear()
+
+
+def redact_sensitive_data(text: Any) -> Any:
+    """Scrub sensitive credentials, passwords, bearer values, and bridge tokens from logs."""
+    if isinstance(text, (dict, list, tuple)):
+        return _redact_value(text)
+    if not text or not isinstance(text, str):
+        return text
+    with _SECRET_LOCK:
+        secrets_snapshot = sorted(_REGISTERED_SECRETS, key=len, reverse=True)
+    for sec in secrets_snapshot:
+        if sec in text:
+            text = text.replace(sec, "[REDACTED]")
     for pattern in SENSITIVE_PATTERNS:
         text = pattern.sub(r'\1="[REDACTED]"', text)
+    text = BEARER_PATTERN.sub("Bearer [REDACTED]", text)
+    text = BRIDGE_TOKEN_PATTERN.sub("[REDACTED_BRIDGE_TOKEN]", text)
     return text
+
+
+def _redact_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return redact_sensitive_data(value)
+    if isinstance(value, dict):
+        return {k: ("[REDACTED]" if str(k).lower() in {"token", "secret", "password", "authorization", "api_key", "bearer"} else _redact_value(v)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_value(v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_redact_value(v) for v in value)
+    return value
 
 
 class StructuredJsonFormatter(logging.Formatter):
@@ -51,10 +93,13 @@ class StructuredJsonFormatter(logging.Formatter):
         if hasattr(record, "extra_fields") and isinstance(record.extra_fields, dict):
             for k, v in record.extra_fields.items():
                 if k not in log_obj:
-                    log_obj[k] = v
+                    if str(k).lower() in {"token", "secret", "password", "authorization", "api_key", "bearer"}:
+                        log_obj[k] = "[REDACTED]"
+                    else:
+                        log_obj[k] = _redact_value(v)
 
         if record.exc_info:
-            log_obj["exception"] = self.formatException(record.exc_info)
+            log_obj["exception"] = redact_sensitive_data(self.formatException(record.exc_info))
 
         return json.dumps(log_obj, default=str)
 
@@ -80,14 +125,15 @@ class ColoredConsoleFormatter(logging.Formatter):
 
         extra_str = ""
         if hasattr(record, "extra_fields") and isinstance(record.extra_fields, dict):
-            extra_str = " " + " ".join(f"{k}={v}" for k, v in record.extra_fields.items())
+            clean_extra = _redact_value(record.extra_fields)
+            extra_str = " " + " ".join(f"{k}={v}" for k, v in clean_extra.items())
 
         msg = (
             f"{color}{time_str} | {record.levelname:<8} | "
             f"{record.name}:{record.lineno}{cid_str} | {raw_msg}{extra_str}{self.RESET}"
         )
         if record.exc_info:
-            msg += "\n" + self.formatException(record.exc_info)
+            msg += "\n" + redact_sensitive_data(self.formatException(record.exc_info))
         return msg
 
 

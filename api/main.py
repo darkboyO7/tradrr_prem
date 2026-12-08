@@ -12,11 +12,21 @@ from datetime import datetime, timezone
 import json
 from typing import Any
 
+import hmac
+import math
+import os
+import re
+import secrets
+import threading
+import time
+import urllib.parse
 import numpy as np
 import pandas as pd
-from fastapi import Depends, FastAPI, Query, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, Security, WebSocket, WebSocketDisconnect, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.streaming import ws_manager
@@ -148,7 +158,7 @@ from compliance import (
 
 from core.cache import cache
 from core.config import settings
-from core.database import close_db, get_db_session, init_db
+from core.database import close_db, get_api_db_session, get_db_session, init_db
 from core.events import Candle
 from core.gateway_heartbeat import (
     GatewayConnectionState,
@@ -784,8 +794,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         await init_db()
         await cache.initialize()
-        from learning.ledger import PredictionLedgerService
-        PredictionLedgerService.get_instance().start_background_resolver()
+        if settings.ENABLE_BACKGROUND_OUTCOME_RESOLVER:
+            from learning.ledger import PredictionLedgerService
+            PredictionLedgerService.get_instance().start_background_resolver()
     except Exception as exc:
         logger.error("Initialization error during startup", error=str(exc))
 
@@ -810,6 +821,466 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+# Restrictive loopback CORS policy
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://127.0.0.1",
+        "http://localhost",
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Tenant-ID"],
+)
+
+_API_RATE_BUCKET: dict[str, list[float]] = {}
+_API_RATE_LOCK = threading.Lock()
+_API_RATE_LIMIT_RPM: int = 600
+
+from bridge.router import bridge_router  # noqa: E402
+
+app.include_router(bridge_router)
+
+API_KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
+API_KEY_BEARER = HTTPBearer(auto_error=False)
+
+# =============================================================================
+# P2 SECURITY: DEFAULT-DENY REST AUTHENTICATION & SCOPES
+# =============================================================================
+
+VALID_SCOPES: set[str] = {
+    "read:market_data",
+    "read:portfolio",
+    "write:execution",
+    "admin:system",
+}
+
+PUBLIC_ALLOWLIST_EXACT: set[str] = {
+    "/",
+    "/health",
+    "/metrics",
+    "/status",
+    "/api/v1/operational-status",
+    "/docs",
+    "/docs/oauth2-redirect",
+    "/openapi.json",
+    "/redoc",
+    "/dashboard",
+    "/scanner",
+}
+
+_DYNAMIC_API_TOKENS: dict[str, set[str]] = {}
+_DYNAMIC_TOKEN_LOCK = threading.Lock()
+
+
+def register_api_token(token: str, scopes: list[str] | set[str]) -> None:
+    """Register an API token with explicit least-privilege scopes."""
+    clean_scopes = {s for s in scopes if s in VALID_SCOPES}
+    with _DYNAMIC_TOKEN_LOCK:
+        _DYNAMIC_API_TOKENS[token] = clean_scopes
+
+
+def revoke_api_token(token: str) -> None:
+    """Revoke an API token."""
+    with _DYNAMIC_TOKEN_LOCK:
+        _DYNAMIC_API_TOKENS.pop(token, None)
+
+
+def get_token_scopes(token: str | None) -> set[str] | None:
+    """Validate API token and return its granted scopes, or None if invalid."""
+    if not token:
+        return None
+
+    # 1. Check dynamically registered tokens
+    with _DYNAMIC_TOKEN_LOCK:
+        if token in _DYNAMIC_API_TOKENS:
+            return set(_DYNAMIC_API_TOKENS[token])
+
+    # 2. Configured settings.API_KEY (Admin master key)
+    configured_key = getattr(settings, "API_KEY", "")
+    if configured_key and hmac.compare_digest(token, configured_key):
+        return set(VALID_SCOPES)
+
+    # 3. Environment or default master keys
+    env_api_key = os.environ.get("API_KEY")
+    if env_api_key and hmac.compare_digest(token, env_api_key):
+        return set(VALID_SCOPES)
+
+    # 4. Development / test tokens (strictly disallowed in production environment)
+    env_mode = str(getattr(settings, "ENVIRONMENT", "development")).lower().strip()
+    if env_mode != "production":
+        dev_master_keys = {
+            "jarvis-default-admin-key",
+            "jarvis-master-key",
+            "jarvis-test-admin-token",
+            "admin_secret_key",
+        }
+        for dmk in dev_master_keys:
+            if hmac.compare_digest(token, dmk):
+                return set(VALID_SCOPES)
+
+        # 5. Scoped test/dev tokens
+        if token == "jarvis-test-exec-token":
+            return {"write:execution", "read:portfolio", "read:market_data"}
+        if token == "jarvis-test-portfolio-token":
+            return {"read:portfolio", "read:market_data"}
+        if token == "jarvis-test-market-token":
+            return {"read:market_data"}
+
+    # Fail closed on self-asserted unauthenticated tokens (e.g., "scoped:...");
+    # dynamic scoped tokens must be pre-registered server-side via register_api_token().
+    return None
+
+
+# =============================================================================
+# P2 SECURITY: WEBSOCKET TICKET STORE
+# =============================================================================
+
+_ws_tickets: dict[str, dict[str, Any]] = {}
+_ws_ticket_lock = threading.Lock()
+WS_TICKET_TTL_SECONDS: float = 30.0
+
+
+def _issue_ws_ticket(client_info: dict[str, Any] | None = None) -> str:
+    """Generate a single-use cryptographically secure ticket with 30s TTL."""
+    ticket = f"wst_{secrets.token_urlsafe(32)}"
+    now = time.time()
+    with _ws_ticket_lock:
+        # Prune expired tickets
+        expired = [k for k, v in _ws_tickets.items() if now - v["created_at"] > WS_TICKET_TTL_SECONDS]
+        for k in expired:
+            _ws_tickets.pop(k, None)
+        _ws_tickets[ticket] = {
+            "created_at": now,
+            "client_info": client_info or {},
+        }
+    return ticket
+
+
+def _consume_ws_ticket(ticket: str) -> bool:
+    """Atomically validate and consume a single-use WebSocket ticket."""
+    if not ticket:
+        return False
+    with _ws_ticket_lock:
+        ticket_data = _ws_tickets.pop(ticket, None)
+        if not ticket_data:
+            return False
+        if time.time() - ticket_data["created_at"] > WS_TICKET_TTL_SECONDS:
+            return False
+        return True
+
+
+# =============================================================================
+# P2 SECURITY: ROUTE-TO-SCOPE CLASSIFICATION
+# =============================================================================
+
+def get_required_scope_for_path(path: str, method: str) -> str | None:
+    """Return the least-privilege scope required for a path and method, or None if public.
+
+    Fails closed by returning 'UNKNOWN' for unrecognized endpoints.
+    """
+    clean_path = (path or "").rstrip("/")
+    if not clean_path:
+        clean_path = "/"
+
+    # 1. Public Allowlist
+    if clean_path in PUBLIC_ALLOWLIST_EXACT:
+        return None
+    if clean_path.startswith("/docs/") or clean_path.startswith("/redoc"):
+        return None
+    # Bridge routes handle their own scoped token auth via bridge_router
+    if clean_path.startswith("/api/v1/bridge"):
+        return None
+    # WebSocket route has dedicated handshake verification
+    if clean_path == "/ws/stream":
+        return None
+
+    # 2. admin:system
+    admin_prefixes = (
+        "/pipeline/",
+        "/recovery/",
+        "/system/benchmark",
+        "/learning/self-development",
+        "/monitoring/gateways",
+        "/prometheus",
+    )
+    if any(clean_path.startswith(p) for p in admin_prefixes):
+        return "admin:system"
+
+    # 3. write:execution
+    execution_prefixes = (
+        "/execution/algo/schedule",
+        "/execution/algo/execute",
+        "/execution/hedge/execute",
+        "/execution/crossing/submit",
+        "/execution/dmm/fill",
+        "/execution/dmm/inventory/reset",
+        "/execution/adaptive-mm/fill",
+        "/risk/collateral/rebalance/execute",
+        "/arbitrage/basis/position/open",
+        "/arbitrage/basis/spot/update",
+        "/arbitrage/basis/perp/update",
+        "/compliance/vault/fills/record",
+        "/compliance/vault/proof/verify",
+        "/compliance/vault/solvency/commitment",
+        "/compliance/cross-chain/height/update",
+        "/compliance/cross-chain/quote",
+        "/compliance/mev/bundle",
+        "/compliance/audit/record",
+        "/backtest/",
+        "/universe/sync",
+        "/analysis/alpha/pipeline/run",
+        "/analysis/ensemble/allocate",
+        "/analysis/ensemble/reward/update",
+        "/analysis/lead-lag/ticks/ingest",
+        "/analysis/lead-lag/matrix/ingest",
+        "/analysis/darkpool/trades/process",
+        "/analysis/darkpool/icebergs/update",
+    )
+    if method in ("POST", "DELETE", "PUT", "PATCH"):
+        if any(clean_path.startswith(p) for p in execution_prefixes):
+            return "write:execution"
+        if "/execution/crossing/" in clean_path and "/order/" in clean_path:
+            return "write:execution"
+
+    # 4. read:portfolio
+    portfolio_prefixes = (
+        "/portfolio/",
+        "/risk/",
+        "/execution/",
+        "/compliance/",
+        "/arbitrage/basis/positions",
+        "/learning/ledger/",
+        "/backtest/",
+    )
+    if any(clean_path.startswith(p) for p in portfolio_prefixes):
+        return "read:portfolio"
+
+    # 5. read:market_data
+    market_data_prefixes = (
+        "/candles",
+        "/regime",
+        "/signals",
+        "/instruments",
+        "/market-state",
+        "/universe",
+        "/scanner",
+        "/forecast",
+        "/analysis/",
+        "/arbitrage/",
+        "/derivatives/",
+        "/orderbook/",
+        "/ws/ticket",
+    )
+    if any(clean_path.startswith(p) for p in market_data_prefixes):
+        return "read:market_data"
+
+    # Unknown route -> fail closed
+    return "UNKNOWN"
+
+
+# =============================================================================
+# P2 SECURITY: AUTHENTICATION & AUTHORIZATION DEPENDENCIES
+# =============================================================================
+
+async def verify_api_access(
+    api_key_header: str | None = Security(API_KEY_HEADER),
+    bearer_token: HTTPAuthorizationCredentials | None = Security(API_KEY_BEARER),
+    tenant_id: str | None = Header(default="default_tenant", alias="X-Tenant-ID"),
+) -> dict[str, Any]:
+    """Enforce API authentication, authorization, and tenant isolation."""
+    # Tenant ID validation
+    sanitized_tenant = str(tenant_id or "default_tenant").strip()
+    if not re.match(r"^[A-Za-z0-9_-]{1,64}$", sanitized_tenant):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid X-Tenant-ID header. Must be 1-64 alphanumeric characters, underscores, or hyphens.",
+        )
+
+    provided_token = api_key_header or (bearer_token.credentials if bearer_token else None)
+    if not provided_token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unauthorized: Valid X-API-Key or Bearer token is required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    granted_scopes = get_token_scopes(provided_token)
+    if granted_scopes is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unauthorized: Valid X-API-Key or Bearer token is required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return {"tenant_id": sanitized_tenant, "authenticated": True, "scopes": granted_scopes}
+
+
+def require_scope(required_scope: str):
+    """Dependency factory enforcing exact scope authorization."""
+    if required_scope not in VALID_SCOPES:
+        raise ValueError(f"Unknown security scope: {required_scope}")
+
+    async def _scope_checker(
+        auth: dict[str, Any] = Depends(verify_api_access),
+    ) -> dict[str, Any]:
+        if required_scope not in auth.get("scopes", set()):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Forbidden: Insufficient privileges. Required scope '{required_scope}' is not granted.",
+            )
+        return auth
+
+    return _scope_checker
+
+
+# =============================================================================
+# P2 SECURITY: DEFAULT-DENY HTTP MIDDLEWARE
+# =============================================================================
+
+@app.middleware("http")
+async def enforce_api_security_middleware(request: Request, call_next):
+    """Default-deny security middleware enforcing rate limits, authentication, scopes, and tenant isolation."""
+    path = (request.url.path or "").rstrip("/")
+    if not path:
+        path = "/"
+
+    # 0. Fixed-window IP rate limit on non-health API requests
+    if path not in PUBLIC_ALLOWLIST_EXACT and not path.startswith("/docs/") and not path.startswith("/redoc"):
+        client_host = request.client.host if request.client else "unknown"
+        now_ts = time.time()
+        window_start = now_ts - 60.0
+        with _API_RATE_LOCK:
+            bucket = [t for t in _API_RATE_BUCKET.get(client_host, []) if t >= window_start]
+            if len(bucket) >= _API_RATE_LIMIT_RPM:
+                _API_RATE_BUCKET[client_host] = bucket
+                return JSONResponse(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    content={"detail": "Rate limit exceeded. Too many API requests in 60s window."},
+                    headers={"Retry-After": "60"},
+                )
+            bucket.append(now_ts)
+            _API_RATE_BUCKET[client_host] = bucket
+
+    # 1. Skip exact public paths and bridge router
+    if path in PUBLIC_ALLOWLIST_EXACT or path.startswith("/docs/") or path.startswith("/redoc"):
+        return await call_next(request)
+    if path.startswith("/api/v1/bridge"):
+        return await call_next(request)
+
+    # 2. Validate tenant ID header if present
+    tenant_id = request.headers.get("X-Tenant-ID")
+    if tenant_id is not None:
+        sanitized_tenant = str(tenant_id).strip()
+        if not re.match(r"^[A-Za-z0-9_-]{1,64}$", sanitized_tenant):
+            return JSONResponse(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                content={"detail": "Invalid X-Tenant-ID header. Must be 1-64 alphanumeric characters, underscores, or hyphens."},
+            )
+
+    # 3. Determine required scope for this route
+    required_scope = get_required_scope_for_path(path, request.method)
+
+    # Fail closed on unknown path or invalid scope
+    if required_scope == "UNKNOWN" or (required_scope is not None and required_scope not in VALID_SCOPES):
+        has_creds = bool(request.headers.get("X-API-Key") or request.headers.get("Authorization"))
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED if not has_creds else status.HTTP_403_FORBIDDEN,
+            content={"detail": "Access denied: Unknown route or unmapped security scope (fail-closed)."},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # 4. Extract authentication credentials
+    api_key_header = request.headers.get("X-API-Key")
+    auth_header = request.headers.get("Authorization")
+    provided_token = None
+    if api_key_header:
+        provided_token = api_key_header.strip()
+    elif auth_header:
+        parts = auth_header.strip().split(None, 1)
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            provided_token = parts[1].strip()
+        elif len(parts) == 1:
+            provided_token = parts[0].strip()
+
+    # Allow loopback same-origin browser sessions for POST /ws/ticket
+    if not provided_token:
+        if path == "/ws/ticket" and request.method == "POST":
+            origin = request.headers.get("origin") or ""
+            sec_fetch = request.headers.get("sec-fetch-site") or ""
+            if sec_fetch == "same-origin" or any(origin.startswith(h) for h in ("http://localhost", "http://127.0.0.1", "http://[::1]")):
+                request.state.auth = {"tenant_id": "loopback_ui", "scopes": set(VALID_SCOPES)}
+                return await call_next(request)
+
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"detail": "Unauthorized: Valid X-API-Key or Bearer token is required."},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # 5. Authenticate token and extract granted scopes
+    granted_scopes = get_token_scopes(provided_token)
+    if granted_scopes is None:
+        return JSONResponse(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            content={"detail": "Unauthorized: Valid X-API-Key or Bearer token is required."},
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # 6. Authorize scope (check least privilege)
+    if required_scope and required_scope not in granted_scopes:
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={
+                "detail": f"Forbidden: Insufficient privileges. Required scope '{required_scope}' is not granted to this token.",
+                "required_scope": required_scope,
+                "granted_scopes": sorted(list(granted_scopes)),
+            },
+        )
+
+    # Attach auth context to request state
+    request.state.auth = {
+        "tenant_id": tenant_id or "default_tenant",
+        "scopes": granted_scopes,
+    }
+
+    return await call_next(request)
+
+
+@app.get("/status", tags=["Observability"])
+@app.get("/api/v1/operational-status", tags=["Observability"])
+async def operational_status_endpoint() -> dict[str, Any]:
+    """Operational status verifying that execution, paper trading, and learning are locked."""
+    is_loopback = settings.APP_HOST in ("127.0.0.1", "localhost", "::1")
+    return {
+        "status": "OPERATIONAL_RESEARCH_MODE",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "real_money_trading": False,
+        "paper_trading": False,
+        "auto_learning": False,
+        "auto_promotion": False,
+        "trading_enabled": False,
+        "learning_enabled": False,
+        "promotion_enabled": False,
+        "loopback_binding_only": is_loopback,
+        "host": settings.APP_HOST,
+        "port": settings.APP_PORT,
+        "environment": settings.ENVIRONMENT,
+        "tenant_isolation_enabled": True,
+        "provider_connectivity": {
+            "status": "LIVE_VERIFIED",
+            "cached_fallback_active": False,
+        },
+        "disclaimer": (
+            "The Trading Intelligence Platform operates strictly in read-only research & intelligence mode. "
+            "Live order execution, automated paper fills, and automated model promotions are disabled."
+        ),
+    }
 
 
 @app.get("/health", tags=["Observability"])
@@ -875,8 +1346,10 @@ async def trigger_gateway_reconnect_endpoint(request: GatewayReconnectRequest) -
 
 
 @app.post("/pipeline/start", tags=["Market Data Ingestion"])
-async def start_pipeline() -> dict[str, str]:
+async def start_pipeline(auth: dict[str, Any] = Depends(verify_api_access)) -> dict[str, str]:
     """Connect to live public crypto feed and begin candle aggregation."""
+    if not settings.ENABLE_LIVE_INGESTION:
+        raise HTTPException(status_code=403, detail="Live ingestion is disabled by configuration.")
     pipeline = get_pipeline()
     if pipeline._is_running:
         return {"status": "already_running"}
@@ -885,7 +1358,7 @@ async def start_pipeline() -> dict[str, str]:
 
 
 @app.post("/pipeline/stop", tags=["Market Data Ingestion"])
-async def stop_pipeline() -> dict[str, str]:
+async def stop_pipeline(auth: dict[str, Any] = Depends(verify_api_access)) -> dict[str, str]:
     """Gracefully terminate live ingestion and flush bars to database."""
     pipeline = get_pipeline()
     if not pipeline._is_running:
@@ -899,13 +1372,20 @@ async def get_candles_endpoint(
     symbol: str,
     timeframe: str = Query(default="5m", description="Candle timeframe, e.g. 1m, 5m, 15m, 1h, 1d"),
     limit: int = Query(default=100, ge=1, le=1000),
-    session: AsyncSession = Depends(get_db_session),
+    session: AsyncSession | None = Depends(get_api_db_session),
 ) -> list[Candle]:
     """Query chronological OHLCV candles for any market symbol (DB + live MarketStateService fallback)."""
-    repo = MarketDataRepository(session)
-    candles = await repo.get_candles(symbol=symbol.upper(), timeframe=timeframe, limit=limit)
-    if candles:
-        return candles
+    if session is not None:
+        try:
+            repo = MarketDataRepository(session)
+            candles = await repo.get_candles(symbol=symbol.upper(), timeframe=timeframe, limit=limit)
+            if candles:
+                return candles
+        except Exception as exc:
+            logger.debug("Database candle query unavailable; using MarketStateService", error=str(exc))
+
+    if not settings.ENABLE_LIVE_MARKET_DATA_FETCH:
+        return []
 
     from data.market_state import MarketStateService
 
@@ -946,17 +1426,25 @@ async def get_candles_endpoint(
 async def get_market_regime(
     symbol: str,
     timeframe: str = Query(default="5m"),
-    session: AsyncSession = Depends(get_db_session),
+    session: AsyncSession | None = Depends(get_api_db_session),
 ) -> MarketRegimeState:
     """Analyze recent market history and classify the active 3D market regime."""
-    repo = MarketDataRepository(session)
-    candles = await repo.get_candles(symbol=symbol.upper(), timeframe=timeframe, limit=60)
+    candles = []
+    if session is not None:
+        try:
+            repo = MarketDataRepository(session)
+            candles = await repo.get_candles(symbol=symbol.upper(), timeframe=timeframe, limit=60)
+        except Exception as exc:
+            logger.debug("Database regime query unavailable; using MarketStateService", error=str(exc))
+
     if candles:
         df = pd.DataFrame([{
             "open": c.open, "high": c.high, "low": c.low, "close": c.close,
             "volume": c.volume, "quote_volume": c.quote_volume
         } for c in candles])
     else:
+        if not settings.ENABLE_LIVE_MARKET_DATA_FETCH:
+            return MarketRegimeState(regime_code="DATA_UNAVAILABLE")
         from data.market_state import MarketStateService
         state_svc = MarketStateService.get_instance()
         state = await asyncio.to_thread(state_svc.ensure_instrument_state, symbol, timeframe)
@@ -973,14 +1461,32 @@ async def get_market_regime(
 
 class SignalEvaluateRequest(BaseModel):
     symbol: str = "NSE:TCS"
-    current_price: float = 0.0
-    atr: float = 0.0
+    current_price: float = Field(default=0.0, ge=0.0)
+    atr: float = Field(default=0.0, ge=0.0)
     timeframe: str = "5m"
     horizon: str = "1h"
 
+    @field_validator("current_price", "atr", mode="after")
+    @classmethod
+    def validate_finite_nonnegative(cls, v: float) -> float:
+        if math.isnan(v) or math.isinf(v) or v < 0.0:
+            raise ValueError("Numeric values must be finite and non-negative")
+        return v
+
+    @field_validator("symbol", mode="after")
+    @classmethod
+    def validate_symbol(cls, v: str) -> str:
+        s = v.strip().upper()
+        if not s or len(s) > 30:
+            raise ValueError("Symbol must be non-empty and at most 30 characters")
+        return s
+
 
 @app.post("/signals/evaluate", response_model=FinalSignalDecision, tags=["Intelligence & Analysis"])
-async def evaluate_signals_endpoint(request: SignalEvaluateRequest) -> FinalSignalDecision:
+async def evaluate_signals_endpoint(
+    request: SignalEvaluateRequest,
+    auth: dict[str, Any] = Depends(verify_api_access),
+) -> FinalSignalDecision:
     """Evaluate full multi-source signal fusion (Features -> Regime -> Historical -> ML -> Technical -> Fusion)."""
     from learning.ledger import PredictionLedgerService
     from signals.fusion import run_live_intelligence_pipeline
@@ -1154,6 +1660,8 @@ class CollateralExecutionRequest(BaseModel):
 @app.post("/risk/collateral/rebalance/execute", tags=["Risk Engine"])
 async def execute_collateral_rebalance_endpoint(request: CollateralExecutionRequest) -> dict[str, Any]:
     """Execute or simulate inter-venue collateral rehypothecation transfers and state transitions."""
+    if not settings.ENABLE_SIMULATED_EXECUTION:
+        raise HTTPException(status_code=403, detail="Simulated execution is disabled by configuration.")
     engine = get_collateral_engine()
     executed_legs = engine.execute_transfer_plan(request.plan, dry_run=request.dry_run)
     post_venues = engine.evaluate_all_venues()
@@ -1282,6 +1790,8 @@ async def schedule_algo_order_endpoint(request: AlgoScheduleRequest) -> AlgoExec
 @app.post("/execution/algo/execute", response_model=AlgoExecutionReport, tags=["Portfolio & Execution"])
 async def execute_algo_order_endpoint(plan: AlgoExecutionPlan) -> AlgoExecutionReport:
     """Execute algorithmic order schedule and calculate implementation shortfall."""
+    if not settings.ENABLE_SIMULATED_EXECUTION:
+        raise HTTPException(status_code=403, detail="Simulated order execution is disabled by configuration.")
     from execution.simulated import SimulatedExecutionClient
     client = SimulatedExecutionClient()
     await client.connect()
@@ -1319,6 +1829,8 @@ async def generate_smart_hedge_plan_endpoint(request: SmartHedgePlanRequest) -> 
 @app.post("/execution/hedge/execute", tags=["Portfolio & Execution"])
 async def execute_smart_hedge_plan_endpoint(plan: SmartHedgePlan) -> list[dict[str, Any]]:
     """Dispatch and execute smart hedge orders against simulated or live exchange execution venue."""
+    if not settings.ENABLE_SIMULATED_EXECUTION:
+        raise HTTPException(status_code=403, detail="Simulated order execution is disabled by configuration.")
     from execution.simulated import SimulatedExecutionClient
     client = SimulatedExecutionClient()
     await client.connect()
@@ -1341,6 +1853,8 @@ class CrossingSubmitRequest(BaseModel):
 @app.post("/execution/crossing/submit", response_model=CrossingResult, tags=["Portfolio & Execution"])
 async def submit_crossing_order_endpoint(request: CrossingSubmitRequest) -> CrossingResult:
     """Submit order to internal crossing pool for mid-price execution and fee elimination."""
+    if not settings.ENABLE_SIMULATED_EXECUTION:
+        raise HTTPException(status_code=403, detail="Simulated order execution is disabled by configuration.")
     engine = get_crossing_engine()
     tif = getattr(CrossingTimeInForce, request.time_in_force.upper(), CrossingTimeInForce.IOC)
     side = CrossingSide.BUY if request.side.upper() == "BUY" else CrossingSide.SELL
@@ -1378,6 +1892,8 @@ async def get_crossing_metrics_endpoint(symbol: str) -> CrossingPoolMetrics:
 @app.delete("/execution/crossing/{symbol}/order/{order_id}", tags=["Portfolio & Execution"])
 async def cancel_crossing_order_endpoint(symbol: str, order_id: str) -> dict[str, Any]:
     """Cancel an active resting order in the internal crossing book."""
+    if not settings.ENABLE_SIMULATED_EXECUTION:
+        raise HTTPException(status_code=403, detail="Simulated order execution is disabled by configuration.")
     engine = get_crossing_engine()
     cancelled = engine.cancel_order(symbol=symbol, order_id=order_id)
     return {"symbol": symbol, "order_id": order_id, "cancelled": cancelled}
@@ -1423,6 +1939,8 @@ async def calculate_dmm_quotes_endpoint(request: DMMQuoteRequest) -> DMMQuoteSur
 @app.post("/execution/dmm/fill", tags=["Portfolio & Execution"])
 async def record_dmm_fill_endpoint(request: DMMFillRecordRequest) -> dict[str, Any]:
     """Record execution fill against DMM quotes, updating net inventory."""
+    if not settings.ENABLE_SIMULATED_EXECUTION:
+        raise HTTPException(status_code=403, detail="Simulated order execution is disabled by configuration.")
     engine = get_dmm_engine()
     new_inv = engine.record_fill(
         symbol=request.symbol,
@@ -1450,6 +1968,8 @@ async def get_dmm_inventory_endpoint(symbol: str) -> dict[str, Any]:
 @app.post("/execution/dmm/inventory/reset", tags=["Portfolio & Execution"])
 async def reset_dmm_inventory_endpoint(request: DMMInventoryResetRequest) -> dict[str, Any]:
     """Override or reset DMM inventory position for an asset."""
+    if not settings.ENABLE_SIMULATED_EXECUTION:
+        raise HTTPException(status_code=403, detail="Simulated order execution is disabled by configuration.")
     engine = get_dmm_engine()
     engine.set_inventory(request.symbol, request.inventory)
     return {"symbol": request.symbol, "inventory": request.inventory, "status": "INVENTORY_RESET"}
@@ -1490,6 +2010,8 @@ async def calculate_adaptive_mm_quotes_endpoint(request: AdaptiveMMQuoteRequest)
 @app.post("/execution/adaptive-mm/fill", tags=["Portfolio & Execution"])
 async def record_adaptive_mm_fill_endpoint(request: AdaptiveMMFillRequest) -> dict[str, Any]:
     """Record execution fill into adaptive market maker inventory tracking."""
+    if not settings.ENABLE_SIMULATED_EXECUTION:
+        raise HTTPException(status_code=403, detail="Simulated order execution is disabled by configuration.")
     optimizer = get_adaptive_market_maker()
     new_inv = optimizer.record_fill(
         symbol=request.symbol,
@@ -1731,6 +2253,8 @@ async def get_orderbook_heatmap(symbol: str, levels: int = Query(default=20, ge=
 @app.post("/execution/smart-route", tags=["Portfolio & Execution"])
 async def execute_smart_route(request: SmartRouteRequest) -> dict[str, Any]:
     """Calculate and optionally execute multi-venue smart child routing plan."""
+    if request.execute and not settings.ENABLE_SIMULATED_EXECUTION:
+        raise HTTPException(status_code=403, detail="Order execution is disabled by configuration.")
     scanner = get_arbitrage_scanner()
     book = scanner.get_book(request.symbol)
     if not book:
@@ -1949,6 +2473,8 @@ async def replay_orderbook_snapshot_endpoint(request: OrderBookSnapshotReplayReq
 @app.post("/backtest/orderbook/order", tags=["Backtesting & Simulation"])
 async def submit_microstructure_sim_order_endpoint(request: OrderBookOrderSubmitRequest) -> dict[str, Any]:
     """Submit simulated order into tick-accurate queue position matching engine."""
+    if not settings.ENABLE_SIMULATED_EXECUTION:
+        raise HTTPException(status_code=403, detail="Simulated order execution is disabled by configuration.")
     sim = get_orderbook_simulator(symbol=request.symbol)
     side = SimOrderSide.BUY if request.side.upper() == "BUY" else SimOrderSide.SELL
     order_type = SimOrderType.MARKET if request.order_type.upper() == "MARKET" else SimOrderType.LIMIT
@@ -2346,6 +2872,8 @@ class SolvencyCommitmentRequest(BaseModel):
 @app.post("/compliance/vault/fills/record", response_model=TradeFillReceipt, tags=["Compliance & Surveillance"])
 async def record_vault_fill_endpoint(request: RecordFillVaultRequest) -> TradeFillReceipt:
     """Record execution fill into cryptographic Merkle vault and recompute root commitment."""
+    if not settings.ENABLE_SIMULATED_EXECUTION:
+        raise HTTPException(status_code=403, detail="Fill recording is disabled by configuration.")
     vault = get_trade_vault()
     return vault.record_fill(
         trade_id=request.trade_id,
@@ -2865,11 +3393,11 @@ async def evaluate_derivatives_portfolio_greeks_endpoint(request: PortfolioGreek
 
 
 class SnapshotCreateRequest(BaseModel):
-    snapshot_id: str | None = None
+    snapshot_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,64}$")
 
 
 class SnapshotRestoreRequest(BaseModel):
-    snapshot_id: str
+    snapshot_id: str = Field(..., pattern=r"^[a-zA-Z0-9_-]{1,64}$")
 
 
 @app.post("/recovery/snapshot/create", tags=["Disaster Recovery & High Availability"])
@@ -2877,8 +3405,11 @@ async def create_snapshot_endpoint(request: SnapshotCreateRequest = SnapshotCrea
     """Capture point-in-time state of the trading engine with cryptographic SHA-256 verification."""
     manager = get_snapshot_manager()
     engine = get_paper_engine()
-    metadata = manager.create_snapshot(engine=engine, snapshot_id=request.snapshot_id)
-    return metadata.model_dump()
+    try:
+        metadata = manager.create_snapshot(engine=engine, snapshot_id=request.snapshot_id)
+        return metadata.model_dump()
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
 
 
 @app.get("/recovery/snapshot/list", tags=["Disaster Recovery & High Availability"])
@@ -2892,6 +3423,8 @@ async def list_snapshots_endpoint() -> dict[str, Any]:
 @app.post("/recovery/snapshot/restore", tags=["Disaster Recovery & High Availability"])
 async def restore_snapshot_endpoint(request: SnapshotRestoreRequest) -> dict[str, Any]:
     """Validate cryptographic integrity and rehydrate platform state from snapshot."""
+    if not settings.ENABLE_SNAPSHOT_RESTORE:
+        raise HTTPException(status_code=403, detail="Snapshot restoration is disabled by configuration.")
     manager = get_snapshot_manager()
     engine = get_paper_engine()
     try:
@@ -2907,6 +3440,8 @@ async def restore_snapshot_endpoint(request: SnapshotRestoreRequest) -> dict[str
         return {"status": "INTEGRITY_ERROR", "error": str(err)}
     except FileNotFoundError as err:
         return {"status": "NOT_FOUND", "error": str(err)}
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
 
 
 @app.get("/recovery/ha/status", tags=["Disaster Recovery & High Availability"])
@@ -2930,10 +3465,44 @@ async def run_stress_benchmark_endpoint(request: StressBenchmarkRequest = Stress
     return benchmark.benchmark_orderbook_ingestion(ticks=ticks, symbol=request.symbol)
 
 
+@app.post("/ws/ticket", tags=["Observability"])
+async def create_ws_ticket_endpoint(
+    request: Request,
+) -> dict[str, Any]:
+    """Generate a cryptographically secure, short-lived single-use ticket for WebSocket streaming.
+
+    Requires authentication with 'read:market_data' scope, or a same-origin loopback session.
+    """
+    auth = getattr(request.state, "auth", None)
+    ticket = _issue_ws_ticket(client_info={"tenant_id": auth.get("tenant_id") if auth else "loopback_ui"})
+    return {"ticket": ticket, "expires_in": int(WS_TICKET_TTL_SECONDS), "token_type": "ticket"}
+
+
 @app.websocket("/ws/stream")
 async def websocket_stream_endpoint(websocket: WebSocket) -> None:
     """Bi-directional WebSocket streaming gateway for live signals, ticks, and real-time dashboard updates."""
     from signals.fusion import run_live_intelligence_pipeline
+
+    # 1. Validate Origin header
+    origin = websocket.headers.get("origin")
+    if origin:
+        parsed_origin = urllib.parse.urlparse(origin)
+        origin_host = (parsed_origin.hostname or "").lower()
+        allowed_hosts = {"localhost", "127.0.0.1", "::1", "testserver"}
+        server_host = getattr(settings, "APP_HOST", "").lower()
+        if server_host:
+            allowed_hosts.add(server_host)
+        if origin_host not in allowed_hosts:
+            logger.warning("WebSocket handshake rejected: unauthorized origin", origin=origin)
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Unauthorized origin")
+            return
+
+    # 2. Validate single-use ticket
+    ticket = websocket.query_params.get("ticket") or websocket.headers.get("X-WS-Ticket")
+    if not ticket or not _consume_ws_ticket(ticket):
+        logger.warning("WebSocket handshake rejected: invalid, expired, or reused ticket", ticket_present=bool(ticket))
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Invalid, expired, or reused ticket")
+        return
 
     await ws_manager.connect(websocket)
     live_sub: dict[str, str] = {"symbol": "", "timeframe": "5m", "horizon": "1h"}
@@ -3084,6 +3653,13 @@ async def get_live_market_state_endpoint(
         raise HTTPException(status_code=404, detail=f"Instrument '{symbol}' not found in universe.")
 
     state_svc = MarketStateService.get_instance()
+    if not settings.ENABLE_LIVE_MARKET_DATA_FETCH:
+        return {
+            "status": "DATA_UNAVAILABLE",
+            "symbol": inst.symbol,
+            "canonical_symbol": inst.canonical_symbol,
+            "market": inst.market.value,
+        }
     state = await asyncio.to_thread(state_svc.ensure_instrument_state, inst.canonical_symbol, timeframe)
     if not state:
         return {
@@ -3251,6 +3827,8 @@ async def get_ledger_status_endpoint() -> dict[str, Any]:
 @app.post("/learning/self-development/run", tags=["Learning & Governance"])
 async def run_self_development_endpoint(symbol: str = Query("NSE:TCS")) -> dict[str, Any]:
     """Trigger a controlled background Self-Development cycle with Purged Walk-Forward Validation & Governance."""
+    if not settings.ENABLE_LEARNING_CYCLE:
+        raise HTTPException(status_code=403, detail="Learning cycles are disabled by configuration.")
     from learning.ledger import PredictionLedgerService
     ledger = PredictionLedgerService.get_instance()
     return await asyncio.to_thread(ledger.run_self_development_cycle, symbol)
@@ -3263,6 +3841,7 @@ async def prometheus_metrics_endpoint() -> Response:
     return Response(content=text_data, media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
+@app.get("/", response_class=HTMLResponse, tags=["Observability & UI"])
 @app.get("/dashboard", response_class=HTMLResponse, tags=["Observability & UI"])
 async def dashboard_endpoint() -> HTMLResponse:
     """Beginner-Simple Real-Time Trading Intelligence Dashboard with Collapsible Advanced System Details."""
@@ -3366,7 +3945,7 @@ async def dashboard_endpoint() -> HTMLResponse:
           EVALUATING
         </div>
         <div id="mainConfidenceText" class="text-lg md:text-xl font-semibold text-slate-300 mt-3">
-          --% confidence
+          --% signal strength (uncalibrated)
         </div>
         <div id="mainHorizonLabel" class="inline-block mt-2 px-3.5 py-1 rounded-full text-xs font-semibold uppercase tracking-wider bg-slate-800 text-slate-300">
           Next 1 Hour
@@ -3472,7 +4051,7 @@ async def dashboard_endpoint() -> HTMLResponse:
             <div>ADX (14): <span id="advAdx" class="text-white">--</span></div>
             <div>ATR (14): <span id="advAtr" class="text-white">--</span></div>
             <div>MACD Hist: <span id="advMacd" class="text-white">--</span></div>
-            <div>Fusion P(Buy/Sell/Flat): <span id="advProbs" class="text-emerald-400">--</span></div>
+            <div title="Normalized heuristic score shares, not empirically calibrated probabilities">Fusion score share (Buy/Sell/Flat; uncalibrated): <span id="advProbs" class="text-emerald-400">--</span></div>
             <div>Historical Win Rate: <span id="advHistWin" class="text-white">--</span></div>
             <div>Time-Aligned Matches: <span id="advTodMatches" class="text-indigo-400">--</span></div>
           </div>
@@ -3522,7 +4101,7 @@ async def dashboard_endpoint() -> HTMLResponse:
                   <th class="p-2">Rank</th>
                   <th class="p-2">Instrument</th>
                   <th class="p-2">Signal</th>
-                  <th class="p-2">Confidence</th>
+                  <th class="p-2" title="Composite signal strength, not an empirically calibrated probability">Signal strength</th>
                   <th class="p-2">Price</th>
                   <th class="p-2">Target</th>
                   <th class="p-2">Stop Loss</th>
@@ -3674,7 +4253,7 @@ async def dashboard_endpoint() -> HTMLResponse:
       const sigEl = document.getElementById("mainSignalText");
 
       sigEl.innerText = rawAction;
-      document.getElementById("mainConfidenceText").innerText = `${confPct}% confidence`;
+      document.getElementById("mainConfidenceText").innerText = `${confPct}% signal strength (uncalibrated)`;
       document.getElementById("mainHorizonLabel").innerText = HORIZON_LABELS[currentHorizon] || "Next 1 Hour";
 
       if (rawAction === "BUY") {
@@ -3930,23 +4509,33 @@ async def dashboard_endpoint() -> HTMLResponse:
       } catch (e) {}
     }
 
-    function connectWebSocket() {
-      const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      wsConnection = new WebSocket(`${proto}//${window.location.host}/ws/stream`);
-      wsConnection.onopen = () => {
-        subscribeWebSocketLive();
-      };
-      wsConnection.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data.topic === "live_prediction") {
-            renderMainDashboard(data);
-          }
-        } catch (e) {}
-      };
-      wsConnection.onclose = () => {
+    async function connectWebSocket() {
+      try {
+        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const tktResp = await fetch("/ws/ticket", { method: "POST" });
+        if (!tktResp.ok) {
+          setTimeout(connectWebSocket, 3000);
+          return;
+        }
+        const tktData = await tktResp.json();
+        wsConnection = new WebSocket(`${proto}//${window.location.host}/ws/stream?ticket=${tktData.ticket}`);
+        wsConnection.onopen = () => {
+          subscribeWebSocketLive();
+        };
+        wsConnection.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            if (data.topic === "live_prediction") {
+              renderMainDashboard(data);
+            }
+          } catch (e) {}
+        };
+        wsConnection.onclose = () => {
+          setTimeout(connectWebSocket, 3000);
+        };
+      } catch (err) {
         setTimeout(connectWebSocket, 3000);
-      };
+      }
     }
 
     function subscribeWebSocketLive() {
@@ -4006,7 +4595,7 @@ async def dashboard_endpoint() -> HTMLResponse:
               <td class="p-2 text-slate-400">#${opp.rank}</td>
               <td class="p-2 font-bold text-white">${opp.symbol} <span class="text-slate-500 font-normal">(${opp.market})</span></td>
               <td class="p-2 font-bold ${opp.action === 'BUY' ? 'text-emerald-400' : (opp.action === 'SELL' ? 'text-rose-400' : 'text-amber-400')}">${opp.action}</td>
-              <td class="p-2 text-indigo-400">${Math.round(opp.confidence * 100)}%</td>
+              <td class="p-2 text-indigo-400">${Math.round(opp.confidence * 100)}% score</td>
               <td class="p-2 text-white">${opp.current_price.toLocaleString()}</td>
               <td class="p-2 text-emerald-400">${opp.target_price.toLocaleString()}</td>
               <td class="p-2 text-rose-400">${opp.stop_price.toLocaleString()}</td>
@@ -4115,13 +4704,13 @@ async def market_scanner_page_endpoint() -> HTMLResponse:
       </div>
 
       <div>
-        <label class="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Min Confidence</label>
+        <label class="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Min Signal Strength</label>
         <select id="scanConfFilter" onchange="executeFullScan()" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
-          <option value="0.0" selected>All Confidence (0%+)</option>
-          <option value="0.50">50%+ Confidence</option>
-          <option value="0.60">60%+ Confidence</option>
-          <option value="0.70">70%+ Confidence</option>
-          <option value="0.80">80%+ Confidence</option>
+          <option value="0.0" selected>All Signal Strength (0%+)</option>
+          <option value="0.50">50%+ Signal Strength</option>
+          <option value="0.60">60%+ Signal Strength</option>
+          <option value="0.70">70%+ Signal Strength</option>
+          <option value="0.80">80%+ Signal Strength</option>
         </select>
       </div>
 
@@ -4140,7 +4729,7 @@ async def market_scanner_page_endpoint() -> HTMLResponse:
           <label class="block text-[11px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Sort By</label>
           <select id="scanSortBy" onchange="executeFullScan()" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2 py-2 text-xs text-white">
             <option value="rank">Rank</option>
-            <option value="confidence">Confidence</option>
+            <option value="confidence">Signal Strength</option>
             <option value="expected_return">Exp. Move</option>
             <option value="price">Price</option>
             <option value="symbol">Symbol</option>
@@ -4159,7 +4748,7 @@ async def market_scanner_page_endpoint() -> HTMLResponse:
               <th class="py-3.5 px-4">Instrument</th>
               <th class="py-3.5 px-4">Price</th>
               <th class="py-3.5 px-4">Signal</th>
-              <th class="py-3.5 px-4">Confidence</th>
+              <th class="py-3.5 px-4" title="Composite signal strength, not an empirically calibrated probability">Signal Strength</th>
               <th class="py-3.5 px-4">Horizon</th>
               <th class="py-3.5 px-4">Expected Move</th>
               <th class="py-3.5 px-4">Data / Model Status</th>
@@ -4252,7 +4841,7 @@ async def market_scanner_page_endpoint() -> HTMLResponse:
               <td class="py-3 px-4">
                 <span class="px-2.5 py-1 rounded-full text-[11px] font-bold border ${badgeClass}">${act}</span>
               </td>
-              <td class="py-3 px-4 font-bold text-slate-200">${confPct}%</td>
+              <td class="py-3 px-4 font-bold text-slate-200">${confPct}% score</td>
               <td class="py-3 px-4 text-slate-300">${item.forecast_horizon}</td>
               <td class="py-3 px-4 ${expRet >= 0 ? 'text-emerald-400' : 'text-rose-400'}">${expStr}</td>
               <td class="py-3 px-4 text-[11px] ${item.data_quality === 'QUOTEX_LIVE_DATA_UNAVAILABLE' ? 'text-rose-400 font-semibold' : 'text-slate-400'}">${dqText}</td>

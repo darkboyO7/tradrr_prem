@@ -73,7 +73,10 @@ def test_create_vwap_plan_volume_weighted():
 
 @pytest.mark.asyncio
 async def test_execute_algo_plan_quality_benchmarking():
-    """Verify dispatch and implementation shortfall tracking against arrival and market VWAP."""
+    """Verify dispatch and implementation shortfall tracking using authorized RiskApprovalTokens."""
+    from paper_trading.engine import PaperTradingEngine
+    from risk.engine import RiskEngine
+
     engine = AlgoEngine()
     plan = engine.create_twap_plan(
         symbol="BTC-USD",
@@ -84,16 +87,53 @@ async def test_execute_algo_plan_quality_benchmarking():
         arrival_price=65000.0,
     )
 
-    client = SimulatedExecutionClient()
+    paper_eng = PaperTradingEngine(initial_cash=500000.0, initial_cash_usd=500000.0)
+    risk_eng = RiskEngine(initial_capital=500000.0)
+    client = SimulatedExecutionClient(paper_engine=paper_eng, simulated_latency_ms=0.0)
     await client.connect()
 
-    # Simulate price drifting slightly upward: 65000, 65020, 65040, 65060
+    # Without risk tokens, AlgoEngine must faithfully report REJECTED and zero fills (never COMPLETED)
+    unauth_plan = engine.create_twap_plan(
+        symbol="BTC-USD",
+        side="BUY",
+        quantity=1.0,
+        duration_minutes=10.0,
+        num_slices=2,
+        arrival_price=65000.0,
+    )
+    unauth_report = await engine.execute_algo_plan(plan=unauth_plan, client=client, fast_simulation=True)
+    assert unauth_report.status == "REJECTED"
+    assert unauth_report.filled_quantity == 0.0
+    assert unauth_report.slices_rejected_count == 2
+
+    # Round slice quantities cleanly to 4 decimals (RiskEngine lot step) summing to 1.0000
+    for slc in plan.slices[:-1]:
+        slc.quantity = round(slc.quantity, 4)
+    plan.slices[-1].quantity = round(1.0 - sum(s.quantity for s in plan.slices[:-1]), 4)
+
+    # Issue signed per-slice RiskApprovalTokens cleanly
     simulated_prices = [65000.0, 65020.0, 65040.0, 65060.0]
+    tokens = []
+    for idx, slc in enumerate(plan.slices):
+        px = simulated_prices[idx % len(simulated_prices)]
+        ok_t, tok, msg_t = risk_eng.issue_manual_approval_token(
+            symbol="BTC-USD",
+            action="BUY",
+            quantity=slc.quantity,
+            price=px,
+            stop_loss=px * 0.98,
+            take_profit=px * 1.04,
+            prediction_id=f"pred_algo_{idx}",
+        )
+        assert ok_t is True and tok is not None, msg_t
+        tokens.append(tok)
+
     report = await engine.execute_algo_plan(
         plan=plan,
         client=client,
         simulated_prices=simulated_prices,
         fast_simulation=True,
+        risk_tokens=tokens,
     )
 
     assert isinstance(report, AlgoExecutionReport)

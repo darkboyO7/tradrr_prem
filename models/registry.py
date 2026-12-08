@@ -11,6 +11,7 @@ from typing import Any
 from core.config import settings
 from core.database import get_db_session
 from core.logging import get_logger
+from core.storage_paths import assert_isolated_storage_write
 from data.storage.models import ModelRegistryModel
 from models.base import BasePredictorModel
 from models.ml_classifier import LightGBMPredictor
@@ -29,8 +30,14 @@ class ModelRegistry:
         base_dir: str | Path | None = None,
         session_factory: Any | None = None,
     ) -> None:
-        env_dir = os.environ.get("MODEL_STORAGE_DIR")
-        default_dir = env_dir or getattr(settings, "MODEL_STORAGE_DIR", PROD_MODELS_DIR)
+        env_dir = os.environ.get("JARVIS_MODELS_DIR", "").strip() or os.environ.get("MODEL_STORAGE_DIR", "").strip()
+        cfg_dir = getattr(settings, "MODEL_STORAGE_DIR", PROD_MODELS_DIR)
+        if cfg_dir and Path(cfg_dir).resolve() != PROD_MODELS_DIR.resolve():
+            default_dir = Path(cfg_dir)
+        elif env_dir:
+            default_dir = Path(env_dir)
+        else:
+            default_dir = PROD_MODELS_DIR
         self.base_dir = Path(base_dir) if base_dir else Path(default_dir)
         self.base_dir.mkdir(parents=True, exist_ok=True)
         self._session_factory = session_factory or get_db_session
@@ -53,6 +60,7 @@ class ModelRegistry:
             except Exception as exc:
                 if isinstance(exc, PermissionError):
                     raise
+        assert_isolated_storage_write(self.base_dir)
 
         target_dir = self._get_model_dir(model.metadata.model_id, model.metadata.version)
         model.save(target_dir)

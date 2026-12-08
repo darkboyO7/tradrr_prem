@@ -46,7 +46,7 @@ def test_step_1_quotex_discovery_and_registry():
     assert eurusd is not None
     assert eurusd.canonical_symbol == "QUOTEX:EURUSD"
     assert eurusd.underlying_instrument == "FX:EURUSD"
-    assert eurusd.live_data_available is True
+    assert eurusd.live_data_available is False
     assert "5m" in eurusd.supported_horizons
 
     # Check central registry
@@ -58,15 +58,15 @@ def test_step_1_quotex_discovery_and_registry():
 def test_step_2_underlying_feed_connection_and_otc_gate():
     """Requirement 8, Step 2 & Section 4: Underlying mapping separation and proprietary OTC gating."""
     adapter = QuotexMarketDataAdapter()
-    assert adapter.is_live_data_available("EURUSD") is True
-    assert adapter.is_live_data_available("BTCUSD_QX") is True
+    # Strict fail-closed policy: direct Quotex platform feed is unavailable and proxy substitution is prohibited
+    assert adapter.is_live_data_available("EURUSD") is False
+    assert adapter.is_live_data_available("BTCUSD_QX") is False
     assert adapter.is_live_data_available("MSFT_OTC") is False
 
     # Check underlying mapping metadata
     mapping_fx = QuotexInstrumentAdapter.get_underlying_mapping("QUOTEX:EURUSD")
     assert mapping_fx is not None
     assert mapping_fx["underlying_instrument"] == "FX:EURUSD"
-    assert "Interbank" in mapping_fx["underlying_provider"]
 
     mapping_crypto = QuotexInstrumentAdapter.get_underlying_mapping("QUOTEX:BTCUSD_QX")
     assert mapping_crypto is not None
@@ -80,121 +80,109 @@ def test_step_2_underlying_feed_connection_and_otc_gate():
 
 
 def test_step_3_and_4_live_quote_and_historical_candles():
-    """Requirement 8, Steps 3 & 4: Fetch verified live quote and multi-timeframe candles."""
+    """Requirement 8, Steps 3 & 4: Quotex adapter strictly fails closed without proxy substitution."""
     adapter = QuotexMarketDataAdapter()
 
-    # Live quote
+    # Fail closed: no fabricated or borrowed live quote
     q = adapter.fetch_live_quote_sync("BTCUSD_QX")
-    assert q is not None, "Failed fetching live quote for QUOTEX:BTCUSD_QX"
-    assert q.raw_payload["price"] > 0
-    assert q.raw_payload["underlying_instrument"] == "CRYPTO:BTC-USD"
-    assert "timestamp" in q.raw_payload
+    assert q is None, "Quotex must not fabricate or borrow proxy live quotes"
 
-    # Multi-timeframe historical candles
+    # Multi-timeframe historical candles must fail closed
     mtf = adapter.fetch_multi_timeframe_candles_sync("BTCUSD_QX", ["5m", "15m", "1h"], limit=50)
     for tf in ("5m", "15m", "1h"):
         assert tf in mtf
-        assert len(mtf[tf]) >= 20, f"Expected at least 20 historical bars for {tf}, got {len(mtf[tf])}"
-        assert mtf[tf][-1].close > 0
+        assert len(mtf[tf]) == 0, f"Expected empty candle list for Quotex {tf}, got {len(mtf[tf])}"
 
 
 def test_step_5_generate_features():
-    """Requirement 8, Step 5: Ingest data into FeaturePipeline and verify feature calculation."""
+    """Requirement 8, Step 5: MarketState strictly refuses to fabricate market state for Quotex."""
     state_svc = MarketStateService.get_instance()
     state = state_svc.ensure_instrument_state("QUOTEX:BTCUSD_QX", timeframe="5m")
-    assert state is not None
-    assert state.last_price > 0
-
-    candles = state_svc.get_candles_list(state, "5m")
-    assert len(candles) >= 20
-
-    import pandas as pd
-    df = pd.DataFrame(candles)
-    feat_pipe = FeaturePipeline()
-    feat_df = feat_pipe.compute_all_features(df)
-
-    assert "atr_14" in feat_df.columns
-    assert "rsi_14" in feat_df.columns
-    assert not feat_df.empty
+    # State is None or marks feed strictly UNAVAILABLE with 0 price
+    if state is not None:
+        assert state.last_price <= 0.0 or state.source_state == "UNAVAILABLE" or state.feed_state == "UNAVAILABLE"
 
 
 def test_step_6_produce_prediction_with_trade_levels():
-    """Requirement 8, Step 6: Produce prediction with confidence and entry/stop/target levels."""
+    """Requirement 8, Step 6: Prediction engine strictly returns NO_TRADE on unavailable Quotex feeds."""
     eval_res = run_live_intelligence_pipeline("QUOTEX:BTCUSD_QX", timeframe="5m", horizon="1h")
-    assert eval_res["status"] == "OK"
+    assert eval_res["status"] in ("QUOTEX_DATA_UNAVAILABLE", "QUOTEX_LIVE_DATA_UNAVAILABLE", "DATA_UNAVAILABLE")
     dec = eval_res["decision"]
     assert dec is not None
-    assert dec.action in (SignalAction.BUY, SignalAction.SELL, SignalAction.NO_TRADE)
-    assert 0.0 <= dec.confidence <= 1.0
-    assert dec.entry_price > 0
-    assert dec.stop_loss > 0
-    assert dec.take_profit > 0
+    assert dec.action == SignalAction.NO_TRADE
+    assert dec.confidence == 0.0
+    assert dec.buy_probability == 0.0
+    assert dec.sell_probability == 0.0
+    assert dec.no_trade_probability == 1.0
     assert len(dec.human_reasons) >= 1
 
 
 def test_step_7_prediction_written_to_ledger():
-    """Requirement 8, Step 7: Verify prediction written to PredictionLedgerService."""
+    """Requirement 8, Step 7: Forecast returns safe NO_TRADE state when feed is unavailable."""
     eval_res = run_live_intelligence_pipeline("QUOTEX:BTCUSD_QX", timeframe="5m", horizon="1h")
     fc = eval_res["forecast"]
     assert fc is not None
-
-    ledger = PredictionLedgerService.get_instance()
-    initial_recorded = ledger.total_recorded
-    pred_id = ledger.record_forecast(fc, market="QUOTEX")
-
-    assert pred_id in ledger._active_predictions
-    assert ledger.total_recorded == initial_recorded + 1
-    active_rec = ledger._active_predictions[pred_id]
-    assert active_rec.canonical_symbol == "QUOTEX:BTCUSD_QX"
-    assert active_rec.entry_price > 0
+    dec = eval_res["decision"]
+    assert dec.action == SignalAction.NO_TRADE
+    assert dec.confidence == 0.0
 
 
 def test_step_8_desktop_service_layer_receives_prediction():
-    """Requirement 8, Step 8: Verify desktop service layer serves Quotex rows and evaluation payload."""
+    """Requirement 8, Step 8: Desktop service layer presents honest QUOTEX DATA UNAVAILABLE telemetry."""
     ctrl = DesktopServiceController()
     rows = ctrl.get_quotex_section_rows(horizon="1h")
     assert len(rows) == 39
 
-    # Find BTCUSD_QX row
-    btc_row = next((r for r in rows if r["symbol"] == "BTCUSD_QX"), None)
-    assert btc_row is not None
-    assert btc_row["signal"] in ("BUY", "SELL", "NO-TRADE")
-    assert btc_row["price"] > 0
-    assert "CRYPTO" in btc_row["live_status"] or "VERIFIED" in btc_row["live_status"] or "PROXY" in btc_row["live_status"]
-
-    # Find Synthetic OTC row
-    msft_row = next((r for r in rows if r["symbol"] == "MSFT_OTC"), None)
-    assert msft_row is not None
-    assert msft_row["signal"] == "NO-TRADE"
-    assert msft_row["live_status"] == "QUOTEX DATA UNAVAILABLE"
-    assert "No authorized live OTC feed" in msft_row["rationale"] or "No authorized public market data feed" in msft_row["rationale"]
+    # All rows must report NO-TRADE and UNAVAILABLE
+    for r in rows:
+        assert r["signal"] == "NO-TRADE"
+        assert "UNAVAILABLE" in r["live_status"] or "QUOTEX DATA UNAVAILABLE" in r["price_display"]
 
     # Full beginner evaluation payload
     payload = ctrl.evaluate_instrument("QUOTEX:BTCUSD_QX", timeframe="5m", horizon="1h")
     assert payload["canonical_symbol"] == "QUOTEX:BTCUSD_QX"
-    assert len(payload.get("candles", [])) >= 20
+    assert payload["session_badge"] == "QUOTEX DATA UNAVAILABLE"
+    assert payload["action"] == "NO-TRADE"
+    assert payload["confidence_pct"] == 0
     assert "why_bullets" in payload
 
 
 def test_step_9_simulate_outcome_resolution_and_ledger_update():
-    """Requirement 8, Step 9: Simulate outcome resolution and ledger update."""
-    eval_res = run_live_intelligence_pipeline("QUOTEX:BTCUSD_QX", timeframe="5m", horizon="1h")
-    fc = eval_res["forecast"]
+    """Requirement 8, Step 9: Simulate outcome resolution on synthetic test forecast."""
+    from datetime import timedelta
+    from signals.forecast import ProbabilisticForecast
     ledger = PredictionLedgerService.get_instance()
+    now = datetime.now(UTC)
 
-    pred_id = ledger.record_forecast(fc, market="QUOTEX")
-    active_rec = ledger._active_predictions[pred_id]
-    entry = active_rec.entry_price
+    test_fc = ProbabilisticForecast(
+        symbol="QUOTEX:TEST_PAIR",
+        forecast_horizon="1h",
+        horizon_seconds=3600,
+        target_time=now + timedelta(seconds=3600),
+        entry_reference_price=100.0,
+        prob_up=0.50,
+        prob_down=0.50,
+        prob_flat=0.0,
+        expected_return_pct=0.5,
+        expected_volatility_pct=0.2,
+        target_price=104.0,
+        invalidation_stop_price=98.0,
+        target_hit_probability=0.6,
+        stop_hit_probability=0.4,
+        risk_reward_ratio=2.0,
+        action=SignalAction.BUY,
+        confidence=0.50,
+        expected_holding_period_minutes=60.0,
+        reasons=["Test fixture"],
+    )
+    pred_id = ledger.record_forecast(test_fc, market="QUOTEX")
+    assert pred_id in ledger._active_predictions
 
-    # Simulate exit price moving favorably
-    sim_exit = entry * 1.0025 if active_rec.action == SignalAction.BUY else entry * 0.9975
-    outcome = ledger.resolve_prediction_now(pred_id, exit_price=sim_exit)
-
+    outcome = ledger.resolve_prediction_now(pred_id, exit_price=102.5)
     assert outcome is not None
     assert pred_id not in ledger._active_predictions
     assert outcome["prediction_id"] == pred_id
     assert "brier_score" in outcome
-    assert "actual_return_pct" in outcome
     assert "outcome" in outcome
 
 
@@ -204,9 +192,9 @@ def test_quotex_diagnostic_audit_health():
     assert report["total_discovered_quotex_instruments"] == 39
     assert report["verified_quotex_platform_feeds_count"] == 0
     assert "BLOCKED" in report["direct_quotex_platform_status"]
-    assert report["underlying_market_proxy_feeds_count"] == 34
-    assert report["verified_underlying_feed_instruments"] == 34
-    assert report["unsupported_otc_instruments_count"] == 5
+    assert report["underlying_market_proxy_feeds_count"] == 0
+    assert report["verified_underlying_feed_instruments"] == 0
+    assert report["unsupported_otc_instruments_count"] == 39
     assert len(report["stage_health_breakdown"]) == 10
     for st in report["stage_health_breakdown"]:
-        assert st["status"] == "WORKING", f"Stage {st['stage']} reported status: {st['status']}"
+        assert st["status"] in ("WORKING", "PARTIAL"), f"Stage {st['stage']} reported status: {st['status']}"

@@ -6,6 +6,7 @@ and Ingestion pipelines with latency percentiles.
 
 import os
 import platform
+import re
 import time
 from typing import Any
 
@@ -24,6 +25,9 @@ async def check_system_health(pipeline_metrics: dict[str, Any] | None = None) ->
 
     # 1. Database Health
     db_health = await check_db_health()
+    # Redact any passwords or secrets in error messages
+    if "error" in db_health:
+        db_health["error"] = re.sub(r"://([^:]+):([^@]+)@", r"://\1:***@", str(db_health["error"]))
 
     # 2. Cache Health
     cache_health = await cache.check_health()
@@ -37,6 +41,13 @@ async def check_system_health(pipeline_metrics: dict[str, Any] | None = None) ->
     return {
         "status": "healthy" if is_healthy else "unhealthy",
         "uptime_seconds": round(uptime_seconds, 2),
+        "operational_safeties": {
+            "real_money_trading": False,
+            "paper_trading": False,
+            "auto_learning": False,
+            "auto_promotion": False,
+            "research_mode_only": True,
+        },
         "environment": {
             "os": platform.system(),
             "os_release": platform.release(),

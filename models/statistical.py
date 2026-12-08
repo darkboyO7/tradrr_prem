@@ -42,6 +42,7 @@ class StatisticalBaselineModel(BasePredictorModel):
         self.rsi_oversold = rsi_oversold
         self.rsi_overbought = rsi_overbought
         self.adx_trend_threshold = adx_trend_threshold
+        self.is_fitted = True
 
     def fit(self, X: pd.DataFrame, y: pd.Series | np.ndarray) -> "StatisticalBaselineModel":
         """Statistical baseline is rule-based and parameter-driven; validates feature columns."""

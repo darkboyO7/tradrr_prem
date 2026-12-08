@@ -268,7 +268,8 @@ def test_resolver_restart_and_recovery(temp_ledger_env):
     assert resolved[0]["outcome"] == "WIN"
     assert pred_id not in service_2._active_predictions
 
-    # Pending storage must now be empty
+    # Force pending checkpoint sync to verify on-disk persistence
+    service_2._sync_pending_file(force=True)
     pending_lines_after = [l for l in pending_file.read_text(encoding="utf-8").splitlines() if l.strip()]
     assert len(pending_lines_after) == 0
 

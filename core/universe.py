@@ -17,6 +17,8 @@ Implements:
 
 import csv
 import json
+import os
+import re
 import sys
 import urllib.request
 from datetime import UTC, datetime
@@ -25,8 +27,15 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, Field
 
+from core.exceptions import DataIntegrityError
 from core.instrument import AssetClass, Instrument, MarketType, SettlementType
 from core.logging import get_logger
+from core.storage_paths import (
+    PROD_DATA_DIR,
+    assert_isolated_storage_write,
+    get_universe_dir,
+    resolve_storage_path,
+)
 from core.symbol_resolver import SymbolResolver
 
 logger = get_logger(__name__)
@@ -40,7 +49,12 @@ LOCAL_NSE_MASTER_PATH = UNIVERSE_DIR / "nse_equity_l.csv"
 LOCAL_NSE_INSTRUMENTS_PATH = UNIVERSE_DIR / "nse_instruments.csv"
 LOCAL_BSE_INSTRUMENTS_PATH = UNIVERSE_DIR / "bse_instruments.csv"
 LOCAL_INDIA_ISIN_MASTER_PATH = UNIVERSE_DIR / "india_isin_sector_master.json"
-SYNC_LOG_PATH = UNIVERSE_DIR / "universe_sync_log.jsonl"
+_DEFAULT_SYNC_LOG_PATH = UNIVERSE_DIR / "universe_sync_log.jsonl"
+SYNC_LOG_PATH = (
+    Path(os.environ["JARVIS_UNIVERSE_SYNC_LOG_PATH"])
+    if os.environ.get("JARVIS_UNIVERSE_SYNC_LOG_PATH")
+    else _DEFAULT_SYNC_LOG_PATH
+)
 
 
 class NSESecurityRecord(BaseModel):
@@ -173,6 +187,13 @@ class CanonicalInstrumentRegistry:
         else:
             cid = f"CANON:IN:{norm_sym}"
 
+        exch_upper = exchange.strip().upper()
+        if exch_upper not in ("NSE", "BSE"):
+            raise DataIntegrityError(
+                f"Unsupported exchange '{exchange}' for cross-listed company registry. Must be 'NSE' or 'BSE'.",
+                details={"exchange": exchange, "symbol": symbol},
+            )
+
         rec = cls._companies.get(cid)
         if rec is None:
             rec = CanonicalCompanyRecord(
@@ -189,11 +210,25 @@ class CanonicalInstrumentRegistry:
             if sector and sector != "Equity" and rec.sector == "Equity":
                 rec.sector = sector
 
-        if exchange == "NSE":
+        if exch_upper == "NSE":
+            if rec.nse_symbol and rec.nse_symbol != canonical_symbol:
+                logger.debug(
+                    "Secondary NSE symbol alias for company",
+                    cid=cid,
+                    existing=rec.nse_symbol,
+                    new=canonical_symbol,
+                )
             rec.nse_symbol = canonical_symbol
             if "NSE" not in rec.exchanges:
                 rec.exchanges.append("NSE")
-        elif exchange == "BSE":
+        elif exch_upper == "BSE":
+            if rec.bse_symbol and rec.bse_symbol != canonical_symbol:
+                logger.debug(
+                    "Secondary BSE symbol alias for company",
+                    cid=cid,
+                    existing=rec.bse_symbol,
+                    new=canonical_symbol,
+                )
             rec.bse_symbol = canonical_symbol
             if scrip_code:
                 rec.bse_scrip_code = scrip_code
@@ -709,16 +744,16 @@ class QuotexInstrumentAdapter:
                 price_precision=prec,
                 payout_pct=payout,
                 active=True,
-                live_data_available=True,
-                trading_availability="UNDERLYING_PROXY_FEED_ONLY",
-                session="24/5 Underlying Interbank FX Proxy",
+                live_data_available=False,
+                trading_availability="DIRECT_FEED_UNAVAILABLE",
+                session="Direct Quotex Feed Unavailable",
                 source_timestamp=now,
                 display_name=name,
                 underlying_market_symbol=f"FX_IDC:{underlying_pair}",
-                underlying_provider="TradingView / ECB Interbank FX Proxy",
+                underlying_provider="None (Direct Quotex platform feed unavailable)",
                 supported_horizons=["5m", "15m", "1h", "4h", "1d"],
-                data_quality_status="PROXY_FX_OTC_INTERBANK" if is_otc else "PROXY_FX_SPOT_INTERBANK",
-                limitation_notes=limitation,
+                data_quality_status="DIRECT_FEED_UNAVAILABLE",
+                limitation_notes="Direct Quotex platform feed is unavailable (proxy substitution prohibited)",
             )
             if sym in cls._records:
                 stats["updated"] += 1
@@ -749,19 +784,16 @@ class QuotexInstrumentAdapter:
                 price_precision=prec,
                 payout_pct=payout,
                 active=True,
-                live_data_available=True,
-                trading_availability="UNDERLYING_PROXY_FEED_ONLY",
-                session="24/7 Underlying Spot Crypto Proxy",
+                live_data_available=False,
+                trading_availability="DIRECT_FEED_UNAVAILABLE",
+                session="Direct Quotex Feed Unavailable",
                 source_timestamp=now,
                 display_name=name,
                 underlying_market_symbol=prov_sym,
-                underlying_provider="CoinGecko / TradingView Spot Crypto Proxy",
+                underlying_provider="None (Direct Quotex platform feed unavailable)",
                 supported_horizons=["5m", "15m", "1h", "4h", "1d"],
-                data_quality_status="PROXY_CRYPTO_SPOT",
-                limitation_notes=(
-                    "UNDERLYING MARKET PROXY (Not direct Quotex platform feed — Quotex public API is BLOCKED/non-existent). "
-                    "Analyzed via authorized spot crypto market feed."
-                ),
+                data_quality_status="DIRECT_FEED_UNAVAILABLE",
+                limitation_notes="Direct Quotex platform feed is unavailable (proxy substitution prohibited)",
             )
             if sym in cls._records:
                 stats["updated"] += 1
@@ -874,6 +906,8 @@ class UniverseSyncService:
         source: str,
         stats: dict[str, int],
         errors: list[str] | None = None,
+        *,
+        persist_to_disk: bool = True,
     ) -> UniverseSyncLogEntry:
         sync_id = f"sync_{int(datetime.now(UTC).timestamp() * 1000)}"
         md_tasks = stats.get("added", 0) + stats.get("updated", 0)
@@ -896,12 +930,32 @@ class UniverseSyncService:
         if len(cls._sync_history) > 100:
             cls._sync_history = cls._sync_history[-100:]
 
-        try:
-            UNIVERSE_DIR.mkdir(parents=True, exist_ok=True)
-            with SYNC_LOG_PATH.open("a", encoding="utf-8") as f:
-                f.write(entry.model_dump_json() + "\n")
-        except Exception as exc:
-            logger.debug("Could not append universe sync log to disk", error=str(exc))
+        target_path = resolve_storage_path(
+            None,
+            current_module_path=SYNC_LOG_PATH,
+            repo_default_path=PROD_DATA_DIR / "universe" / "universe_sync_log.jsonl",
+            priority_env_file_vars=("JARVIS_UNIVERSE_SYNC_LOG_PATH",),
+            env_dir_resolver=get_universe_dir,
+            filename="universe_sync_log.jsonl",
+        )
+        should_persist = bool(persist_to_disk)
+        if should_persist and "PYTEST_CURRENT_TEST" in os.environ:
+            try:
+                if target_path.resolve() == _DEFAULT_SYNC_LOG_PATH.resolve():
+                    should_persist = False
+            except Exception:
+                should_persist = False
+
+        if should_persist:
+            try:
+                assert_isolated_storage_write(target_path)
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                with target_path.open("a", encoding="utf-8") as f:
+                    f.write(entry.model_dump_json() + "\n")
+            except PermissionError:
+                raise
+            except Exception as exc:
+                logger.debug("Could not append universe sync log to disk", error=str(exc))
 
         return entry
 
@@ -913,6 +967,7 @@ class UniverseSyncService:
 class UniverseService:
     """Unified Multi-Market Universe Coordinator supporting 8,800+ instruments across NSE, BSE, Quotex, Forex & Crypto."""
 
+    _universe_lock: ClassVar = SymbolResolver._lock
     _synced: ClassVar[bool] = False
     _last_sync_source: ClassVar[str] = "UNINITIALIZED"
     _cached_instruments: ClassVar[dict[str, Instrument]] = {}
@@ -990,15 +1045,21 @@ class UniverseService:
     @classmethod
     def populate_resolver_from_cache_or_sync(cls) -> None:
         """Fast restoration of synchronized NSE, BSE, and Quotex instruments into SymbolResolver."""
-        if cls._cached_instruments:
-            SymbolResolver._instruments.update(cls._cached_instruments)
-            SymbolResolver._alias_to_canonical.update(cls._cached_aliases)
-        else:
-            cls.sync_universe(refresh_remote=False)
+        with cls._universe_lock:
+            if cls._cached_instruments:
+                SymbolResolver._instruments.update(cls._cached_instruments)
+                SymbolResolver._alias_to_canonical.update(cls._cached_aliases)
+            else:
+                cls.sync_universe(refresh_remote=False, persist_log=False)
 
     @classmethod
-    def sync_universe(cls, refresh_remote: bool = False) -> int:
+    def sync_universe(cls, refresh_remote: bool = False, persist_log: bool = True) -> int:
         """Synchronize the complete NSE, BSE, Quotex, Forex, and Crypto market universe."""
+        with cls._universe_lock:
+            return cls._sync_universe_locked(refresh_remote=refresh_remote, persist_log=persist_log)
+
+    @classmethod
+    def _sync_universe_locked(cls, refresh_remote: bool = False, persist_log: bool = True) -> int:
         errors: list[str] = []
         if refresh_remote or not LOCAL_NSE_MASTER_PATH.exists():
             cls.download_exchange_masters()
@@ -1205,7 +1266,12 @@ class UniverseService:
             "removed": nse_stats["removed"] + bse_stats["removed"] + qx_stats["removed"],
             "changed": nse_stats["changed"] + bse_stats["changed"] + qx_stats["changed"],
         }
-        UniverseSyncService.record_sync(source=cls._last_sync_source, stats=combined_stats, errors=errors)
+        UniverseSyncService.record_sync(
+            source=cls._last_sync_source,
+            stats=combined_stats,
+            errors=errors,
+            persist_to_disk=persist_log,
+        )
 
         total_count = len(SymbolResolver._instruments)
         logger.info(
@@ -1226,20 +1292,20 @@ class UniverseService:
         limit: int = 20,
     ) -> list[dict[str, Any]]:
         """Search across the full 8,800+ instrument universe by symbol, company name, ISIN, or BSE scrip code."""
-        if not cls._synced:
-            cls.sync_universe()
+        with cls._universe_lock:
+            if not cls._synced:
+                cls.sync_universe()
+            all_inst = SymbolResolver.get_all_instruments(market)
 
         q = query.strip().upper()
         if not q:
-            all_inst = SymbolResolver.get_all_instruments(market)[:limit]
-            return [cls._format_search_hit(i, 50) for i in all_inst]
+            return [cls._format_search_hit(i, 50) for i in all_inst[:limit]]
 
         # Check historical symbol changes (e.g. ZOMATO -> ETERNAL) and series suffixes (e.g. PARAMPARA-SM)
         mapped_q = SymbolResolver._historical_symbol_map.get(q)
         q_base = q.rsplit("-", 1)[0] if "-" in q else q
 
         results: list[dict[str, Any]] = []
-        all_inst = SymbolResolver.get_all_instruments(market)
 
         for inst in all_inst:
             meta = inst.metadata
@@ -1302,20 +1368,24 @@ class UniverseService:
     @classmethod
     def summary(cls) -> dict[str, Any]:
         """Return complete universe summary across all active markets."""
-        if not cls._synced:
-            cls.sync_universe()
-        all_inst = SymbolResolver.get_all_instruments()
+        with cls._universe_lock:
+            if not cls._synced:
+                cls.sync_universe()
+            all_inst = SymbolResolver.get_all_instruments()
+            source = cls._last_sync_source
+            hist_count = len(NSEUniverseManager._symbol_changes)
+            last_sync = UniverseSyncService.get_sync_history(limit=1)
         by_market: dict[str, int] = {}
         for inst in all_inst:
             m_key = inst.market.value
             by_market[m_key] = by_market.get(m_key, 0) + 1
         return {
             "total_instruments": len(all_inst),
-            "source": cls._last_sync_source,
+            "source": source,
             "by_market": by_market,
             "cross_listed_companies": CanonicalInstrumentRegistry.cross_listed_count(),
-            "historical_symbol_mappings": len(NSEUniverseManager._symbol_changes),
-            "last_sync": UniverseSyncService.get_sync_history(limit=1),
+            "historical_symbol_mappings": hist_count,
+            "last_sync": last_sync,
         }
 
     @classmethod
@@ -1325,54 +1395,55 @@ class UniverseService:
         preferred_market: str | None = None,
     ) -> Instrument | None:
         """Resolve any stock symbol, BSE scrip code, ISIN, alias, or company name across 8,800+ instruments."""
-        if not cls._synced:
-            cls.sync_universe()
+        with cls._universe_lock:
+            if not cls._synced:
+                cls.sync_universe()
 
-        q = symbol_or_name.strip().upper()
-        if preferred_market and ":" not in q:
-            pref_canon = f"{preferred_market.upper()}:{q}"
-            pref_inst = SymbolResolver.resolve(pref_canon)
-            if pref_inst:
-                return pref_inst
+            q = symbol_or_name.strip().upper()
+            if preferred_market and ":" not in q:
+                pref_canon = f"{preferred_market.upper()}:{q}"
+                pref_inst = SymbolResolver.resolve(pref_canon)
+                if pref_inst:
+                    return pref_inst
 
-        inst = SymbolResolver.resolve(symbol_or_name)
-        if inst:
-            return inst
+            inst = SymbolResolver.resolve(symbol_or_name)
+            if inst:
+                return inst
 
-        # Support BSE cross-listing lookup if queried as BSE:<SYM>
-        if q.startswith("BSE:") or (preferred_market and preferred_market.upper() == "BSE"):
-            clean_s = q.replace("BSE:", "").strip()
-            bse_inst = SymbolResolver.resolve(f"BSE:{clean_s}")
-            if bse_inst:
-                return bse_inst
-            nse_inst = SymbolResolver.resolve(f"NSE:{clean_s}")
-            if nse_inst:
-                bse_canon = f"BSE:{nse_inst.symbol}"
-                bse_inst = Instrument(
-                    symbol=nse_inst.symbol,
-                    canonical_symbol=bse_canon,
-                    market=MarketType.BSE,
-                    exchange="BSE",
-                    asset_class=AssetClass.EQUITY,
-                    base_currency="INR",
-                    quote_currency="INR",
-                    tick_size=nse_inst.tick_size,
-                    lot_size=nse_inst.lot_size,
-                    price_precision=2,
-                    quantity_precision=0,
-                    contract_multiplier=1.0,
-                    settlement_type=SettlementType.T_PLUS_1,
-                    maker_fee_pct=0.0003,
-                    taker_fee_pct=0.0003,
-                    metadata={**nse_inst.metadata, "exchange": "BSE"},
-                )
-                SymbolResolver.register_instrument(bse_inst, aliases=[bse_canon, f"{nse_inst.symbol}.BO"])
-                return bse_inst
+            # Support BSE cross-listing lookup if queried as BSE:<SYM>
+            if q.startswith("BSE:") or (preferred_market and preferred_market.upper() == "BSE"):
+                clean_s = q.replace("BSE:", "").strip()
+                bse_inst = SymbolResolver.resolve(f"BSE:{clean_s}")
+                if bse_inst:
+                    return bse_inst
+                nse_inst = SymbolResolver.resolve(f"NSE:{clean_s}")
+                if nse_inst:
+                    bse_canon = f"BSE:{nse_inst.symbol}"
+                    bse_inst = Instrument(
+                        symbol=nse_inst.symbol,
+                        canonical_symbol=bse_canon,
+                        market=MarketType.BSE,
+                        exchange="BSE",
+                        asset_class=AssetClass.EQUITY,
+                        base_currency="INR",
+                        quote_currency="INR",
+                        tick_size=nse_inst.tick_size,
+                        lot_size=nse_inst.lot_size,
+                        price_precision=2,
+                        quantity_precision=0,
+                        contract_multiplier=1.0,
+                        settlement_type=SettlementType.T_PLUS_1,
+                        maker_fee_pct=0.0003,
+                        taker_fee_pct=0.0003,
+                        metadata={**nse_inst.metadata, "exchange": "BSE"},
+                    )
+                    SymbolResolver.register_instrument(bse_inst, aliases=[bse_canon, f"{nse_inst.symbol}.BO"])
+                    return bse_inst
 
-        matches = cls.search(symbol_or_name, limit=1)
-        if matches:
-            return SymbolResolver.resolve(matches[0]["canonical_symbol"])
-        return None
+            matches = cls.search(symbol_or_name, limit=1)
+            if matches:
+                return SymbolResolver.resolve(matches[0]["canonical_symbol"])
+            return None
 
     @classmethod
     def run_universe_audit(cls) -> dict[str, Any]:
@@ -1504,8 +1575,183 @@ class UniverseService:
         }
 
 
-# Auto-sync on module load
-UniverseService.sync_universe()
+# Auto-sync on module load (populate in-memory registry/history without mutating disk audit logs on import)
+UniverseService.sync_universe(persist_log=False)
+
+
+class SearchableInstrumentRegistry:
+    """Consolidated search, discovery, and capability query registry across all markets.
+
+    Provides unified querying over:
+    - NSE equities, ETFs, indices (~3,550+ instruments)
+    - BSE equities with 6-digit scrip codes (~5,580+ instruments)
+    - Cross-listed NSE/BSE mappings (~2,770+ companies linked by ISIN)
+    - Forex currency pairs (Majors, Minors, Crosses, Liquid Exotics, INR pairs)
+    - Crypto spot instruments with Coinbase/Kraken/Binance venue attribution
+    - Quotex platform instruments with explicit OTC quarantine status
+    """
+
+    @classmethod
+    def search(
+        cls,
+        query: str = "",
+        market: str | MarketType | None = None,
+        exchange: str | None = None,
+        instrument_type: str | None = None,
+        status: str | None = None,
+        data_capability: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Search across all 9,300+ instruments with multi-criteria filtering."""
+        with UniverseService._universe_lock:
+            if not UniverseService._synced:
+                UniverseService.sync_universe()
+            all_inst = SymbolResolver.get_all_instruments(None)
+
+        q = (query or "").strip().upper()
+        mkt_filter: str | None = None
+        if market:
+            mkt_filter = market.value if hasattr(market, "value") else str(market).upper()
+            if mkt_filter == "ALL":
+                mkt_filter = None
+
+        exch_filter = exchange.strip().upper() if exchange and exchange.upper() != "ALL" else None
+        type_filter = instrument_type.strip().upper() if instrument_type and instrument_type.upper() != "ALL" else None
+        status_filter = status.strip().upper() if status and status.upper() != "ALL" else None
+        cap_filter = data_capability.strip().upper() if data_capability and data_capability.upper() != "ALL" else None
+
+        # Check mapped symbols (corporate name changes)
+        mapped_q = SymbolResolver._historical_symbol_map.get(q)
+        q_base = q.rsplit("-", 1)[0] if "-" in q else q
+
+        results: list[dict[str, Any]] = []
+
+        for inst in all_inst:
+            m_val = inst.market.value
+            if mkt_filter and m_val != mkt_filter:
+                continue
+            if exch_filter and inst.exchange.upper() != exch_filter:
+                continue
+
+            meta = inst.metadata
+            t_status = meta.get("trading_status", "ACTIVE").upper()
+            if status_filter and t_status != status_filter:
+                continue
+
+            # Derive instrument type
+            itype = meta.get("series") or meta.get("instrument_type") or inst.asset_class.value
+            if inst.market == MarketType.FOREX:
+                itype = f"FOREX_{meta.get('category', 'CROSS')}"
+            elif inst.market == MarketType.CRYPTO:
+                itype = "CRYPTO_SPOT"
+            elif inst.market == MarketType.QUOTEX:
+                itype = "QUOTEX_SYNTHETIC" if not meta.get("live_data_available", True) else "QUOTEX_AUTHORIZED"
+
+            if type_filter and type_filter not in itype.upper():
+                continue
+
+            # Derive data capability status
+            if inst.market == MarketType.QUOTEX:
+                d_cap = "QUARANTINED" if not meta.get("live_data_available", True) else "DELAYED"
+            elif inst.market in (MarketType.NSE, MarketType.BSE):
+                d_cap = "LIVE" if meta.get("active", True) else "CACHED"
+            elif inst.market in (MarketType.FOREX, MarketType.CRYPTO):
+                d_cap = "LIVE"
+            else:
+                d_cap = "CACHED"
+
+            if cap_filter and cap_filter != d_cap:
+                continue
+
+            sym_u = inst.symbol.upper()
+            canon_u = inst.canonical_symbol.upper()
+            name_u = str(meta.get("name", "")).upper()
+            isin_u = str(meta.get("isin", "")).upper()
+            scrip_u = str(meta.get("scrip_code", "")).upper()
+            sector_u = str(meta.get("sector", "")).upper()
+
+            score = 50
+            if q:
+                if q == sym_u or q == canon_u or q_base == sym_u:
+                    score = 100 if inst.market == MarketType.NSE else 95
+                elif mapped_q and sym_u == mapped_q:
+                    score = 99
+                elif q == scrip_u and scrip_u:
+                    score = 98
+                elif q == isin_u and isin_u:
+                    score = 96
+                elif sym_u.startswith(q) or sym_u.startswith(q_base):
+                    score = 90
+                elif q in sym_u or q_base in sym_u:
+                    score = 80
+                elif q in name_u or q_base in name_u:
+                    score = 68
+                elif q in isin_u or q in scrip_u:
+                    score = 65
+                elif q in sector_u:
+                    score = 40
+                else:
+                    continue
+
+            # Cross-listing info
+            cross_listed = False
+            cross_target = None
+            if isin_u and isin_u.startswith("IN"):
+                comp = CanonicalInstrumentRegistry.get_company(isin_u)
+                if comp:
+                    cross_listed = len(comp.exchanges) > 1
+                    if inst.market == MarketType.NSE and comp.bse_symbol:
+                        cross_target = f"BSE:{comp.bse_scrip_code or comp.bse_symbol}"
+                    elif inst.market == MarketType.BSE and comp.nse_symbol:
+                        cross_target = f"NSE:{comp.nse_symbol}"
+
+            hit = {
+                "canonical_symbol": inst.canonical_symbol,
+                "symbol": inst.symbol,
+                "display_name": meta.get("name", inst.symbol),
+                "market": m_val,
+                "exchange": inst.exchange,
+                "instrument_type": itype,
+                "quote_currency": inst.quote_currency or "INR",
+                "base_currency": inst.base_currency,
+                "trading_status": t_status,
+                "data_capability_status": d_cap,
+                "provider_id": meta.get("source", inst.exchange),
+                "isin": meta.get("isin", ""),
+                "scrip_code": meta.get("scrip_code", ""),
+                "tick_size": inst.tick_size,
+                "lot_size": inst.lot_size,
+                "cross_listed": cross_listed,
+                "cross_target": cross_target,
+                "last_verification_timestamp": datetime.now(UTC).isoformat(),
+                "match_score": score,
+            }
+            results.append(hit)
+
+        results.sort(key=lambda x: (-x["match_score"], x["symbol"]))
+        return results[:limit]
+
+    @classmethod
+    def get_statistics(cls) -> dict[str, Any]:
+        """Aggregate universe statistics across all markets."""
+        with UniverseService._universe_lock:
+            if not UniverseService._synced:
+                UniverseService.sync_universe()
+            all_inst = SymbolResolver.get_all_instruments(None)
+        counts: dict[str, int] = {}
+        for inst in all_inst:
+            counts[inst.market.value] = counts.get(inst.market.value, 0) + 1
+
+        return {
+            "total_instruments": len(all_inst),
+            "nse_count": counts.get("NSE", 0),
+            "bse_count": counts.get("BSE", 0),
+            "forex_count": counts.get("FOREX", 0),
+            "crypto_count": counts.get("CRYPTO", 0),
+            "quotex_count": counts.get("QUOTEX", 0),
+            "cross_listed_count": CanonicalInstrumentRegistry.cross_listed_count(),
+            "timestamp_utc": datetime.now(UTC).isoformat(),
+        }
 
 
 def _print_cli_audit() -> None:

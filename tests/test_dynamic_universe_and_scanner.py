@@ -74,7 +74,7 @@ def test_quotex_discovery_adapter_and_unavailable_otc_gating():
     eurusd_qx = QuotexDiscoveryAdapter.get_record("EURUSD")
     assert eurusd_qx is not None
     assert eurusd_qx.underlying_instrument == "FX:EURUSD"
-    assert eurusd_qx.live_data_available is True
+    assert eurusd_qx.live_data_available is False  # Quarantined: proxy substitution prohibited
 
     # Proprietary synthetic OTC instrument without authorized public feed
     msft_otc = QuotexDiscoveryAdapter.get_record("MSFT_OTC")
@@ -156,8 +156,7 @@ def test_live_data_developing_day_and_prediction_across_nse_bse_quotex():
 
     # 3. Quotex supported instrument receives legitimate underlying data
     qx_state = state_svc.ensure_instrument_state("QUOTEX:EURUSD", timeframe="5m")
-    assert qx_state is not None
-    assert qx_state.last_price > 0
+    assert qx_state is None  # Quarantined: no unauthorized direct Quotex platform feed
 
     # 4. Ledger recording, outcome resolution, 13-dimension segmented tracking, and walk-forward challenger
     ledger = PredictionLedgerService.get_instance()
@@ -197,15 +196,19 @@ async def test_universe_audit_and_scanner_page_endpoints():
     assert scan_rep.total_scanned >= 10
 
     transport = ASGITransport(app=app)
+    auth_headers = {"Authorization": "Bearer jarvis-test-market-token"}
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        r_sum = await ac.get("/universe/summary")
+        r_unauth = await ac.get("/universe/summary")
+        assert r_unauth.status_code == 401
+
+        r_sum = await ac.get("/universe/summary", headers=auth_headers)
         assert r_sum.status_code == 200
         s_data = r_sum.json()
         assert s_data["total_instruments"] >= 8500
         assert s_data["by_market"]["NSE"] >= 3500
         assert s_data["by_market"]["BSE"] >= 5000
 
-        r_aud = await ac.get("/universe/audit")
+        r_aud = await ac.get("/universe/audit", headers=auth_headers)
         assert r_aud.status_code == 200
         a_data = r_aud.json()
         assert "NSE" in a_data["markets"]

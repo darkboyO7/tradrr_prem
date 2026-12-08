@@ -1,0 +1,40 @@
+{
+  "fsm_state_active": "PAPER_TRADING",
+  "nse_trade": {
+    "opened": true,
+    "order_id": "auto_omeg_c70dd5f0",
+    "closed": true,
+    "close_msg": "Position NSE:TCS closed @ \u20b93499.12. Realized P&L: \u20b9-23.80",
+    "realized_pnl_inr": -23.8
+  },
+  "crypto_usd_trade": {
+    "opened": true,
+    "msg": "Market order filled @ \u20b990022.50",
+    "inr_cash_after": 99976.2,
+    "usd_cash_after": 4999.46
+  },
+  "forex_trade": {
+    "opened": true,
+    "commission_after_open_usd": 0.3,
+    "closed": true,
+    "net_pnl_usd": 9.0,
+    "total_commission_usd": 0.6,
+    "final_balance_usd": 100009.0
+  },
+  "quotex_quarantine": {
+    "status": "REJECTED",
+    "token_issued": false
+  },
+  "restart_recovery": {
+    "open_positions_before": [
+      "CRYPTO:BTC-USD"
+    ],
+    "open_positions_after": [
+      "CRYPTO:BTC-USD"
+    ],
+    "orders_before": 2,
+    "orders_after": 2,
+    "cash_inr_before": 99976.2,
+    "cash_inr_after": 99976.2
+  }
+}

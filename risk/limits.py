@@ -51,3 +51,33 @@ class RiskLimits(BaseModel):
         ge=1.0,
         description="Minimum acceptable risk/reward ratio for trade entry",
     )
+    max_sector_exposure_pct: float = Field(
+        default=0.35,
+        ge=0.10,
+        le=1.00,
+        description="Maximum allocation to a single market sector as fraction of equity",
+    )
+    max_consecutive_losses_cooldown: int = Field(
+        default=3,
+        ge=1,
+        le=10,
+        description="Consecutive losses threshold triggering 1-hour trading cooldown",
+    )
+    max_consecutive_losses_lockout: int = Field(
+        default=5,
+        ge=2,
+        le=20,
+        description="Consecutive losses threshold triggering session lockout",
+    )
+    cooldown_duration_minutes: int = Field(
+        default=60,
+        ge=1,
+        le=1440,
+        description="Duration in minutes for consecutive loss cooldown",
+    )
+    max_friction_ratio: float = Field(
+        default=0.50,
+        ge=0.05,
+        le=1.0,
+        description="Maximum allowed friction cost as fraction of target reward",
+    )

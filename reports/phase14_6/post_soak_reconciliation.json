@@ -1,0 +1,18 @@
+{
+  "prod_counts": {
+    "data": 138,
+    "models_store": 101,
+    "logs": 23
+  },
+  "prod_diffs_vs_pre_attempt2": [],
+  "attempt2_order_records": 2419,
+  "attempt2_unique_order_ids": 1368,
+  "attempt2_trade_outcomes": 1051,
+  "attempt2_fx_ledger_entries": 2102,
+  "attempt2_quotex_order_records": 0,
+  "attempt2_replay_db_integrity": "ok",
+  "attempt2_replay_tokens_total_and_distinct": [
+    2208,
+    2208
+  ]
+}

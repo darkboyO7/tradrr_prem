@@ -42,6 +42,7 @@ class BaseExecutionClient(ABC):
         stop_loss: float | None = None,
         take_profit: float | None = None,
         client_order_id: str | None = None,
+        risk_token: Any | None = None,
     ) -> dict[str, Any]:
         """Submit order to execution venue."""
         pass

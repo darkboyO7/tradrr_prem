@@ -132,7 +132,10 @@ class DeterministicReplayEngine:
                 if decision.action in (SignalAction.BUY, SignalAction.SELL):
                     risk_decision = risk_engine.evaluate_trade(decision)
 
-                    if risk_decision.status in (RiskDecisionStatus.APPROVED, RiskDecisionStatus.RESIZED):
+                    if (
+                        risk_decision.status in (RiskDecisionStatus.APPROVED, RiskDecisionStatus.RESIZED)
+                        and risk_decision.approval_token is not None
+                    ):
                         order_side = OrderSide.BUY if decision.action == SignalAction.BUY else OrderSide.SELL
                         order = PaperOrder(
                             order_id=f"paper_rep_{idx}",
@@ -143,7 +146,11 @@ class DeterministicReplayEngine:
                             stop_loss=risk_decision.stop_loss,
                             take_profit=risk_decision.take_profit,
                         )
-                        paper_engine.execute_order(order, current_market_price=current_price)
+                        paper_engine.execute_order(
+                            order,
+                            current_market_price=current_price,
+                            risk_token=risk_decision.approval_token,
+                        )
 
         # Compute Paper PnL
         paper_pnl = round(paper_engine.equity - self.initial_capital, 2)
