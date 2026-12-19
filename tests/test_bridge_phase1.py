@@ -44,7 +44,7 @@ from core.events import Candle, DataSourceState, FeedState, NormalizedQuoteEvent
 from core.instrument import MarketType
 from core.logging import ColoredConsoleFormatter, StructuredJsonFormatter, clear_registered_secrets, redact_sensitive_data
 from core.universe import UniverseService
-from data.market_state import MarketStateService
+from data.market_state import DataFreshnessStatus, MarketStateService
 from desktop.main_window import TradingIntelligenceDesktopWindow
 from desktop.service_controller import DesktopServiceController
 
@@ -746,6 +746,38 @@ def test_stale_holiday_disconnected_and_unavailable_propagation(
     assert m_unavail.last_price == 0.0
     assert m_unavail.provenance.is_live_verified is False
     assert m_unavail.provenance.data_freshness_status == "UNAVAILABLE"
+
+    # 4. Deterministically verify weekday 09:00-09:15 IST PRE_MARKET vs stale prior-day holiday close (NI12-TEST-01)
+    # 2026-11-10 09:05:00 IST == 2026-11-10 03:35:00 UTC (weekday pre-market)
+    premarket_now = datetime(2026, 11, 10, 3, 35, 0, tzinfo=UTC)
+    fresh_pm_quote = premarket_now - timedelta(seconds=10)
+    stale_holiday_status, _ = MarketStateService.classify_data_freshness(
+        market=MarketType.NSE,
+        provider="TEST_GROWW_HOLIDAY",
+        event_timestamp=holiday_quote_ts,
+        session_open=True,
+        last_price=2475.0,
+        bid_price=2475.0,
+        ask_price=2475.8,
+        connection_state="CONNECTED",
+        stale_threshold_seconds=60.0,
+        now=premarket_now,
+    )
+    assert stale_holiday_status == DataFreshnessStatus.CACHED
+
+    fresh_pm_status, _ = MarketStateService.classify_data_freshness(
+        market=MarketType.NSE,
+        provider="GROWW_NSE",
+        event_timestamp=fresh_pm_quote,
+        session_open=False,
+        last_price=2475.0,
+        bid_price=2475.0,
+        ask_price=2475.8,
+        connection_state="CONNECTED",
+        stale_threshold_seconds=60.0,
+        now=premarket_now,
+    )
+    assert fresh_pm_status == DataFreshnessStatus.PRE_MARKET
 
 
 def test_cross_listed_symbols_cleanly_extracted(bridge_harness: dict[str, Any]) -> None:

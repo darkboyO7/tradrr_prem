@@ -1,0 +1,42 @@
+{
+  "verified_at_utc": "2026-12-13T14:37:54.155547+00:00",
+  "isolated_root": "D:\\ant\\scratch\\master_completion_24h\\post_soak_verify_root",
+  "section_4_financial_safety": {
+    "flags": {
+      "ENABLE_LIVE_TRADING": false,
+      "ENABLE_AUTONOMOUS_PAPER_TRADING": false,
+      "ENABLE_NEURAL_SHADOW": false,
+      "ENABLE_MODEL_AUTO_PROMOTION": false,
+      "ENFORCE_RISK_TOKENS": true,
+      "ENABLE_LOCAL_BRIDGE": false
+    },
+    "approved_order_filled": true,
+    "replay_rejected": true,
+    "missing_token_rejected": true,
+    "tampered_sig_rejected": true,
+    "expired_token_rejected": true,
+    "expired_code": "TOKEN_EXPIRED",
+    "field_mismatches_all_rejected": true,
+    "concurrent_8_threads_accepted": 1,
+    "concurrent_8_threads_rejected": 7
+  },
+  "section_7_neural_validation": {
+    "enable_neural_shadow": false,
+    "enable_auto_promotion": false,
+    "nat_rejected_without_volume": true,
+    "shadow_status": "OK",
+    "shadow_execution_authorized": false,
+    "v1_snapshot_preserved": true
+  },
+  "section_8_quotex_dualmind": {
+    "quotex_catalog_count": 39,
+    "quotex_risk_quarantined_count": 39,
+    "all_routers_quarantined": true,
+    "quotex_imported_count": 2,
+    "quotex_imported_provenance": "quotex_import",
+    "prediction_direction_without_dm": "BUY",
+    "prediction_direction_with_dm_veto": "BUY",
+    "dualmind_veto_recommended_metadata": true,
+    "dualmind_cannot_override_direction": true
+  }
+}

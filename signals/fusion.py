@@ -922,12 +922,17 @@ def run_live_intelligence_pipeline(
             "forecast": fc,
         }
 
-    # Build OHLCV DataFrame from real rolling candles (all bars <= current timestamp T)
+    # Build OHLCV DataFrame strictly causally from real rolling candles (zero backward-fill lookahead)
     df = pd.DataFrame(candles)
-    for col in ("open", "high", "low", "close", "volume"):
+    for col in ("open", "high", "low", "close"):
         if col not in df.columns:
             df[col] = df["close"] if "close" in df.columns else state.last_price
-        df[col] = pd.to_numeric(df[col], errors="coerce").ffill().bfill()
+        df[col] = pd.to_numeric(df[col], errors="coerce").ffill()
+    if "volume" not in df.columns:
+        df["volume"] = 0.0
+    else:
+        df["volume"] = pd.to_numeric(df["volume"], errors="coerce").ffill().fillna(0.0)
+    df = df.dropna(subset=["open", "high", "low", "close"]).reset_index(drop=True)
 
     # Section 17: 9-Point Data Quality Gate before generating predictions
     closes_arr = df["close"].values
@@ -1521,7 +1526,30 @@ def run_live_intelligence_pipeline(
                 "QUOTEX IMPORTED ANALYSIS ONLY: Computed strictly from imported CSV/JSON bars; direct feed unavailable & execution permanently prohibited."
             )
 
-    return {
+    neural_shadow_obs: dict[str, Any] | None = None
+    try:
+        from core.config import settings as _cfg
+
+        if getattr(_cfg, "ENABLE_NEURAL_SHADOW", False) and str(getattr(_cfg, "NEURAL_SHADOW_OUTPUT_DIR", "")).strip():
+            from neural_intelligence.shadow_runner import observe_neural_shadow_hook
+
+            dq_status = str(data_quality_report.get("status", "OK") if isinstance(data_quality_report, dict) else "OK")
+            neural_shadow_obs = observe_neural_shadow_hook(
+                symbol=inst.canonical_symbol,
+                market=inst.market.value,
+                timeframe=timeframe,
+                candles=candles,
+                decision=decision,
+                regime_code=regime.regime_code,
+                data_status=dq_status,
+                registry_dir=str(getattr(_cfg, "NEURAL_SHADOW_REGISTRY_DIR", "")).strip() or None,
+                shadow_output_dir=str(getattr(_cfg, "NEURAL_SHADOW_OUTPUT_DIR", "")).strip(),
+                timeout_ms=float(getattr(_cfg, "NEURAL_SHADOW_TIMEOUT_MS", 250.0)),
+            )
+    except Exception:
+        neural_shadow_obs = {"status": "ERROR", "execution_authorized": False}
+
+    out_payload = {
         "status": "OK",
         "instrument": inst,
         "market_state": state,
@@ -1538,3 +1566,6 @@ def run_live_intelligence_pipeline(
         "decision": decision,
         "forecast": fc,
     }
+    if neural_shadow_obs is not None:
+        out_payload["neural_shadow"] = neural_shadow_obs
+    return out_payload

@@ -1,0 +1,102 @@
+{
+  "audited_at_utc": "2026-12-13T14:49:24.810066+00:00",
+  "total_production_and_backup_files_checked": 377,
+  "total_tree_mismatches": 0,
+  "all_trees_byte_exact": true,
+  "tree_diffs": {
+    "ant_data_ledger": {
+      "pre_count": 6,
+      "post_count": 6,
+      "added": [],
+      "removed": [],
+      "changed": [],
+      "byte_exact": true
+    },
+    "ant_data_paper_trading": {
+      "pre_count": 16,
+      "post_count": 16,
+      "added": [],
+      "removed": [],
+      "changed": [],
+      "byte_exact": true
+    },
+    "ant_data_learning": {
+      "pre_count": 68,
+      "post_count": 68,
+      "added": [],
+      "removed": [],
+      "changed": [],
+      "byte_exact": true
+    },
+    "ant_data_universe": {
+      "pre_count": 11,
+      "post_count": 11,
+      "added": [],
+      "removed": [],
+      "changed": [],
+      "byte_exact": true
+    },
+    "ant_models_store": {
+      "pre_count": 101,
+      "post_count": 101,
+      "added": [],
+      "removed": [],
+      "changed": [],
+      "byte_exact": true
+    },
+    "ant_models_candidates": {
+      "pre_count": 138,
+      "post_count": 138,
+      "added": [],
+      "removed": [],
+      "changed": [],
+      "byte_exact": true
+    },
+    "ant_backups_master_completion": {
+      "pre_count": 33,
+      "post_count": 33,
+      "added": [],
+      "removed": [],
+      "changed": [],
+      "byte_exact": true
+    },
+    "dualmind_data": {
+      "pre_count": 4,
+      "post_count": 4,
+      "added": [],
+      "removed": [],
+      "changed": [],
+      "byte_exact": true
+    }
+  },
+  "protected_15_exact_match_vs_raw_phase0": 15,
+  "protected_15_mismatches": [],
+  "sqlite_quick_check": {
+    "token_replay_db": [
+      [
+        "ok"
+      ]
+    ],
+    "dualmind_db": [
+      [
+        "ok"
+      ]
+    ]
+  },
+  "git_ant_head_match": true,
+  "git_ant_tracked_mod_unchanged": true,
+  "git_ant_tracked_mod_count": 33,
+  "git_dualmind_head_match": false,
+  "git_dualmind_status_unchanged": false,
+  "safety_flags_unchanged": true,
+  "safety_flags": {
+    "ENVIRONMENT": "development",
+    "ENABLE_LIVE_TRADING": false,
+    "ENABLE_AUTONOMOUS_PAPER_TRADING": false,
+    "ENABLE_NEURAL_SHADOW": false,
+    "ENABLE_MODEL_AUTO_PROMOTION": false,
+    "ENABLE_SIMULATED_EXECUTION": true,
+    "ENFORCE_RISK_TOKENS": true,
+    "ENABLE_LOCAL_BRIDGE": false
+  }
+}

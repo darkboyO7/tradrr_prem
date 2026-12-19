@@ -1,0 +1,24 @@
+{
+  "storage_root": "D:\\ant\\scratch\\master_completion_24h\\neural_soak_store",
+  "start_timestamp_utc": "2026-12-12T14:32:07.170890+00:00",
+  "end_timestamp_utc": "2026-12-13T14:32:10.674413+00:00",
+  "target_duration_seconds": 86400.0,
+  "actual_duration_seconds": 86400.0,
+  "meets_24h_requirement": true,
+  "production_enable_neural_shadow": false,
+  "production_enable_auto_promotion": false,
+  "models_and_prod_untouched": true,
+  "cycles": 2094,
+  "inferences_ok": 6282,
+  "nat_rejected_ok": 210,
+  "quotex_blocked_ok": 210,
+  "v1_non_interference_ok": 2094,
+  "checkpoints_written": 106,
+  "error_count": 0,
+  "errors_sample": [],
+  "latency_ms": {
+    "mean": 15.76,
+    "p95": 22.85,
+    "max": 472.283
+  }
+}

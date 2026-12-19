@@ -21,9 +21,21 @@ TEST_DB_URL = f"sqlite+aiosqlite:///{TEST_DB_PATH.as_posix()}"
 _SESSION_SANDBOX_DIR: Path | None = None
 
 
+def _snapshot_protected_ledger_baseline() -> None:
+    """Record pre-test read-only SHA-256 baseline of protected ledgers for immutability assertions."""
+    repo_root = Path(__file__).resolve().parent.parent
+    outcomes = repo_root / "data" / "ledger" / "prediction_outcomes.jsonl"
+    if outcomes.exists() and "JARVIS_SESSION_OUTCOMES_SHA256" not in os.environ:
+        import hashlib
+        with outcomes.open("rb") as fh:
+            os.environ["JARVIS_SESSION_OUTCOMES_SHA256"] = hashlib.file_digest(fh, "sha256").hexdigest()
+        os.environ["JARVIS_SESSION_OUTCOMES_BYTES"] = str(outcomes.stat().st_size)
+
+
 def pytest_configure(config):
     """Redirect session-level sandbox paths before test collection imports project modules."""
     global _SESSION_SANDBOX_DIR
+    _snapshot_protected_ledger_baseline()
     if _SESSION_SANDBOX_DIR is None:
         _SESSION_SANDBOX_DIR = Path(tempfile.mkdtemp(prefix="jarvis_pytest_session_"))
         (_SESSION_SANDBOX_DIR / "data" / "universe" / "quotex").mkdir(parents=True, exist_ok=True)
@@ -469,7 +481,32 @@ def isolate_test_environment(monkeypatch, tmp_path):
         "sqlite_db": iso_sqlite_db,
     }
 
-    # 6. Teardown: Stop any background workers cleanly and reset singletons
+    # 6. Teardown: Stop any background workers & Desktop Qt threads cleanly and reset singletons
+    try:
+        from PySide6.QtWidgets import QApplication
+        qt_app = QApplication.instance()
+        if qt_app is not None:
+            for w in qt_app.topLevelWidgets():
+                if hasattr(w, "_shutdown_workers_and_timers"):
+                    try:
+                        w._shutdown_workers_and_timers()
+                        w.close()
+                    except Exception:
+                        pass
+            qt_app.processEvents()
+    except Exception:
+        pass
+    try:
+        from forex.services.background_worker import ForexBackgroundWorker
+        ForexBackgroundWorker.stop_if_initialized()
+        ForexBackgroundWorker._instance = None
+    except Exception:
+        pass
+    try:
+        from data.ingestion.nse import close_shared_http_client
+        close_shared_http_client()
+    except Exception:
+        pass
     if l_ledger.PredictionLedgerService._instance is not None:
         try:
             l_ledger.PredictionLedgerService._instance.stop_background_resolver()

@@ -503,13 +503,13 @@ class PointInTimeFeatureEngine:
         # -------------------------------------------------------------
         # 1. Price and Returns
         # -------------------------------------------------------------
-        prev_c = c.shift(1).replace(0.0, np.nan).ffill().bfill().fillna(1.0)
+        prev_c = c.shift(1).replace(0.0, np.nan).ffill().fillna(c).replace(0.0, 1.0)
         out["return_1"] = ((c - prev_c) / prev_c.replace(0.0, 1e-8)).clip(-1.0, 5.0).fillna(0.0)
 
-        c_shift_5 = c.shift(5).replace(0.0, np.nan).ffill().bfill().fillna(1.0)
+        c_shift_5 = c.shift(5).replace(0.0, np.nan).ffill().fillna(c).replace(0.0, 1.0)
         out["log_return_5"] = np.log((c.replace(0.0, 1e-8) / c_shift_5.replace(0.0, 1e-8)).clip(1e-8, 1e8)).fillna(0.0)
 
-        c_shift_10 = c.shift(10).replace(0.0, np.nan).ffill().bfill().fillna(1.0)
+        c_shift_10 = c.shift(10).replace(0.0, np.nan).ffill().fillna(c).replace(0.0, 1.0)
         out["return_10"] = ((c - c_shift_10) / c_shift_10.replace(0.0, 1e-8)).clip(-1.0, 5.0).fillna(0.0)
 
         full_range = (h - l).clip(lower=0.0)
@@ -546,14 +546,14 @@ class PointInTimeFeatureEngine:
         out["macd_hist"] = (macd - macd_sig).fillna(0.0)
 
         # ADX 14, +DI 14, -DI 14
-        prev_h = h.shift(1).bfill().fillna(h)
-        prev_l = l.shift(1).bfill().fillna(l)
+        prev_h = h.shift(1).fillna(h)
+        prev_l = l.shift(1).fillna(l)
         up_move = h - prev_h
         down_move = prev_l - l
         plus_dm = np.where((up_move > down_move) & (up_move > 0), up_move, 0.0)
         minus_dm = np.where((down_move > up_move) & (down_move > 0), down_move, 0.0)
 
-        prev_close = c.shift(1).bfill().fillna(c)
+        prev_close = c.shift(1).fillna(c)
         tr = np.maximum(h - l, np.maximum((h - prev_close).abs(), (l - prev_close).abs()))
         atr = pd.Series(tr).ewm(alpha=1.0 / 14.0, min_periods=1, adjust=False).mean().replace(0.0, 1e-8)
 

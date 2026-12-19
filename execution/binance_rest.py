@@ -13,6 +13,7 @@ import urllib.parse
 import httpx
 
 from core.logging import get_logger
+from core.tokens import is_quarantined_symbol
 from execution.base import BaseExecutionClient
 from paper_trading.models import OrderSide, OrderStatus, OrderType, PaperOrder
 
@@ -136,8 +137,13 @@ class BinanceRESTExecutionClient(BaseExecutionClient):
         side_str = side.upper()
         type_str = order_type.upper()
 
+        quarantined, q_reason = is_quarantined_symbol(symbol)
+        if quarantined:
+            logger.critical("Quarantined symbol blocked on BinanceRESTExecutionClient: %s (%s)", symbol, q_reason)
+            raise PermissionError(f"QUOTEX_EXECUTION_QUARANTINED: {q_reason}")
+
         from core.config import settings
-        if self.api_key and not getattr(settings, "ENABLE_LIVE_TRADING", False):
+        if (not self.testnet or self.api_key) and not getattr(settings, "ENABLE_LIVE_TRADING", False):
             logger.critical("Live broker order endpoint blocked: ENABLE_LIVE_TRADING is False.")
             raise PermissionError("Live broker order execution is strictly disabled. ENABLE_LIVE_TRADING is False.")
 

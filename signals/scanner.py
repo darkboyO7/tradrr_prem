@@ -10,6 +10,7 @@ Implements the scalable universe scanning pipeline:
     -> Signal Ranking & Filtering
 """
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -539,6 +540,7 @@ class MarketScannerService:
         sort_by: str = "rank",
         include_no_trade: bool = False,
         record_predictions: bool = True,
+        cancel_check: Callable[[], bool] | None = None,
     ) -> MarketScannerReport:
         """Scan active market universe using real live exchange telemetry and rank opportunities."""
         # Normalize market argument if passed as string
@@ -620,6 +622,8 @@ class MarketScannerService:
         no_trade_reasons_counter: dict[str, int] = {}
 
         for snap in snapshots:
+            if cancel_check is not None and cancel_check():
+                break
             mkt_str = snap["market"].value if hasattr(snap["market"], "value") else str(snap["market"])
             inst_obj = SymbolResolver.resolve(snap["canonical_symbol"])
             comp_name = (inst_obj.metadata.get("name", snap["symbol"]) if inst_obj else snap["symbol"])
@@ -794,7 +798,7 @@ class MarketScannerService:
             all_evaluated.append(scanned_item)
 
             # Record prediction to autonomous learning ledger
-            if record_predictions:
+            if record_predictions and not (cancel_check is not None and cancel_check()):
                 try:
                     from learning.ledger import PredictionLedgerService
 

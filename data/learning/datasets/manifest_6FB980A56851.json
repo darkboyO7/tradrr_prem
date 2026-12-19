@@ -1,0 +1,59 @@
+{
+  "manifest_id": "manifest_6FB980A56851",
+  "dataset_fingerprint": "6FB980A56851A2F3395194D54E68FE8AB8B32B197EC9E8C8FB27A5A74A696B13",
+  "created_at": "2026-11-02T04:48:41.643239+00:00",
+  "total_samples": 8859,
+  "train_samples": 6196,
+  "oos_samples": 1324,
+  "holdout_samples": 1329,
+  "feature_names": [
+    "atr_14",
+    "close",
+    "return_1",
+    "log_return_5",
+    "rsi_14",
+    "adx_14",
+    "plus_di_14",
+    "minus_di_14",
+    "macd",
+    "macd_signal",
+    "macd_hist",
+    "ema_9",
+    "ema_20",
+    "ema_50",
+    "ema_bullish_stack",
+    "ema_bearish_stack",
+    "volatility_ratio",
+    "bb_pct_b_20",
+    "bb_squeeze",
+    "rvol_20",
+    "vwap_dist_pct",
+    "breakout_20",
+    "breakdown_20",
+    "candle_range_pct",
+    "candle_body_ratio",
+    "volatility_regime"
+  ],
+  "target_names": [
+    "SELL",
+    "NEUTRAL",
+    "BUY"
+  ],
+  "class_distribution": {
+    "SELL": 4861,
+    "NEUTRAL": 1850,
+    "BUY": 2148
+  },
+  "timestamp_range": {
+    "start": "2026-10-07T13:06:32.740810+00:00",
+    "end": "2026-11-02T04:08:07.553083+00:00"
+  },
+  "data_quality_report": {
+    "is_monotonic_increasing": true,
+    "duplicate_timestamps": 0,
+    "nan_features_count": 0,
+    "inf_features_count": 0,
+    "total_features": 26
+  },
+  "manifest_file": "data\\learning\\datasets\\manifest_6FB980A56851.json"
+}

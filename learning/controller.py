@@ -1272,6 +1272,23 @@ class ContinuousLearningController:
     # CORE LEARNING CYCLE EXECUTION
     # =========================================================================
 
+    def _execute_rollback_if_needed(self, outcomes: list[dict[str, Any]]) -> tuple[bool, str]:
+        """Evaluate production degradation criteria and atomically roll back to previous champion if triggered."""
+        rollback_needed, rollback_reason = self._check_production_rollback(outcomes)
+        if rollback_needed and self.previous_champion_id != self.active_champion_id:
+            self.state = LearningState.ROLLING_BACK
+            self._save_state()
+            logger.warning(
+                "ROLLBACK TRIGGERED",
+                from_model=self.active_champion_id,
+                to_model=self.previous_champion_id,
+                reason=rollback_reason,
+            )
+            self.active_champion_id = self.previous_champion_id
+            self._ensure_champion_loaded()
+            return True, rollback_reason
+        return False, rollback_reason
+
     def run_cycle_now(self, force: bool = False) -> LearningCycleResult:
         """Execute one complete autonomous learning cycle synchronously.
 
@@ -1390,17 +1407,22 @@ class ContinuousLearningController:
             if not gate_res.passed:
                 err_msg = f"Dataset quality gate failure: {'; '.join(gate_res.failure_reasons)}"
                 logger.error(err_msg, reasons=gate_res.failure_reasons)
+                rollback_executed, rollback_reason = self._execute_rollback_if_needed(outcomes)
                 self.state = LearningState.IDLE
                 self.last_error = err_msg
                 self._save_state()
-                return LearningCycleResult(
+                res = LearningCycleResult(
                     cycle_id=cycle_id,
                     state=LearningState.IDLE,
                     triggered=True,
                     trigger_reason=trigger_reason,
                     champion_model_id=self.active_champion_id,
-                    verdict_reason=err_msg,
+                    rollback=rollback_executed,
+                    verdict_reason=rollback_reason if rollback_executed else err_msg,
                 )
+                self.last_cycle_result = res
+                self._append_audit_log(res)
+                return res
 
             self.dataset_fingerprint = fingerprint
             X_train, y_train, X_oos, y_oos, ret_oos = self._prepare_chronological_splits(
@@ -1492,22 +1514,8 @@ class ContinuousLearningController:
             # 6. MONITORING (Rollback check)
             self.state = LearningState.MONITORING
             self._save_state()
-            rollback_executed = False
-            rollback_reason = ""
-
-            rollback_needed, rollback_reason = self._check_production_rollback(outcomes)
-            if rollback_needed and self.previous_champion_id != self.active_champion_id:
-                self.state = LearningState.ROLLING_BACK
-                self._save_state()
-                logger.warning(
-                    "ROLLBACK TRIGGERED",
-                    from_model=self.active_champion_id,
-                    to_model=self.previous_champion_id,
-                    reason=rollback_reason,
-                )
-                self.active_champion_id = self.previous_champion_id
-                self._ensure_champion_loaded()
-                rollback_executed = True
+            rollback_executed, rollback_reason = self._execute_rollback_if_needed(outcomes)
+            if rollback_executed:
                 promoted = False
 
             # 7. IDLE & CLEANUP
@@ -1601,9 +1609,16 @@ class ContinuousLearningController:
                 continue
 
             cdf = pd.DataFrame(candles)
-            for c in ("open", "high", "low", "close", "volume"):
+            for c in ("open", "high", "low", "close"):
                 if c in cdf.columns:
-                    cdf[c] = pd.to_numeric(cdf[c], errors="coerce").ffill().bfill()
+                    cdf[c] = pd.to_numeric(cdf[c], errors="coerce").ffill()
+            if "volume" in cdf.columns:
+                cdf["volume"] = pd.to_numeric(cdf["volume"], errors="coerce").ffill().fillna(0.0)
+            req_ohlc = [c for c in ("open", "high", "low", "close") if c in cdf.columns]
+            if req_ohlc:
+                cdf = cdf.dropna(subset=req_ohlc).reset_index(drop=True)
+            if len(cdf) < 30:
+                continue
 
             feat_df = fp.compute_all_features(cdf)
             h = 3

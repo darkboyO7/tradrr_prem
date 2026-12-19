@@ -1,0 +1,8 @@
+{
+  "timestamp": "2026-12-11T05:39:20.262875+00:00",
+  "active_champion": "lgbm_candidate_v20261020_044046",
+  "cycle_count": 405,
+  "eligible_samples": 8435,
+  "shadow_mode_only": true,
+  "live_trading": false
+}

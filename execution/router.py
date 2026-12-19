@@ -13,6 +13,7 @@ import uuid
 from pydantic import BaseModel, Field
 
 from core.logging import get_logger
+from core.tokens import is_quarantined_symbol
 from data.orderbook.consolidated import ArbitrageOpportunity, ConsolidatedOrderBook
 from execution.base import BaseExecutionClient
 
@@ -97,6 +98,9 @@ class SmartOrderRouter:
         side = side.upper()
         if side not in ("BUY", "SELL"):
             raise ValueError(f"Invalid order side: {side}")
+        quarantined, q_reason = is_quarantined_symbol(symbol)
+        if quarantined:
+            raise PermissionError(f"QUOTEX_EXECUTION_QUARANTINED: {q_reason}")
         if quantity <= 0:
             raise ValueError(f"Order quantity must be positive, got {quantity}")
 
@@ -296,6 +300,13 @@ class SmartOrderRouter:
 
     async def execute_plan(self, plan: RoutingPlan) -> Dict[str, Any]:
         """Concurrently dispatch child order slices to designated venue clients."""
+        quarantined, q_reason = is_quarantined_symbol(plan.symbol)
+        if quarantined:
+            raise PermissionError(f"QUOTEX_EXECUTION_QUARANTINED: {q_reason}")
+        for slc in plan.slices:
+            s_q, s_r = is_quarantined_symbol(slc.symbol)
+            if s_q:
+                raise PermissionError(f"QUOTEX_EXECUTION_QUARANTINED: {s_r}")
         logger.info(
             "Executing smart routing plan",
             plan_id=plan.plan_id,
@@ -381,6 +392,9 @@ class SmartOrderRouter:
         volume: Optional[float] = None,
     ) -> Dict[str, Any]:
         """Execute dual-leg atomic market orders across buy venue and sell venue."""
+        quarantined, q_reason = is_quarantined_symbol(opp.symbol)
+        if quarantined:
+            raise PermissionError(f"QUOTEX_EXECUTION_QUARANTINED: {q_reason}")
         exec_volume = volume or opp.max_executable_volume
         if exec_volume <= 0:
             raise ValueError(f"Invalid arbitrage volume: {exec_volume}")

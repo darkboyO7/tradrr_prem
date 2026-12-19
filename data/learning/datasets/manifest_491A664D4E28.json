@@ -1,0 +1,84 @@
+{
+  "manifest_id": "manifest_491A664D4E28",
+  "dataset_fingerprint": "491A664D4E28403FB7A6C329D034E4DF15510255307FBDC34827010C6178AE7D",
+  "candidate_id": "lgbm_candidate_v20261102_023416",
+  "created_at": "2026-11-02T02:34:16.832098+00:00",
+  "total_samples": 8581,
+  "raw_snapshot_rows": 10738,
+  "excluded_rows": 2157,
+  "exclusion_reasons": {
+    "STATUS_NOT_RESOLVED": 2144,
+    "NO_FEATURES_OR_NO_TRADE": 13
+  },
+  "train_samples_pre_purge": 5917,
+  "purged_samples": 1438,
+  "train_samples_post_purge": 4479,
+  "validation_samples": 1332,
+  "holdout_samples": 1332,
+  "embargo_samples": 10,
+  "oos_samples": 2664,
+  "feature_names": [
+    "atr_14",
+    "close",
+    "return_1",
+    "log_return_5",
+    "rsi_14",
+    "adx_14",
+    "plus_di_14",
+    "minus_di_14",
+    "macd",
+    "macd_signal",
+    "macd_hist",
+    "ema_9",
+    "ema_20",
+    "ema_50",
+    "ema_bullish_stack",
+    "ema_bearish_stack",
+    "volatility_ratio",
+    "bb_pct_b_20",
+    "bb_squeeze",
+    "rvol_20",
+    "vwap_dist_pct",
+    "breakout_20",
+    "breakdown_20",
+    "candle_range_pct",
+    "candle_body_ratio",
+    "volatility_regime"
+  ],
+  "target_names": [
+    "SELL",
+    "NEUTRAL",
+    "BUY"
+  ],
+  "class_distribution": {
+    "SELL": 5556,
+    "NEUTRAL": 2513,
+    "BUY": 512
+  },
+  "timestamp_range": {
+    "start": "2026-10-07T13:06:32.740810+00:00",
+    "end": "2026-10-31T00:29:03.665745+00:00"
+  },
+  "data_quality_report": {
+    "is_monotonic_increasing": true,
+    "duplicate_timestamps": 0,
+    "nan_features_count": 0,
+    "inf_features_count": 0,
+    "total_features": 26,
+    "zero_forecast_overlap": true,
+    "chronological_sort": true,
+    "point_in_time_features": true
+  },
+  "partition_reconciliation": {
+    "raw_ledger_rows": 10738,
+    "eligible_observations": 8581,
+    "pre_purge_train": 5917,
+    "purged_observations": 1438,
+    "effective_train": 4479,
+    "validation": 1332,
+    "untouched_holdout": 1332,
+    "embargo_bars": 10,
+    "arithmetic_identity": "4479 (effective train) + 1438 (purged) + 1332 (val) + 1332 (holdout) = 8581 total eligible"
+  },
+  "manifest_file": "data\\learning\\datasets\\manifest_491A664D4E28.json"
+}

@@ -90,6 +90,12 @@ class Settings(BaseSettings):
     ENABLE_BACKGROUND_OUTCOME_RESOLVER: bool = False
     ENABLE_LEARNING_CYCLE: bool = False
     ENABLE_SIMULATED_EXECUTION: bool = True
+
+    # Neural Intelligence Shadow Mode (Disabled by default; strictly analytical, zero trade authority)
+    ENABLE_NEURAL_SHADOW: bool = False
+    NEURAL_SHADOW_REGISTRY_DIR: str = ""
+    NEURAL_SHADOW_OUTPUT_DIR: str = ""
+    NEURAL_SHADOW_TIMEOUT_MS: float = 250.0
     ENABLE_AUTONOMOUS_PAPER_TRADING: bool = False
     ENFORCE_RISK_TOKENS: bool = True
     RISK_TOKEN_SECRET_KEY: str = Field(default="", repr=False)

@@ -1153,6 +1153,7 @@ class DesktopServiceController:
         search_query: str = "",
         sort_by: str = "confidence",
         limit: int = 40,
+        cancel_check: Any | None = None,
     ) -> dict[str, Any]:
         """Scan market universe and return structured report with candidate separation and metrics."""
         m_enum = None
@@ -1175,6 +1176,7 @@ class DesktopServiceController:
                 signal_filter=sig_arg,
                 sort_by=sort_by,
                 include_no_trade=True,
+                cancel_check=cancel_check,
             )
         except Exception as exc:
             logger.error(f"Market scan service failure: {exc}")
@@ -1274,9 +1276,16 @@ class DesktopServiceController:
         buy_candidates.sort(key=lambda x: (x["confidence_pct"], abs(x["expected_move_pct"])), reverse=True)
         sell_candidates.sort(key=lambda x: (x["confidence_pct"], abs(x["expected_move_pct"])), reverse=True)
 
-        session_timing = self.get_market_session_status(market if market in ("NSE", "BSE") else "NSE")
-        is_open = session_timing.get("is_open", False)
-        provenance = "LIVE EXCHANGE FEED" if is_open else "CACHED / REFERENCE"
+        mkt_upper = str(market or "ALL").strip().upper()
+        if mkt_upper == "QUOTEX":
+            is_open = False
+            provenance = "IMPORTED HISTORICAL / LIVE UNAVAILABLE"
+        else:
+            sess_mkt = mkt_upper if mkt_upper in ("NSE", "BSE", "FX", "FOREX", "CRYPTO") else "NSE"
+            session_timing = self.get_market_session_status(sess_mkt)
+            is_open = bool(session_timing.get("is_open", False))
+            has_live_verified_row = any(bool(r.get("is_live_verified")) for r in rows)
+            provenance = "LIVE EXCHANGE FEED" if (is_open and has_live_verified_row) else "CACHED / REFERENCE"
 
         if err_details:
             scan_status = "ERROR"
@@ -1343,12 +1352,22 @@ class DesktopServiceController:
         if not UniverseService._synced:
             UniverseService.sync_universe()
 
+        from intelligence.quotex.quotex_outcome_evaluator import QuotexOutcomeEvaluator
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
         from market_data.providers.quotex.provider import QuotexMarketDataProvider
 
         records = QuotexDiscoveryAdapter.get_all_records()
         q_upper = search_query.strip().upper()
         type_upper = asset_type_filter.strip().upper()
         qx_prov = QuotexMarketDataProvider.get_instance()
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        ev = QuotexOutcomeEvaluator.for_provider(qx_intel)
+        latest_pred_by_sym: dict[str, dict[str, Any]] = {}
+        for pr in ev.get_predictions():
+            sym_p = str(pr.get("instrument") or pr.get("canonical_symbol") or "")
+            if sym_p:
+                latest_pred_by_sym[sym_p] = pr
+
         imported_series = qx_prov.get_imported_series_summary()
         by_canon_tf = {(s["canonical_symbol"], s["timeframe"]): s for s in imported_series}
         by_canon_any: dict[str, dict[str, Any]] = {}
@@ -1382,34 +1401,48 @@ class DesktopServiceController:
                     continue
 
             if has_imported and series_meta:
+                eff_tf = str(series_meta.get("timeframe", timeframe))
+                bundle = qx_intel.get_candles_and_df(canon, timeframe=eff_tf, limit=1, allow_causal_resample=False, min_required_bars=1)
+                p_tier = str(bundle.get("provenance_tier", "UNKNOWN_PROVENANCE"))
+                is_genuine = bool(bundle.get("is_genuine_market_data", False))
                 last_c = float(series_meta.get("last_close", 0.0) or 0.0)
                 bars = int(series_meta.get("bar_count", 0) or 0)
                 max_ts = str(series_meta.get("max_timestamp_utc", "") or "")
+                latest_pr = latest_pred_by_sym.get(canon, {})
+                pr_sig = str(latest_pr.get("signal", "NO_TRADE")) if latest_pr else "NO_TRADE"
+                pr_conf = int(latest_pr.get("confidence_pct", 0) or 0) if latest_pr else 0
+                status_lbl = (
+                    "GENUINE IMPORTED (HISTORICAL)"
+                    if is_genuine
+                    else ("TEST FIXTURE (NON-GENUINE)" if p_tier == "TEST_FIXTURE" else "IMPORTED (UNVERIFIED ORIGIN)")
+                )
                 rows.append({
                     "platform_instrument": canon,
                     "symbol": rec.quotex_symbol,
                     "name": rec.platform_instrument_name,
                     "underlying_instrument": rec.underlying_instrument,
                     "underlying_market_symbol": rec.underlying_market_symbol,
-                    "market_data_source": "IMPORTED_CSV_JSON",
+                    "market_data_source": "USER_IMPORTED / HISTORICAL" if is_genuine else p_tier,
+                    "provenance_tier": p_tier,
+                    "is_genuine_market_data": is_genuine,
                     "asset_type": rec.asset_type,
                     "payout_pct": f"{int(round(rec.payout_pct * 100))}%",
-                    "live_status": "IMPORTED (HISTORICAL)",
+                    "live_status": status_lbl,
                     "has_imported_data": True,
                     "imported_bar_count": bars,
                     "last_timestamp_utc": max_ts,
                     "price": last_c,
                     "price_display": self.format_price(last_c, "USD", "QUOTEX") if last_c > 0 else "—",
-                    "signal": "NO-TRADE",
-                    "action": "NO-TRADE",
-                    "confidence_pct": 0,
-                    "horizon": horizon,
+                    "signal": pr_sig,
+                    "action": "NO-TRADE (QUARANTINED)",
+                    "confidence_pct": pr_conf,
+                    "horizon": str(latest_pr.get("prediction_horizon", horizon) or horizon),
                     "entry_price": last_c,
                     "stop_loss": 0.0,
                     "take_profit": 0.0,
                     "levels_display": "READ-ONLY / EXEC QUARANTINED",
-                    "rationale": f"Imported {bars} {series_meta.get('timeframe')} bars (as of {max_ts[:19]} UTC). Direct feed unsupported & execution prohibited.",
-                    "note": "Imported historical CSV/JSON dataset only.",
+                    "rationale": f"{status_lbl}: {bars} {eff_tf} bars (as of {max_ts[:19]} UTC). Direct feed UNAVAILABLE & execution prohibited.",
+                    "note": str(bundle.get("provenance_detail", "Imported historical CSV/JSON dataset only.")),
                 })
             else:
                 rows.append({
@@ -1446,6 +1479,7 @@ class DesktopServiceController:
         symbol: str,
         timeframe: str = "5m",
         skip_invalid_rows: bool = True,
+        attest_genuine_export: bool = False,
     ) -> dict[str, Any]:
         """Import and audit a user-provided CSV/JSON Quotex dataset."""
         from market_data.providers.quotex.provider import QuotexMarketDataProvider
@@ -1456,16 +1490,53 @@ class DesktopServiceController:
             symbol=symbol,
             timeframe=timeframe,
             skip_invalid_rows=skip_invalid_rows,
+            attest_genuine_export=attest_genuine_export,
         )
+        canon = rec.get("canonical_symbol", symbol)
+        # Check provenance classification and resolve any newly-matured predictions on subsequent genuine candles
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        bundle = qx_intel.get_candles_and_df(canon, timeframe=timeframe, allow_causal_resample=False, min_required_bars=1)
+        rec["provenance_tier"] = bundle.get("provenance_tier", "UNKNOWN_PROVENANCE")
+        rec["is_genuine_market_data"] = bool(bundle.get("is_genuine_market_data", False))
+        rec["provenance_detail"] = bundle.get("provenance_detail", "")
+        try:
+            res_out = self.resolve_quotex_outcomes(canon)
+            rec["auto_resolved_outcomes"] = int(res_out.get("newly_resolved", 0))
+            rec["still_pending_outcomes"] = int(res_out.get("still_pending", 0))
+        except Exception:
+            rec["auto_resolved_outcomes"] = 0
+            rec["still_pending_outcomes"] = 0
+
+        try:
+            if rec["is_genuine_market_data"] and len(bundle["df"]) >= 45:
+                from intelligence.quotex.quotex_market_memory import QuotexMarketMemoryEngine
+
+                mem_eng = QuotexMarketMemoryEngine.for_provider(qx_intel)
+                seed_res = mem_eng.seed_from_genuine_bundle(
+                    profile=bundle["profile"],
+                    df=bundle["df"],
+                    timeframe=timeframe,
+                    horizon="15m",
+                    provenance_tier=rec["provenance_tier"],
+                    is_genuine_market_data=True,
+                    max_new=60,
+                )
+                rec["seeded_memory_observations"] = int(seed_res.get("seeded", 0))
+            else:
+                rec["seeded_memory_observations"] = 0
+        except Exception:
+            rec["seeded_memory_observations"] = 0
+
         # Synchronize into MarketStateService without mixing proxies or enabling execution
         try:
-            canon = rec.get("canonical_symbol", symbol)
             MarketStateService.get_instance().ensure_instrument_state(canon, timeframe=timeframe, force_refresh=True)
         except Exception:
             pass
         self.log_event(
-            f"Quotex import {rec.get('status')}: {rec.get('canonical_symbol')} [{timeframe}] "
-            f"{rec.get('imported_count')} bars (SHA={rec.get('file_sha256')})"
+            f"Quotex import {rec.get('status')} [{rec['provenance_tier']}]: {canon} [{timeframe}] "
+            f"{rec.get('imported_count')} bars (SHA={rec.get('file_sha256')}; auto_resolved={rec['auto_resolved_outcomes']})"
         )
         return rec
 
@@ -1486,32 +1557,313 @@ class DesktopServiceController:
 
         return QuotexMarketDataProvider.get_instance().get_authorized_live_mode_status()
 
-    def get_quotex_symbol_data(self, symbol: str, timeframe: str = "5m") -> dict[str, Any]:
-        """Return persisted imported candles, timezone, volume presence & gap telemetry for a Quotex symbol."""
-        from market_data.providers.quotex.normalizer import QuotexNormalizer
+    def _post_ingest_quotex_sync(
+        self,
+        *,
+        series_pairs: list[tuple[str, str]] | None = None,
+        persist_readiness: bool = True,
+    ) -> dict[str, Any]:
+        """Synchronize outcome resolution, genuine MarketMemory seeding, and persisted readiness after ingest."""
+        from intelligence.quotex.quotex_dataset_readiness import QuotexDatasetReadinessEngine
+        from intelligence.quotex.quotex_market_memory import QuotexMarketMemoryEngine
+        from intelligence.quotex.quotex_outcome_evaluator import QuotexOutcomeEvaluator
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        pairs = list(series_pairs or [])
+        if not pairs:
+            pairs = [
+                (str(m.get("canonical_symbol", "")), str(m.get("timeframe", "5m")))
+                for m in qx_intel.importer.list_imported_series()
+                if m.get("canonical_symbol")
+            ]
+
+        unique_syms = sorted({sym for sym, _tf in pairs if sym})
+        ev = QuotexOutcomeEvaluator.for_provider(qx_intel)
+        if len(unique_syms) == 1:
+            outcomes_res = ev.resolve_pending_outcomes(qx_intel, symbol=unique_syms[0], refresh_intelligence=True)
+        else:
+            outcomes_res = ev.resolve_pending_outcomes(qx_intel, refresh_intelligence=True)
+
+        seeded_total = 0
+        mem_eng = QuotexMarketMemoryEngine.for_provider(qx_intel)
+        for sym, tf in pairs:
+            if not sym:
+                continue
+            try:
+                bundle = qx_intel.get_candles_and_df(
+                    sym,
+                    timeframe=tf or "5m",
+                    allow_causal_resample=False,
+                    min_required_bars=1,
+                )
+                if bool(bundle.get("is_genuine_market_data", False)) and len(bundle.get("df", [])) >= 40:
+                    seed_res = mem_eng.seed_from_genuine_bundle(
+                        profile=bundle["profile"],
+                        df=bundle["df"],
+                        timeframe=tf or "5m",
+                        provenance_tier=str(bundle.get("provenance_tier", "UNKNOWN_PROVENANCE")),
+                        is_genuine_market_data=True,
+                    )
+                    seeded_total += int(seed_res.get("seeded", 0) or 0)
+            except Exception as exc:
+                self.log_event(f"Quotex post-ingest memory seed note ({sym} {tf}): {exc}")
+
+        rd_snap = QuotexDatasetReadinessEngine(provider=qx_intel).evaluate_readiness(persist=persist_readiness)
+        tracks = rd_snap.get("tracks") or {}
+        return {
+            "newly_resolved": int(outcomes_res.get("newly_resolved", 0) or 0),
+            "still_pending": int(outcomes_res.get("still_pending", 0) or 0),
+            "memory_seeded": seeded_total,
+            "genuine_bars_total": int((tracks.get("OTC") or {}).get("genuine_bars", 0) or 0)
+            + int((tracks.get("NON_OTC") or {}).get("genuine_bars", 0) or 0),
+        }
+
+    def import_quotex_export(
+        self,
+        file_path: str,
+        *,
+        symbol: str | None = None,
+        timeframe: str | None = None,
+        skip_invalid_rows: bool = True,
+        attest_genuine_export: bool = False,
+        source_timezone: str | None = None,
+        source_evidence: str = "",
+    ) -> dict[str, Any]:
+        """Stage 09 Quotex import supporting delimiter/TZ normalization, multi-instrument & auto-detection."""
         from market_data.providers.quotex.provider import QuotexMarketDataProvider
+
+        rec = QuotexMarketDataProvider.get_instance().import_file(
+            file_path=file_path,
+            symbol=symbol,
+            timeframe=timeframe,
+            skip_invalid_rows=skip_invalid_rows,
+            attest_genuine_export=attest_genuine_export,
+            source_timezone=source_timezone,
+            source_evidence=source_evidence,
+        )
+        if int(rec.get("imported_count", 0) or 0) > 0:
+            canon = str(rec.get("canonical_symbol") or symbol or "")
+            tf = str(rec.get("timeframe") or timeframe or "5m")
+            rec["post_ingest_sync"] = self._post_ingest_quotex_sync(
+                series_pairs=[(canon, tf)] if canon else None,
+            )
+            self.log_event(
+                f"Quotex export import {canon or 'AUTO'} ({tf}): {rec.get('imported_count', 0)} bars, "
+                f"tier={rec.get('authenticity_tier', 'UNKNOWN_PROVENANCE')}, "
+                f"resolved={rec['post_ingest_sync'].get('newly_resolved', 0)}."
+            )
+        return rec
+
+    def get_quotex_external_boundary(self) -> dict[str, Any]:
+        """Return formal Stage 11 external data boundary distinguishing Quotex OTC/Non-OTC from FX/Crypto."""
+        from market_data.providers.quotex.provider import QuotexMarketDataProvider
+
+        prov = QuotexMarketDataProvider.get_instance()
+        if hasattr(prov, "get_external_data_boundary_report"):
+            return prov.get_external_data_boundary_report()
+        return prov.get_authorized_live_mode_status()
+
+    def get_quotex_external_context(
+        self,
+        symbol: str | None = None,
+        *,
+        candle_direction: int | None = None,
+        candle_momentum: float | None = None,
+    ) -> dict[str, Any]:
+        """Return Stage 12 provider health/capabilities and causal external predictive context."""
+        from intelligence.quotex.quotex_external_context import (
+            QuotexExternalContextEngine,
+            list_all_external_mappings,
+        )
+
+        engine = QuotexExternalContextEngine()
+        caps = engine.get_provider_capabilities_and_health()
+        ctx = (
+            engine.get_predictive_context(
+                symbol,
+                candle_direction=candle_direction,
+                candle_momentum=candle_momentum,
+            )
+            if symbol
+            else {}
+        )
+        return {
+            "capabilities": caps,
+            "context": ctx,
+            "mapped_instruments_count": len(list_all_external_mappings()),
+        }
+
+    def refresh_quotex_external_intelligence(
+        self,
+        *,
+        symbol: str | None = None,
+        refresh_fx_quote: bool = True,
+        refresh_crypto_l2: bool = False,
+        refresh_macro_news_cal: bool = False,
+        progress_cb: Any = None,
+        cancel_check: Any = None,
+    ) -> dict[str, Any]:
+        """Asynchronous/opt-in refresh of documented external providers (never blocks execution/UI)."""
+        from intelligence.quotex.quotex_external_context import QuotexExternalContextEngine
+
+        engine = QuotexExternalContextEngine()
+        res = engine.refresh_external_sources(
+            symbol=symbol,
+            refresh_fx_quote=refresh_fx_quote,
+            refresh_crypto_l2=refresh_crypto_l2,
+            refresh_macro_news_cal=refresh_macro_news_cal,
+            progress_cb=progress_cb,
+            cancel_check=cancel_check,
+        )
+        self.log_event(
+            f"External intelligence refresh completed for {symbol or 'ALL'}: "
+            f"steps={len(res.get('steps') or [])}, failures={len(res.get('provider_failures') or [])}."
+        )
+        return res
+
+    def scan_quotex_inbox(
+        self,
+        *,
+        attest_genuine_export: bool = False,
+        source_timezone: str | None = None,
+        progress_cb: Any = None,
+        cancel_check: Any = None,
+    ) -> dict[str, Any]:
+        """Scan the monitored Quotex inbox folder asynchronously and ingest genuine exports."""
+        from intelligence.quotex.quotex_acquisition import QuotexDataAcquisitionEngine
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        acq = QuotexDataAcquisitionEngine(provider=QuotexIntelligenceProvider.for_runtime())
+        res = acq.scan_and_ingest_inbox(
+            attest_genuine_export=attest_genuine_export,
+            source_timezone=source_timezone,
+            progress_cb=progress_cb,
+            cancel_check=cancel_check,
+        )
+        if int(res.get("ingested_count", 0) or 0) > 0:
+            res["post_ingest_sync"] = self._post_ingest_quotex_sync(series_pairs=None)
+        self.log_event(
+            f"Quotex monitored inbox scan: ingested={res.get('ingested_count', 0)}, "
+            f"clarifications={res.get('clarification_required_count', 0)}, skipped={res.get('skipped_duplicate_count', 0)}."
+        )
+        return res
+
+    def ingest_quotex_acquisition(
+        self,
+        file_path: str,
+        *,
+        symbol: str | None = None,
+        timeframe: str | None = None,
+        attest_genuine_export: bool = False,
+        source_timezone: str | None = None,
+        source_evidence: str = "",
+        progress_cb: Any = None,
+        cancel_check: Any = None,
+    ) -> dict[str, Any]:
+        """Ingest CSV, JSON, or ZIP archive through the unified Stage 11 Acquisition Engine."""
+        if callable(progress_cb):
+            progress_cb(15, f"Ingesting {symbol or 'auto-detected'} archive via Acquisition Engine...")
+        if callable(cancel_check) and cancel_check():
+            return {"cancelled": True}
+        from intelligence.quotex.quotex_acquisition import QuotexDataAcquisitionEngine
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        acq = QuotexDataAcquisitionEngine(provider=QuotexIntelligenceProvider.for_runtime())
+        res = acq.ingest_export(
+            file_path,
+            symbol=symbol,
+            timeframe=timeframe,
+            attest_genuine_export=attest_genuine_export,
+            source_timezone=source_timezone,
+            source_evidence=source_evidence or None,
+        )
+        if int(res.get("imported_count", 0) or 0) > 0:
+            pairs: list[tuple[str, str]] = []
+            if res.get("canonical_symbol"):
+                pairs.append((str(res["canonical_symbol"]), str(res.get("timeframe") or timeframe or "5m")))
+            raw_subs = res.get("results")
+            sub_items = list(raw_subs.values()) if isinstance(raw_subs, dict) else (list(raw_subs) if isinstance(raw_subs, list) else [])
+            for sub in sub_items:
+                if isinstance(sub, dict) and sub.get("canonical_symbol"):
+                    pairs.append((str(sub["canonical_symbol"]), str(sub.get("timeframe") or timeframe or "5m")))
+                elif isinstance(sub, dict) and isinstance(sub.get("results"), dict):
+                    for nested in sub["results"].values():
+                        if isinstance(nested, dict) and nested.get("canonical_symbol"):
+                            pairs.append((str(nested["canonical_symbol"]), str(nested.get("timeframe") or timeframe or "5m")))
+            res["post_ingest_sync"] = self._post_ingest_quotex_sync(series_pairs=pairs or None)
+        if callable(progress_cb):
+            progress_cb(100, f"Acquired {res.get('imported_count', 0)} bar(s) [{res.get('authenticity_tier', 'UNKNOWN')}].")
+        return res
+
+    def get_quotex_readiness_and_quality(self, symbol: str | None = None) -> dict[str, Any]:
+        """Return Stage 09/11 Dataset Readiness, Provenance, Quarantine, Memory & Acquisition Telemetry."""
+        from intelligence.quotex.quotex_acquisition import QuotexDataAcquisitionEngine
+        from intelligence.quotex.quotex_data_quality import QuotexDataQualityEngine
+        from intelligence.quotex.quotex_dataset_readiness import QuotexDatasetReadinessEngine
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        rd = QuotexDatasetReadinessEngine(provider=qx_intel).evaluate_readiness(symbol=symbol, persist=False)
+        dq = QuotexDataQualityEngine(storage_dir=qx_intel.importer.storage_dir)
+        quarantined_records = dq.get_quarantined_records(symbol=symbol, limit=100)
+        acq_status = QuotexDataAcquisitionEngine(provider=qx_intel).get_acquisition_status()
+        return {
+            "readiness": rd,
+            "acquisition": acq_status,
+            "external_boundary": self.get_quotex_external_boundary(),
+            "quarantined_records": quarantined_records,
+            "quarantined_returned": len(quarantined_records),
+        }
+
+    def get_quotex_symbol_data(self, symbol: str, timeframe: str = "5m") -> dict[str, Any]:
+        """Return persisted/resampled imported candles, timezone, volume presence & gap telemetry for a Quotex symbol."""
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
         from market_data.providers.quotex.symbols import QuotexSymbolRegistry
 
         try:
             canon = QuotexSymbolRegistry.resolve_symbol(symbol).canonical_symbol
         except Exception:
             canon = symbol
-        qx_prov = QuotexMarketDataProvider.get_instance()
-        bars = qx_prov.importer.get_candles(canon, timeframe=timeframe, limit=300)
-        seq = QuotexNormalizer.validate_series_sequence(
-            bars,
-            expected_interval_seconds={"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}.get(timeframe, 300),
-        ) if bars else {"gap_count": 0, "duplicate_count": 0}
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        bundle = qx_intel.get_candles_and_df(
+            canon,
+            timeframe=timeframe,
+            limit=300,
+            allow_causal_resample=True,
+            min_required_bars=1,
+        )
+        bars = bundle["candles"]
+        q_rep = bundle["quality_report"]
+        prof = bundle["profile"]
+        derived_from = bundle.get("derived_from_timeframe")
         return {
             "canonical_symbol": canon,
+            "otc_classification": prof.otc_classification.value,
+            "market_classification": prof.market_classification,
             "timeframe": timeframe,
+            "derived_from_timeframe": derived_from,
             "has_imported_data": bool(bars),
             "bar_count": len(bars),
             "timezone": "UTC",
-            "has_volume": any(c.volume > 0 for c in bars),
-            "gap_count": seq.get("gap_count", 0),
-            "min_timestamp_utc": bars[0].timestamp_utc.isoformat() if bars else "",
-            "max_timestamp_utc": bars[-1].timestamp_utc.isoformat() if bars else "",
+            "has_volume": bool(q_rep.has_genuine_volume),
+            "gap_count": int(q_rep.gap_count),
+            "duplicate_count": int(q_rep.duplicate_count),
+            "data_quality": q_rep.data_quality,
+            "source_class": q_rep.source_class,
+            "freshness_state": q_rep.freshness_state,
+            "provenance_tier": q_rep.provenance_tier,
+            "authenticity_tier": str(getattr(q_rep, "authenticity_tier", q_rep.provenance_tier)),
+            "is_genuine_market_data": bool(q_rep.is_genuine_market_data),
+            "is_independently_verified": bool(getattr(q_rep, "is_independently_verified", False)),
+            "is_user_attested": bool(getattr(q_rep, "is_user_attested", False)),
+            "quality_score": float(getattr(q_rep, "quality_score", 0.0)),
+            "missing_data_pct": float(getattr(q_rep, "missing_data_pct", 0.0)),
+            "quarantined_count": int(getattr(q_rep, "quarantined_count", 0)),
+            "quality_findings": list(getattr(q_rep, "quality_findings", []) or []),
+            "provenance_detail": q_rep.provenance_detail,
+            "min_timestamp_utc": q_rep.min_timestamp_utc,
+            "max_timestamp_utc": q_rep.max_timestamp_utc,
             "candles": [
                 {
                     "timestamp": c.timestamp_utc.isoformat(),
@@ -1531,8 +1883,13 @@ class DesktopServiceController:
         symbol: str,
         timeframe: str = "5m",
         horizon: str = "1h",
+        persist: bool = True,
     ) -> dict[str, Any]:
-        """Run honest read-only JARVIS indicators, structure & uncertainty analysis on imported Quotex bars."""
+        """Run dedicated read-only Quotex Market Intelligence, Prediction & Outcome Tracking strictly on imported bars."""
+        from intelligence.quotex.quotex_outcome_evaluator import QuotexOutcomeEvaluator
+        from intelligence.quotex.quotex_prediction import QuotexPredictionEngine
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+        from market_data.providers.quotex.provider import QuotexMarketDataProvider
         from market_data.providers.quotex.symbols import QuotexSymbolRegistry
 
         try:
@@ -1548,99 +1905,689 @@ class DesktopServiceController:
                 "timeframe": timeframe,
                 "horizon": horizon,
                 "execution_prohibited": True,
+                "signal": "NO_TRADE",
                 "message": f"QUOTEX DATA UNAVAILABLE — No imported historical bars found for {canon} ({timeframe}).",
             }
 
         candles = detail["candles"]
-        analysis = self.get_market_analysis_details(canon, timeframe=timeframe)
-        res = run_live_intelligence_pipeline(
-            symbol_or_query=canon,
-            timeframe=timeframe,
-            horizon=horizon,
-            force_refresh=True,
-        )
-        decision = res.get("decision")
-        ev = (decision.evidence or {}) if decision and isinstance(decision.evidence, dict) else {}
-        raw_outlook = ev.get("analytical_outlook", {})
-        fc = res.get("forecast")
-        p_up = float(getattr(fc, "prob_up", raw_outlook.get("buy_probability", 0.33)) or 0.33)
-        p_dn = float(getattr(fc, "prob_down", raw_outlook.get("sell_probability", 0.33)) or 0.33)
-        p_fl = max(0.0, 1.0 - p_up - p_dn) if (p_up + p_dn) <= 1.0 else float(getattr(fc, "prob_flat", raw_outlook.get("no_trade_probability", 0.34)) or 0.34)
-        tot = max(p_up + p_dn + p_fl, 1e-9)
-        p_up_pct = round(p_up / tot * 100.0, 1)
-        p_dn_pct = round(p_dn / tot * 100.0, 1)
-        p_fl_pct = round(max(0.0, 100.0 - p_up_pct - p_dn_pct), 1)
-        bias = str(raw_outlook.get("raw_action", "NEUTRAL")).upper()
-        if bias in ("NO_TRADE", "NO-TRADE"):
-            bias = "BULLISH_BIAS" if p_up_pct > p_dn_pct + 5.0 else ("BEARISH_BIAS" if p_dn_pct > p_up_pct + 5.0 else "NEUTRAL")
-        entropy_val = float(ev.get("shannon_entropy") or (1.0 - float(raw_outlook.get("confidence", 0.0))))
-        unc_lvl = "LOW" if entropy_val < 0.35 else ("MODERATE" if entropy_val < 0.65 else "HIGH")
-
-        ml_pred = res.get("ml_prediction")
-        ml_status = (
-            f"ACTIVE ({ml_pred.metadata.get('model_id', 'champion')})"
-            if ml_pred is not None
-            else "UNAVAILABLE (No approved ML model for synthetic/imported OTC; deterministic indicators & statistical forecast active)"
-        )
-        from market_data.providers.quotex.provider import QuotexMarketDataProvider
-
-        bullets = list(getattr(decision, "reasons", []) or []) if decision else []
-        bullets.insert(
-            0,
-            f"Imported CSV/JSON Analysis ({len(candles)} {timeframe} bars, TZ=UTC, Volume={'Present' if detail.get('has_volume') else 'Not Supplied'})",
-        )
-        conf_pct_val = int(round(max(p_up_pct, p_dn_pct) if bias != "NEUTRAL" else 100 - p_fl_pct))
-        provenance_label = f"IMPORTED_HISTORICAL ({detail.get('min_timestamp_utc', '')[:10]}..{detail.get('max_timestamp_utc', '')[:19]} UTC)"
         qx_prov = QuotexMarketDataProvider.get_instance()
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        engine = QuotexPredictionEngine(provider=qx_intel)
+        try:
+            pred = engine.predict(canon, timeframe=timeframe, horizon=horizon, record_telemetry=bool(persist))
+            pred_dict = pred.to_dict()
+            multi_horizon = engine.predict_multi_horizon(
+                canon,
+                timeframe=timeframe,
+                existing_horizon_predictions={horizon: pred_dict},
+            )
+        finally:
+            engine.clear_caches()
+
+        if persist:
+            ev = QuotexOutcomeEvaluator.for_provider(qx_intel)
+            ev.record_prediction(pred)
+
         live_mode_info = qx_prov.get_authorized_live_mode_status()
-        pred_record = qx_prov.record_analysis_prediction({
-            "canonical_symbol": canon,
-            "timeframe": timeframe,
-            "horizon": horizon,
-            "bar_count": len(candles),
-            "last_price": float(candles[-1]["close"]),
-            "research_bias": bias,
-            "action": "NO-TRADE (QUARANTINED)",
-            "confidence_pct": conf_pct_val,
-            "uncertainty_score": round(entropy_val, 3),
-            "uncertainty_level": unc_lvl,
-            "ml_model_status": ml_status,
-            "provenance": "IMPORTED_HISTORICAL",
-            "data_provenance_label": provenance_label,
-            "is_live_verified": False,
-            "execution_prohibited": True,
-            "source_provider": "quotex_import",
-            "live_mode_status": live_mode_info.get("live_mode_status", "UNAVAILABLE"),
-        })
+        struct = pred.structure_snapshot or {}
+        p_up_pct = round(pred.buy_probability * 100.0, 1)
+        p_dn_pct = round(pred.sell_probability * 100.0, 1)
+        p_fl_pct = round(max(0.0, 100.0 - p_up_pct - p_dn_pct), 1)
+        unc_val = float(struct.get("structural_uncertainty", 0.5) or 0.5)
+        unc_lvl = "LOW" if unc_val < 0.35 else ("MODERATE" if unc_val < 0.65 else "HIGH")
+
+        ml_status = (
+            f"RESEARCH_ACTIVE ({pred.model_source}; Auto-Promotion DISABLED)"
+            if "QUOTEX_STRUCTURE_EXPERT" not in pred.model_source and pred.model_source != "FAIL_CLOSED_GUARD"
+            else f"{pred.model_source} (OHLC Structural & MTF Expert; Quarantined)"
+        )
+        provenance_label = (
+            f"{pred.source_class} / {pred.freshness_state} [{pred.provenance_tier}] ({detail.get('min_timestamp_utc', '')[:10]}.."
+            f"{detail.get('max_timestamp_utc', '')[:19]} UTC)"
+        )
+        bullets = [
+            f"Prediction Contract: Signal={pred.signal} | P(BUY)={p_up_pct:.1f}% | P(SELL)={p_dn_pct:.1f}% | Horizon={horizon} (Expiry={pred.expected_expiry_utc[:19]} UTC)",
+            f"Quotex Classification: {pred.otc_classification} ({pred.market_classification}) | Analysis Path: {struct.get('analysis_path', 'N/A')}",
+            f"Dataset Provenance: {pred.provenance_tier} ({pred.provenance_detail or 'Imported'}) | {len(candles)} {timeframe} bars | TZ=UTC | Volume={'Present' if detail.get('has_volume') else 'Not Supplied'}",
+        ]
+        for s in pred.supporting_signals[:4]:
+            bullets.append(f"[SUPPORT] {s}")
+        for c_sig in pred.contradictory_signals[:4]:
+            bullets.append(f"[CAUTION] {c_sig}")
+        if pred.market_patterns.get("dominant_pattern_ids"):
+            bullets.append(
+                f"[PATTERNS] {', '.join(pred.market_patterns['dominant_pattern_ids'][:3])} "
+                f"(bias={pred.market_patterns.get('net_pattern_bias', 0.0):+.2f}, conf={pred.market_patterns.get('pattern_confidence', 0.0):.2f})"
+            )
+        if pred.market_memory.get("match_count", 0) > 0:
+            bullets.append(
+                f"[MEMORY/{pred.otc_classification}] n={pred.market_memory.get('match_count', 0)}, "
+                f"ESS={pred.market_memory.get('effective_sample_size', 0.0):.1f}, UP={pred.market_memory.get('up_prob', 0.5)*100:.0f}%"
+            )
+        if pred.multi_expert_summary.get("dominant_expert"):
+            bullets.append(
+                f"[EXPERTS] Dominant={pred.multi_expert_summary.get('dominant_expert')} | "
+                f"Aligned={','.join(pred.multi_expert_summary.get('aligned_experts', [])) or 'NONE'} | "
+                f"Dissent={','.join(pred.multi_expert_summary.get('dissenting_experts', [])) or 'NONE'}"
+            )
+        if pred.calibration_info:
+            obs_acc = pred.calibration_info.get("observed_directional_accuracy_pct")
+            raw_ci = pred.calibration_info.get("accuracy_ci_95_pct")
+            ci_str = (
+                f"[{float(raw_ci[0]):.2f}%, {float(raw_ci[1]):.2f}%]"
+                if isinstance(raw_ci, (list, tuple)) and len(raw_ci) == 2
+                else "UNAVAILABLE (n=0)"
+            )
+            cal_unc = float(pred.calibration_info.get("calibration_uncertainty", 1.0) or 1.0)
+            raw_b = float(pred.calibration_info.get("raw_model_buy_prob", 0.5) or 0.5) * 100.0
+            cal_b = float(pred.calibration_info.get("calibrated_buy_prob", 0.5) or 0.5) * 100.0
+            obs_str = f"{float(obs_acc):.1f}%" if obs_acc is not None else "UNAVAILABLE"
+            bullets.append(
+                f"[CALIBRATION] src={pred.calibration_info.get('calibration_source', 'RAW')} "
+                f"(n={pred.calibration_info.get('calibration_sample_n', 0)}, reliable={bool(pred.calibration_info.get('calibration_reliable', False))}, "
+                f"CalUnc={cal_unc:.2f}, RawUp={raw_b:.1f}%->CalUp={cal_b:.1f}%, ObsAcc={obs_str} 95%CI={ci_str})"
+            )
+        uni = pred.unified_intelligence if isinstance(pred.unified_intelligence, dict) else {}
+        if uni:
+            unsup_u = uni.get("unsupervised") if isinstance(uni.get("unsupervised"), dict) else {}
+            rl_u = uni.get("rl") if isinstance(uni.get("rl"), dict) else {}
+            bullets.append(
+                f"[UNIFIED] Dom={uni.get('dominant_paradigm', 'SUPERVISED_ENSEMBLE')} | "
+                f"Agree={uni.get('paradigm_agreement_score', 1.0):.2f} | "
+                f"UnsupAvail={bool(unsup_u.get('available'))} (Unknown={bool(unsup_u.get('is_unknown_market_condition'))}, Drift={float(unsup_u.get('structural_drift_score', 0.0) or 0.0):.2f}) | "
+                f"RL={rl_u.get('recommended_action', 'UNAVAILABLE')}"
+            )
+        c_vers = pred.component_versions if isinstance(pred.component_versions, dict) else {}
+        if c_vers:
+            bullets.append(
+                f"[VERSIONS] Policy={c_vers.get('candidate_policy_version', 'v0000_baseline')} | "
+                f"Schema={c_vers.get('feature_schema', '')} | Cal={c_vers.get('calibration_version', '')} | "
+                f"Sup={c_vers.get('supervised_model_version', '')}"
+            )
+
+        pred_record: dict[str, Any] = {}
+        if persist:
+            pred_record = qx_prov.record_analysis_prediction({
+                "prediction_id": pred.prediction_id,
+                "canonical_symbol": canon,
+                "otc_classification": pred.otc_classification,
+                "timeframe": timeframe,
+                "horizon": horizon,
+                "expected_expiry_utc": pred.expected_expiry_utc,
+                "bar_count": len(candles),
+                "last_price": float(candles[-1]["close"]),
+                "research_bias": pred.signal,
+                "action": "NO-TRADE (QUARANTINED)",
+                "confidence_pct": pred.confidence_pct,
+                "uncertainty_score": round(unc_val, 3),
+                "uncertainty_level": unc_lvl,
+                "ml_model_status": ml_status,
+                "provenance": "IMPORTED_HISTORICAL" if pred.is_genuine_market_data else pred.provenance_tier,
+                "provenance_tier": pred.provenance_tier,
+                "is_genuine_market_data": pred.is_genuine_market_data,
+                "data_provenance_label": provenance_label,
+                "is_live_verified": False,
+                "execution_prohibited": True,
+                "source_provider": "quotex_import",
+                "live_mode_status": live_mode_info.get("live_mode_status", "UNAVAILABLE"),
+            })
         return {
             "has_imported_data": True,
+            "persisted": persist,
             "execution_prohibited": True,
-            "prediction_id": pred_record.get("prediction_id", ""),
+            "prediction_id": pred_record.get("prediction_id", pred.prediction_id),
             "canonical_symbol": canon,
+            "otc_classification": pred.otc_classification,
+            "market_classification": pred.market_classification,
+            "provenance_tier": pred.provenance_tier,
+            "is_genuine_market_data": pred.is_genuine_market_data,
+            "provenance_detail": pred.provenance_detail,
+            "signal": pred.signal,
+            "expected_expiry_utc": pred.expected_expiry_utc,
             "timeframe": timeframe,
             "horizon": horizon,
             "bar_count": len(candles),
             "last_price": float(candles[-1]["close"]),
-            "indicators": analysis.get("indicators", {}),
-            "structure": analysis.get("structure", {}),
-            "regime": analysis.get("regime", {}),
+            "indicators": {
+                "rsi_14": struct.get("rsi_14", 0.0),
+                "macd": struct.get("macd", 0.0),
+                "macd_signal": struct.get("macd_signal", 0.0),
+                "ema_20": struct.get("ema_20", 0.0),
+                "ema_50": struct.get("ema_50", 0.0),
+                "atr_14": struct.get("atr_14", 0.0),
+                "bb_pct_b": struct.get("bb_pct_b", 0.5),
+            },
+            "structure": {
+                "support_level": struct.get("support_level", 0.0),
+                "resistance_level": struct.get("resistance_level", 0.0),
+                "trend_structure_score": struct.get("momentum_score", 0.0),
+                "breakout_state": struct.get("breakout_state", "NONE"),
+                "candle_pattern": struct.get("candle_pattern", "INDECISION"),
+                "reversal_probability": struct.get("reversal_probability", 0.0),
+                "market_phase_state": struct.get("market_phase_state", "UNKNOWN"),
+                "sr_channel_migration": struct.get("sr_channel_migration", "SIDEWAYS_RANGE"),
+                "regime_transition_state": struct.get("regime_transition_state", "STABLE_REGIME"),
+                "structural_break_detected": bool(struct.get("structural_break_detected", False)),
+                "observed_candle_metrics": struct.get("observed_candle_metrics", {}),
+                "inferred_candle_behavior": struct.get("inferred_candle_behavior", {}),
+                "market_condition": pred_dict.get("market_condition") or struct.get("unreliable_condition", "NORMAL"),
+                "liquidity_state": pred_dict.get("liquidity_state") or struct.get("liquidity_state", "UNKNOWN"),
+                "regime_stability_score": float(
+                    pred_dict.get("regime_stability_score")
+                    if pred_dict.get("regime_stability_score") is not None
+                    else struct.get("regime_stability_score", 0.5)
+                ),
+                "volatility_transition": pred_dict.get("volatility_transition") or struct.get("volatility_transition", "STABLE"),
+                "macro_caution_flag": bool(struct.get("macro_caution_flag", False)),
+            },
+            "regime": {"regime": pred.market_regime, "confidence": pred.confidence},
             "ml_model_status": ml_status,
             "data_provenance_label": provenance_label,
-            "freshness_label": "IMPORTED_HISTORICAL",
+            "freshness_label": pred.freshness_state,
             "is_live_verified": False,
             "live_mode_status": live_mode_info.get("live_mode_status", "UNAVAILABLE"),
+            "market_condition": pred_dict.get("market_condition") or struct.get("unreliable_condition", "NORMAL"),
+            "liquidity_state": pred_dict.get("liquidity_state") or struct.get("liquidity_state", "UNKNOWN"),
+            "regime_stability_score": float(
+                pred_dict.get("regime_stability_score")
+                if pred_dict.get("regime_stability_score") is not None
+                else struct.get("regime_stability_score", 0.5)
+            ),
+            "volatility_transition": pred_dict.get("volatility_transition") or struct.get("volatility_transition", "STABLE"),
+            "expected_move_atr_band_pct": float(pred_dict.get("expected_move_atr_band_pct") or 0.0),
+            "aleatoric_uncertainty": float(
+                pred_dict.get("aleatoric_uncertainty")
+                if pred_dict.get("aleatoric_uncertainty") is not None
+                else unc_val
+            ),
+            "epistemic_uncertainty": float(
+                pred_dict.get("epistemic_uncertainty")
+                if pred_dict.get("epistemic_uncertainty") is not None
+                else unc_val
+            ),
+            "advisory_context": pred_dict.get("advisory_context") or {
+                "trade_authorized": False,
+                "can_override_risk": False,
+                "can_modify_position_size": False,
+            },
+            "multi_horizon": multi_horizon,
+            "authoritative_signal": pred.signal,
+            "decision_coherent": True,
+            "monitoring_governed": bool((pred.fusion_intelligence or {}).get("monitoring_governed", False)),
+            "decision_category": str((pred.fusion_intelligence or {}).get("decision_category", "")),
+            "deterioration_classification": str((pred.fusion_intelligence or {}).get("deterioration_classification", "NONE")),
+            "component_versions": dict(pred.component_versions or {}),
+            "should_abstain": bool(pred.signal in ("HOLD", "NO_TRADE")),
+            "horizon_should_abstain": bool(multi_horizon.get("should_abstain", False)),
+            "abstention_reason": pred.abstention_reason or (str(multi_horizon.get("abstention_reason", "")) if pred.signal in ("HOLD", "NO_TRADE") else ""),
+            "recommended_optimal_horizon": multi_horizon.get("recommended_optimal_horizon", horizon),
+            "best_structural_horizon": multi_horizon.get("best_structural_horizon", horizon),
+            "horizon_intelligence": multi_horizon.get("horizon_intelligence", {}),
+            "market_patterns": pred.market_patterns,
+            "market_memory": pred.market_memory,
+            "multi_expert_summary": pred.multi_expert_summary,
+            "adaptive_trust_applied": (pred.multi_expert_summary or {}).get("adaptive_trust_multipliers_applied", {}),
+            "calibration_info": pred.calibration_info,
+            "unified_intelligence": pred.unified_intelligence,
+            "external_context": pred.external_context,
+            "fusion_intelligence": pred.fusion_intelligence,
             "analytical_outlook": {
-                "bias": bias,
-                "confidence_pct": conf_pct_val,
+                "bias": pred.signal,
+                "confidence_pct": pred.confidence_pct,
+                "confidence_tier": pred.confidence_tier,
                 "actionable_execution": "NO-TRADE (QUARANTINED)",
             },
             "uncertainty": {
-                "score": round(entropy_val, 3),
+                "score": round(unc_val, 3),
                 "level": unc_lvl,
+                "aleatoric_uncertainty": float(
+                    pred_dict.get("aleatoric_uncertainty")
+                    if pred_dict.get("aleatoric_uncertainty") is not None
+                    else unc_val
+                ),
+                "epistemic_uncertainty": float(
+                    pred_dict.get("epistemic_uncertainty")
+                    if pred_dict.get("epistemic_uncertainty") is not None
+                    else unc_val
+                ),
                 "probabilities": {"buy_pct": p_up_pct, "neutral_pct": p_fl_pct, "sell_pct": p_dn_pct},
             },
+            "mtf_confluence": pred.mtf_confluence,
+            "supporting_signals": pred.supporting_signals,
+            "contradictory_signals": pred.contradictory_signals,
+            "data_quality": pred.data_quality,
+            "prediction_explanation": pred.prediction_explanation,
+            "explanation_breakdown": pred.explanation_breakdown,
+            "quotex_prediction": pred_dict,
             "why_bullets": bullets,
         }
+
+    def get_quotex_fusion_snapshot(
+        self,
+        symbol: str | None = None,
+        *,
+        timeframe: str = "5m",
+        horizon: str = "15m",
+        record_telemetry: bool = False,
+    ) -> dict[str, Any]:
+        """Return Stage 14 Predictive Fusion telemetry, contextual expert reliability & optional symbol fusion."""
+        from intelligence.quotex.quotex_adaptive_trust import QuotexAdaptiveTrustEngine
+        from intelligence.quotex.quotex_fusion_engine import QuotexPredictiveFusionEngine
+        from intelligence.quotex.quotex_outcome_evaluator import QuotexOutcomeEvaluator
+        from intelligence.quotex.quotex_outcome_intelligence import QuotexOutcomeIntelligence
+        from intelligence.quotex.quotex_prediction import QuotexPredictionEngine
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        ev = QuotexOutcomeEvaluator.for_provider(qx_intel)
+        oi = QuotexOutcomeIntelligence(evaluator=ev, provider=qx_intel)
+        trust = QuotexAdaptiveTrustEngine(outcome_intel=oi)
+        fusion = QuotexPredictiveFusionEngine(trust_engine=trust)
+
+        telemetry = fusion.get_fusion_telemetry()
+        analysis: dict[str, Any] = {}
+        if symbol:
+            detail = self.get_quotex_symbol_data(symbol, timeframe=timeframe)
+            if detail.get("has_imported_data"):
+                engine_f = QuotexPredictionEngine(provider=qx_intel)
+                pred = engine_f.predict(
+                    symbol,
+                    timeframe=timeframe,
+                    horizon=horizon,
+                    record_telemetry=bool(record_telemetry),
+                )
+                mh = engine_f.predict_multi_horizon(
+                    symbol,
+                    timeframe=timeframe,
+                    horizons=("5m", "15m", "30m", "1h"),
+                    existing_horizon_predictions={horizon: pred.to_dict()},
+                )
+                engine_f.clear_caches()
+                analysis = {
+                    "has_imported_data": True,
+                    "prediction": pred.to_dict(),
+                    "fusion_intelligence": pred.fusion_intelligence,
+                    "calibration_info": pred.calibration_info,
+                    "multi_horizon": mh,
+                }
+            else:
+                analysis = {
+                    "has_imported_data": False,
+                    "canonical_symbol": detail.get("canonical_symbol", symbol),
+                    "signal": "NO_TRADE",
+                    "decision_category": "POOR_DATA_QUALITY",
+                    "message": f"QUOTEX DATA UNAVAILABLE — No imported bars for {symbol} ({timeframe}).",
+                }
+        return {
+            "telemetry": telemetry,
+            "analysis": analysis,
+            "trust_snapshot": {
+                "OTC": trust.compute_track_trust("OTC", persist=False),
+                "NON_OTC": trust.compute_track_trust("NON_OTC", persist=False),
+            },
+        }
+
+    def run_quotex_fusion_analysis(
+        self,
+        *,
+        symbol: str,
+        timeframe: str = "5m",
+        horizon: str = "15m",
+        progress_cb: Any = None,
+        cancel_check: Any = None,
+    ) -> dict[str, Any]:
+        """Asynchronous wrapper to run full Stage 13 Predictive Fusion on selected symbol without blocking UI."""
+        if callable(progress_cb):
+            progress_cb(25, f"Running Stage 13 Predictive Fusion for {symbol} [{timeframe}->{horizon}]...")
+        if callable(cancel_check) and cancel_check():
+            return {"cancelled": True}
+        snap = self.get_quotex_fusion_snapshot(
+            symbol,
+            timeframe=timeframe,
+            horizon=horizon,
+            record_telemetry=True,
+        )
+        if callable(progress_cb):
+            progress_cb(100, f"Predictive Fusion ready for {symbol}.")
+        self.log_event(f"Quotex Stage 13 Predictive Fusion completed for {symbol} [{timeframe}->{horizon}].")
+        return snap
+
+    def resolve_quotex_outcomes(
+        self,
+        symbol: str | None = None,
+        *,
+        progress_cb: Any = None,
+        cancel_check: Any = None,
+    ) -> dict[str, Any]:
+        """Resolve pending Quotex predictions strictly from subsequent matching Quotex bars."""
+        if callable(progress_cb):
+            progress_cb(15, f"Resolving pending Quotex outcomes ({symbol or 'ALL instruments'})...")
+        if callable(cancel_check) and cancel_check():
+            return {"cancelled": True}
+        from intelligence.quotex.quotex_outcome_evaluator import QuotexOutcomeEvaluator
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        ev = QuotexOutcomeEvaluator.for_provider(qx_intel)
+        res = ev.resolve_pending_outcomes(qx_intel, symbol=symbol, refresh_intelligence=True)
+        if callable(progress_cb):
+            progress_cb(100, f"Resolved {res.get('newly_resolved', 0)} outcome(s); pending={res.get('still_pending', 0)}.")
+        self.log_event(f"Quotex outcome resolution: {res.get('newly_resolved', 0)} newly resolved ({res.get('still_pending', 0)} pending).")
+        return res
+
+    def get_quotex_accuracy_telemetry(self, symbol: str | None = None) -> dict[str, Any]:
+        """Return full Section 8 Quotex accuracy dashboard metrics from immutable outcome ledger."""
+        from intelligence.quotex.quotex_accuracy_engine import QuotexAccuracyEngine
+        from intelligence.quotex.quotex_outcome_evaluator import QuotexOutcomeEvaluator
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        ev = QuotexOutcomeEvaluator.for_provider(qx_intel)
+        return QuotexAccuracyEngine(ev).compute_dashboard_metrics(symbol=symbol)
+
+    def run_quotex_evolution(self, *, use_neural: bool = True) -> dict[str, Any]:
+        """Trigger isolated Quotex OTC vs Non-OTC research evolution cycle."""
+        from intelligence.quotex.quotex_orchestrator import QuotexEvolutionOrchestrator
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        orch = QuotexEvolutionOrchestrator(provider=qx_intel)
+        st = orch.run_evolution_cycle(use_neural=use_neural)
+        self.log_event(f"Quotex evolution cycle {st.get('cycle_count', 0)} finished: status={st.get('status')}")
+        return st
+
+    def run_quotex_discovery(
+        self,
+        *,
+        timeframe: str = "5m",
+        horizon: str = "15m",
+        require_genuine_data: bool = True,
+        progress_cb: Callable[[int, str], None] | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        """Run isolated Stage 10 causal feature & motif discovery across OTC and NON_OTC tracks."""
+        from intelligence.quotex.quotex_feature_discovery import QuotexFeatureDiscoveryEngine
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        if progress_cb:
+            progress_cb(15, "Initializing isolated Quotex causal feature & pattern discovery...")
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        disc = QuotexFeatureDiscoveryEngine(provider=qx_intel)
+        tracks: dict[str, Any] = {}
+        for idx, trk in enumerate(("OTC", "NON_OTC")):
+            if cancel_check and cancel_check():
+                return {"status": "CANCELLED", "tracks": tracks}
+            if progress_cb:
+                progress_cb(30 + idx * 35, f"Evaluating causal {trk} feature & motif candidates...")
+            tracks[trk] = disc.discover_for_track(
+                trk,
+                timeframe=timeframe,
+                horizon=horizon,
+                require_genuine_data=require_genuine_data,
+                target_context="DESKTOP_ASYNC_DISCOVERY",
+                persist=True,
+            )
+        summary = disc.get_discovery_summary()
+        if progress_cb:
+            progress_cb(100, f"Discovery complete: {summary.get('total_retained', 0)} retained candidate(s).")
+        self.log_event(f"Quotex Stage 10 discovery completed: retained={summary.get('total_retained', 0)}.")
+        return {"status": "COMPLETED", "tracks": tracks, "summary": summary}
+
+    def get_quotex_evolution_telemetry(self) -> dict[str, Any]:
+        """Return persisted Quotex research evolution telemetry and model candidates."""
+        from intelligence.quotex.quotex_orchestrator import QuotexEvolutionOrchestrator
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        return QuotexEvolutionOrchestrator(provider=qx_intel).get_telemetry()
+
+    def predict_quotex_multi_horizon(
+        self,
+        symbol: str,
+        timeframe: str = "5m",
+        horizons: tuple[str, ...] = ("5m", "15m", "30m", "1h"),
+    ) -> dict[str, Any]:
+        """Return independent separated multi-horizon Quotex predictions without ledger mutation."""
+        from intelligence.quotex.quotex_prediction import QuotexPredictionEngine
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+        from market_data.providers.quotex.symbols import QuotexSymbolRegistry
+
+        try:
+            canon = QuotexSymbolRegistry.resolve_symbol(symbol).canonical_symbol
+        except Exception:
+            canon = symbol
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        return QuotexPredictionEngine(provider=qx_intel).predict_multi_horizon(
+            canon,
+            timeframe=timeframe,
+            horizons=horizons,
+        )
+
+    def get_quotex_prediction_lifecycle(
+        self,
+        symbol: str | None = None,
+        limit: int = 100,
+    ) -> dict[str, Any]:
+        """Return prediction lifecycle summary + annotated records (PENDING, OVERDUE, RESOLVED, GUARDED)."""
+        from intelligence.quotex.quotex_outcome_evaluator import QuotexOutcomeEvaluator
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        ev = QuotexOutcomeEvaluator.for_provider(qx_intel)
+        return ev.get_prediction_lifecycle(symbol=symbol, limit=limit)
+
+    def get_quotex_diagnostics(self, symbol: str | None = None) -> dict[str, Any]:
+        """Run non-destructive Quotex diagnostics synthesizing provenance, lifecycle, accuracy & evolution gaps."""
+        from intelligence.quotex.quotex_diagnostics import QuotexDiagnosticsEngine
+        from intelligence.quotex.quotex_orchestrator import QuotexEvolutionOrchestrator
+        from intelligence.quotex.quotex_outcome_evaluator import QuotexOutcomeEvaluator
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        ev = QuotexOutcomeEvaluator.for_provider(qx_intel)
+        orch_state = QuotexEvolutionOrchestrator(provider=qx_intel)._load_state()
+        return QuotexDiagnosticsEngine(provider=qx_intel, evaluator=ev).run_diagnostics(
+            evolution_state=orch_state,
+            symbol=symbol,
+        )
+
+    def run_quotex_autonomous_step(
+        self,
+        *,
+        step_budget: int = 1,
+        use_neural: bool = True,
+        progress_cb: Any = None,
+        cancel_check: Any = None,
+    ) -> dict[str, Any]:
+        """Execute bounded hypothesis-driven Quotex autonomous development step (research only)."""
+        from intelligence.quotex.quotex_autonomous_controller import QuotexAutonomousDevelopmentController
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        ctrl_auto = QuotexAutonomousDevelopmentController(provider=qx_intel)
+        if step_budget > 1:
+            res = ctrl_auto.run_autonomous_loop(
+                step_budget=step_budget,
+                use_neural=use_neural,
+                progress_cb=progress_cb,
+                cancel_check=cancel_check,
+            )
+            st = res.get("state") if isinstance(res.get("state"), dict) else {}
+            res.setdefault("iteration_count", int(st.get("iteration_count", 0)))
+            res.setdefault("accepted_count", int(st.get("accepted_count", 0)))
+            res.setdefault("rejected_count", int(st.get("rejected_count", 0)))
+            res.setdefault("state_path", st.get("state_path", ""))
+            res.setdefault("history_path", st.get("history_path", ""))
+            res.setdefault("execution_quarantined", bool(st.get("execution_quarantined", True)))
+            res.setdefault("auto_promotion_enabled", bool(st.get("auto_promotion_enabled", False)))
+            dec = f"ACCEPTED:{res.get('accepted_in_run', 0)}/REJECTED:{res.get('rejected_in_run', 0)}"
+        else:
+            res = ctrl_auto.run_controlled_improvement_step(
+                use_neural=use_neural,
+                progress_cb=progress_cb,
+                cancel_check=cancel_check,
+            )
+            dec = "ACCEPTED" if res.get("accepted") else ("REJECTED" if res.get("hypothesis") else str(res.get("status", "N/A")))
+        res["decision"] = dec
+        self.log_event(
+            f"Quotex autonomous improvement step: status={res.get('status')} decision={dec}"
+        )
+        return res
+
+    def get_quotex_autonomous_status(self) -> dict[str, Any]:
+        """Return persistent Quotex Autonomous Development Controller state & active bounded research policy."""
+        from intelligence.quotex.quotex_autonomous_controller import QuotexAutonomousDevelopmentController
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        return QuotexAutonomousDevelopmentController(provider=qx_intel).get_status()
+
+    def run_quotex_unified_cycle(
+        self,
+        *,
+        timeframe: str = "5m",
+        horizon: str = "15m",
+        use_neural: bool = True,
+        require_genuine_data: bool = True,
+        force_retrain: bool = False,
+        progress_cb: Any = None,
+        cancel_check: Any = None,
+    ) -> dict[str, Any]:
+        """Coordinate Supervised + Unsupervised + RL + ResourceManager cleanly in research store."""
+        from core.config import settings
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+        from intelligence.quotex.quotex_unified_orchestrator import QuotexUnifiedLearningOrchestrator
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        eff_neural = bool(use_neural) and bool(getattr(settings, "ENABLE_NEURAL_SHADOW", False))
+        st = QuotexUnifiedLearningOrchestrator(provider=qx_intel).run_unified_cycle(
+            timeframe=timeframe,
+            horizon=horizon,
+            use_neural=eff_neural,
+            require_genuine_data=require_genuine_data,
+            force_retrain=force_retrain,
+            progress_cb=progress_cb,
+            cancel_check=cancel_check,
+        )
+        self.log_event(f"Quotex unified learning cycle {st.get('unified_cycle_count', 0)} finished: status={st.get('status')}")
+        return st
+
+    def get_quotex_unified_telemetry(self) -> dict[str, Any]:
+        """Return complete telemetry across Supervised, Unsupervised, RL & Hardware Resource Manager."""
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+        from intelligence.quotex.quotex_unified_orchestrator import QuotexUnifiedLearningOrchestrator
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        return QuotexUnifiedLearningOrchestrator(provider=qx_intel).get_unified_telemetry()
+
+    def run_quotex_continuous_lifecycle(
+        self,
+        *,
+        timeframe: str = "5m",
+        horizon: str = "15m",
+        use_neural: bool = True,
+        require_genuine_data: bool = True,
+        include_external_research: bool = True,
+        refresh_external_public_data: bool = False,
+        progress_cb: Any = None,
+        cancel_check: Any = None,
+    ) -> dict[str, Any]:
+        """Run one resumable Stage 16 continuous Quotex intelligence lifecycle cycle safely."""
+        from core.config import settings
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+        from intelligence.quotex.quotex_unified_orchestrator import QuotexUnifiedLearningOrchestrator
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        eff_neural = bool(use_neural) and bool(getattr(settings, "ENABLE_NEURAL_SHADOW", False))
+        res = QuotexUnifiedLearningOrchestrator(provider=qx_intel).run_continuous_lifecycle_cycle(
+            timeframe=timeframe,
+            horizon=horizon,
+            use_neural=eff_neural,
+            require_genuine_data=require_genuine_data,
+            include_external_research=include_external_research,
+            refresh_external_public_data=refresh_external_public_data,
+            progress_cb=progress_cb,
+            cancel_check=cancel_check,
+        )
+        lc = res.get("lifecycle") or {}
+        self.log_event(
+            f"Quotex Stage 16 continuous lifecycle #{lc.get('cycle_count', 0)} finished: "
+            f"status={lc.get('status')} health={lc.get('operational_health')}"
+        )
+        return res
+
+    def run_external_public_research(
+        self,
+        *,
+        acquire_first: bool = True,
+        incremental: bool = True,
+        force_retrain: bool = False,
+        use_neural: bool = True,
+        progress_cb: Any = None,
+        cancel_check: Any = None,
+    ) -> dict[str, Any]:
+        """Acquire legitimate public FX/Crypto data and advance isolated external intelligence research."""
+        from core.config import settings
+        from intelligence.market_experts import run_external_continuous_research_cycle
+
+        eff_neural = bool(use_neural) and bool(getattr(settings, "ENABLE_NEURAL_SHADOW", False))
+        res = run_external_continuous_research_cycle(
+            acquire_first=acquire_first,
+            incremental=incremental,
+            force_retrain=force_retrain,
+            use_neural=eff_neural,
+            progress_cb=progress_cb,
+            cancel_check=cancel_check,
+        )
+        st = res.get("research_state") or {}
+        self.log_event(
+            f"External public research cycle #{st.get('cycle_count', 0)} finished: "
+            f"status={st.get('status')} neural_shadow={res.get('neural_shadow_enabled')}"
+        )
+        return res
+
+    def get_external_public_research_telemetry(self) -> dict[str, Any]:
+        """Return persisted public-acquisition & isolated external-research status."""
+        from intelligence.market_experts import get_external_research_telemetry
+
+        return get_external_research_telemetry()
+
+    def get_quotex_continuous_lifecycle_status(self) -> dict[str, Any]:
+        """Return persistent continuous lifecycle checkpoint, recovery count, and health."""
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+        from intelligence.quotex.quotex_unified_orchestrator import QuotexUnifiedLearningOrchestrator
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        return QuotexUnifiedLearningOrchestrator(provider=qx_intel).get_lifecycle_status()
+
+    def rollback_quotex_candidate_policy(
+        self,
+        candidate_version: str,
+        *,
+        require_complete_package: bool = False,
+    ) -> dict[str, Any]:
+        """Verify hashes & compatibility, then restore complete candidate package without overwriting history."""
+        from intelligence.quotex.quotex_autonomous_controller import QuotexAutonomousDevelopmentController
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        res = QuotexAutonomousDevelopmentController(provider=qx_intel).rollback_to_candidate(
+            candidate_version,
+            require_complete_package=require_complete_package,
+        )
+        self.log_event(
+            f"Quotex candidate rollback -> {candidate_version}: ok={bool(res.get('rolled_back'))}, "
+            f"mode={res.get('restoration_mode', 'N/A')}, files={res.get('restored_files_count', 0)}"
+        )
+        return res
+
+    def verify_quotex_candidate_compatibility(self, candidate_version: str) -> dict[str, Any]:
+        """Check candidate snapshot compatibility before activation or rollback."""
+        from intelligence.quotex.quotex_autonomous_controller import QuotexAutonomousDevelopmentController
+        from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
+
+        qx_intel = QuotexIntelligenceProvider.for_runtime()
+        return QuotexAutonomousDevelopmentController(provider=qx_intel).verify_candidate_compatibility(candidate_version)
 
     def get_continuous_learning_status(self) -> dict[str, Any]:
         """Gather real runtime metrics from the ContinuousLearningController."""
@@ -1831,13 +2778,17 @@ class DesktopServiceController:
         try:
             from learning.ledger import PredictionLedgerService
 
-            PredictionLedgerService.get_instance().stop_background_resolver()
+            inst = getattr(PredictionLedgerService, "_instance", None)
+            if inst is not None:
+                inst.stop_background_resolver()
         except Exception as exc:
             self.log_event(f"Outcome resolver shutdown warning: {exc}")
         try:
             from learning.controller import ContinuousLearningController
 
-            ContinuousLearningController.get_instance().stop_background_loop()
+            ctrl_inst = getattr(ContinuousLearningController, "_instance", None)
+            if ctrl_inst is not None:
+                ctrl_inst.stop_background_loop()
         except Exception as exc:
             self.log_event(f"Learning controller shutdown warning: {exc}")
         if getattr(self, "_paper_worker", None) is not None:
@@ -1848,10 +2799,12 @@ class DesktopServiceController:
         try:
             from forex.services.background_worker import ForexBackgroundWorker
 
-            ForexBackgroundWorker.get_instance().stop()
+            fx_inst = getattr(ForexBackgroundWorker, "_instance", None)
+            if fx_inst is not None:
+                fx_inst.stop()
         except Exception as exc:
             self.log_event(f"Forex background worker shutdown warning: {exc}")
-        if getattr(self, "_bridge_manager", None) is not None:
+        if getattr(self, "_bridge_manager", None) is not None and getattr(self._bridge_manager, "is_running", False):
             try:
                 self._bridge_manager.stop()
             except Exception as exc:
@@ -2591,7 +3544,18 @@ class DesktopServiceController:
                 },
                 "discrepancy_quadrants": discrepancy_rep.quadrant_breakdown,
             },
+            "evolution": orch.get_evolution_telemetry(),
         }
+
+    def start_accuracy_evolution_loop(self) -> tuple[bool, str]:
+        """Start or resume the autonomous 90% accuracy evolution loop in isolated research storage."""
+        from learning.orchestrator import AutonomousLearningOrchestrator
+        return AutonomousLearningOrchestrator.get_instance().start_evolution_loop()
+
+    def pause_accuracy_evolution_loop(self) -> tuple[bool, str]:
+        """Pause the autonomous 90% accuracy evolution loop safely."""
+        from learning.orchestrator import AutonomousLearningOrchestrator
+        return AutonomousLearningOrchestrator.get_instance().pause_evolution_loop()
 
     # =========================================================================
     # FOREX ECOSYSTEM SERVICE METHODS
@@ -3666,6 +4630,43 @@ class DesktopServiceController:
             except Exception:
                 pass
 
+        if cpu_pct == 0.0:
+            try:
+                import ctypes
+                import ctypes.wintypes as wt
+
+                class FILETIME(ctypes.Structure):
+                    _fields_ = [("dwLowDateTime", wt.DWORD), ("dwHighDateTime", wt.DWORD)]
+
+                idle_t, kern_t, user_t = FILETIME(), FILETIME(), FILETIME()
+                if ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle_t), ctypes.byref(kern_t), ctypes.byref(user_t)):
+                    to_int = lambda ft: (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+                    cur = (to_int(idle_t), to_int(kern_t), to_int(user_t))
+                    prev = getattr(self, "_prev_cpu_sample", None)
+                    self._prev_cpu_sample = cur
+                    if prev is not None:
+                        d_idle = cur[0] - prev[0]
+                        d_tot = (cur[1] - prev[1]) + (cur[2] - prev[2])
+                        if d_tot > 0:
+                            cpu_pct = round(max(0.0, min(100.0, (1.0 - (d_idle / float(d_tot))) * 100.0)), 1)
+            except Exception:
+                pass
+
+        ledger_paths = [p for p in (p_ord, p_pos, p_out) if p.exists()]
+        ledger_integrity_status = "INITIALIZED_EMPTY" if not ledger_paths else "VERIFIED_READABLE"
+        for lp in ledger_paths:
+            try:
+                sz = lp.stat().st_size
+                if sz > 0:
+                    with lp.open("rb") as lfh:
+                        lfh.seek(max(0, sz - 4096))
+                        tail = [ln for ln in lfh.read().decode("utf-8", errors="ignore").splitlines() if ln.strip()]
+                        if tail:
+                            json.loads(tail[-1])
+            except Exception:
+                ledger_integrity_status = "CHECK_FAILED"
+                break
+
         return {
             "providers": {
                 "NSE": {"status": "ONLINE" if nse_ok else "STANDBY", "latency_ms": float(self._latest_latencies.get("market_data_latency_ms", 0.0)), "mode": "Groww / Cached", "state": "HEALTHY" if nse_ok else "OFFLINE"},
@@ -3699,15 +4700,15 @@ class DesktopServiceController:
                 "cache_status": "In-Memory Fast Cache",
             },
             "ledger_integrity": {
-                "total_ledger_files": sum(1 for p in (p_ord, p_pos, p_out) if p.exists()),
-                "integrity_status": "HASH_CHAIN_VALID",
+                "total_ledger_files": len(ledger_paths),
+                "integrity_status": ledger_integrity_status,
             },
             "ledger_status": {
                 "order_ledger_records": order_ledger_count,
                 "positions_ledger_records": pos_ledger_count,
                 "outcomes_ledger_records": outcomes_count,
-                "sha256_integrity": "VERIFIED_UNMODIFIED",
-                "idempotency_state": "PASS",
+                "sha256_integrity": ledger_integrity_status,
+                "idempotency_state": "PASS" if ledger_integrity_status != "CHECK_FAILED" else "DEGRADED",
             },
             "host_resources": {
                 "cpu_percent": float(cpu_pct),

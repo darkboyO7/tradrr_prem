@@ -429,13 +429,13 @@ class PredictionIntelligenceEngine:
         rr_ratio = round(reward_dist / max(1e-4, risk_dist), 2)
 
         # --------------------------------------------------------------------
-        # TIER 6: DualMind Qualitative Critique Advisory (Anti-Double Counting)
+        # TIER 6: DualMind Qualitative Critique Advisory (Strictly Non-Authoritative)
         # --------------------------------------------------------------------
         dualmind_veto = False
         critique_summary = None
         if dualmind_critique:
             critique_summary = dualmind_critique.get("reasoning", "")
-            # Check for high-severity veto
+            # Record advisory objection metadata ONLY; DualMind cannot veto or block JARVIS trades.
             if dualmind_critique.get("veto", False) or dualmind_critique.get("severity") == "HIGH":
                 dualmind_veto = True
 
@@ -448,13 +448,10 @@ class PredictionIntelligenceEngine:
         action = PredictionDirection.HOLD
         abstention_reason = PredictionAbstentionReason.NONE
 
-        # Gate A: DualMind Veto
-        if dualmind_veto:
-            action = PredictionDirection.HOLD
-            abstention_reason = PredictionAbstentionReason.DUALMIND_VETO
+        # Gate A (removed): DualMind remains strictly advisory and never exercises trade veto authority.
 
         # Gate B: High Entropy / Uncertainty Gate
-        elif entropy > self.MAX_ENTROPY_THRESHOLD:
+        if entropy > self.MAX_ENTROPY_THRESHOLD:
             action = PredictionDirection.HOLD
             abstention_reason = PredictionAbstentionReason.HIGH_ENTROPY_UNCERTAINTY
 
@@ -485,6 +482,8 @@ class PredictionIntelligenceEngine:
         explanation = f"Evaluated {action.value} with confidence {confidence:.2%}. Regime: {state.regime.value}."
         if abstention_reason != PredictionAbstentionReason.NONE:
             explanation += f" Abstention trigger: {abstention_reason.value}."
+        if dualmind_veto:
+            explanation += " Advisory warning (non-binding): DualMind flagged high-severity objection."
 
         return PredictionRecordV2(
             canonical_symbol=canonical_symbol,

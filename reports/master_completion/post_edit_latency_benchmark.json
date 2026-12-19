@@ -1,0 +1,68 @@
+{
+  "cache_keys": 27,
+  "available_symbols": [
+    "NSE:TCS",
+    "NSE:RELIANCE",
+    "NSE:INFY",
+    "BSE:RELIANCE",
+    "NSE:GROWW",
+    "NSE:IDBI",
+    "NSE:IDEA",
+    "NSE:TATAGOLD",
+    "NSE:TATSILV",
+    "NSE:RTNINDIA"
+  ],
+  "peak_tracemalloc_mb": 12.22,
+  "scenario_a": {
+    "scenario": "A_COLD_START",
+    "sample_count": 10,
+    "mean_ms": 95.4,
+    "p50_ms": 95.02,
+    "p95_ms": 100.63,
+    "p99_ms": 102.4,
+    "min_ms": 91.98,
+    "max_ms": 102.84
+  },
+  "scenario_b": {
+    "scenario": "B_DYNAMIC_PRICE_TICKS",
+    "sample_count": 100,
+    "mean_ms": 20.02,
+    "p50_ms": 17.49,
+    "p90_ms": 22.7,
+    "p95_ms": 23.73,
+    "p99_ms": 27.5,
+    "min_ms": 15.38,
+    "max_ms": 171.24,
+    "throughput_ops_sec": 49.9
+  },
+  "scenario_c": {
+    "scenario": "C_CANDLE_BOUNDARY_ROLLOVER",
+    "sample_count": 30,
+    "mean_ms": 25.48,
+    "p50_ms": 25.35,
+    "p95_ms": 31.16,
+    "p99_ms": 32.0,
+    "min_ms": 20.78,
+    "max_ms": 32.26
+  },
+  "scenario_d": {
+    "scenario": "D_UNIVERSE_SWEEP_ROUND_ROBIN",
+    "sample_count": 100,
+    "mean_ms": 17.86,
+    "p50_ms": 17.03,
+    "p90_ms": 21.83,
+    "p95_ms": 22.38,
+    "p99_ms": 23.84,
+    "min_ms": 14.98,
+    "max_ms": 25.15,
+    "throughput_ops_sec": 56.0
+  },
+  "scenario_e": {
+    "scenario": "E_CACHE_INVALIDATION_RECOVERY",
+    "symbol": "NSE:TCS",
+    "reinitialization_ms": 89.51,
+    "recovered_mean_ms": 17.95,
+    "recovered_p95_ms": 22.03
+  },
+  "total_cpu_s": 3.64
+}

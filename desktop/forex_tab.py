@@ -61,12 +61,22 @@ class ForexWorkerThread(QThread):
         self.func = func
         self.args = args
         self.kwargs = kwargs
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
 
     def run(self) -> None:
+        if self._cancelled:
+            return
         try:
             res = self.func(*self.args, **self.kwargs)
+            if self._cancelled:
+                return
             self.finished_with_result.emit(self.action, res)
         except Exception as exc:
+            if self._cancelled:
+                return
             logger.error("Error in Forex background thread (%s): %s", self.action, exc)
             self.failed.emit(self.action, str(exc))
 
@@ -81,6 +91,7 @@ class ForexEcosystemWidget(QWidget):
         self.active_timeframe: str = "5m"
         self.active_horizon: str = "1h"
         self._active_worker: ForexWorkerThread | None = None
+        self._scan_worker: ForexWorkerThread | None = None
 
         self._init_ui()
 
@@ -1461,3 +1472,15 @@ class ForexEcosystemWidget(QWidget):
             self.test_provider_connections()
         else:
             QMessageBox.critical(self, "Error", "Failed to save Forex provider credentials.")
+
+    def shutdown_worker(self, timeout_ms: int = 5000) -> None:
+        """Cancel and join active Forex background QThreads before window destruction."""
+        for attr in ("_active_worker", "_scan_worker"):
+            worker = getattr(self, attr, None)
+            if worker is not None:
+                try:
+                    worker.cancel()
+                except Exception:
+                    pass
+                if worker.isRunning():
+                    worker.wait(timeout_ms)

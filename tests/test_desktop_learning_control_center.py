@@ -251,6 +251,25 @@ def test_03_candidate_details_dialog(controller: DesktopServiceController) -> No
         dialog.close()
         app.processEvents()
 
+    # Empty metrics & hyperparameters must display UNAVAILABLE instead of fabricated numbers
+    empty_cand = {"candidate_id": "cand_empty", "governance_verdict": "PENDING_APPROVAL"}
+    d_empty = CandidateDetailsDialog(empty_cand, controller)
+    try:
+        from PySide6.QtWidgets import QTableWidget
+        tables = d_empty.findChildren(QTableWidget)
+        assert len(tables) >= 2
+        tbl_metrics = next(t for t in tables if t.columnCount() == 3)
+        tbl_hyp = next(t for t in tables if t.columnCount() == 2)
+        metric_vals = [tbl_metrics.item(r, 1).text() for r in range(tbl_metrics.rowCount())]
+        assert all(v == "UNAVAILABLE" for v in metric_vals)
+        assert "59.5%" not in metric_vals
+        assert "1.62" not in metric_vals
+        hyp_val = tbl_hyp.item(0, 1).text()
+        assert "UNAVAILABLE" in hyp_val
+    finally:
+        d_empty.close()
+        app.processEvents()
+
 
 def test_04_twelve_functional_controls(controller: DesktopServiceController) -> None:
     """Verify that all 12 operational and governance controls execute and report authentic results."""

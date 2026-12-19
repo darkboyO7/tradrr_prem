@@ -1,11 +1,11 @@
 {
-  "memory_rss_mb": 935.6,
-  "memory_peak_rss_mb": 7277.89,
-  "startup_time_ms": 5.41,
-  "scanner_latency_ms": 13494.0,
+  "memory_rss_mb": 1020.18,
+  "memory_peak_rss_mb": 1508.24,
+  "startup_time_ms": 4.54,
+  "scanner_latency_ms": 7560.35,
   "scanner_opportunities_found": 40,
-  "prediction_latency_ms": 129.37,
-  "dualmind_critique_latency_ms": 242.38,
-  "ledger_throughput_records_per_sec": 372.5,
-  "ledger_latency_per_record_us": 2684.46
+  "prediction_latency_ms": 146.8,
+  "dualmind_critique_latency_ms": 150.67,
+  "ledger_throughput_records_per_sec": 308.8,
+  "ledger_latency_per_record_us": 3237.88
 }

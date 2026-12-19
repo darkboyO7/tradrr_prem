@@ -308,16 +308,23 @@ class CandidateDetailsDialog(QDialog):
         tbl_metrics.setColumnCount(3)
         tbl_metrics.setHorizontalHeaderLabels(["Evaluation Metric", "Value", "Benchmark / Criteria"])
         tbl_metrics.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        metrics = candidate_data.get("evaluation_metrics", {})
+        metrics = candidate_data.get("evaluation_metrics") or {}
+
+        def _fmt_pct(val: Any) -> str:
+            return f"{float(val)*100:.1f}%" if val is not None else "UNAVAILABLE"
+
+        def _fmt_num(val: Any, suffix: str = "", fmt: str = ".2f") -> str:
+            return f"{float(val):{fmt}}{suffix}" if val is not None else "UNAVAILABLE"
+
         m_rows = [
-            ("Accuracy", f"{float(metrics.get('accuracy', 0.595))*100:.1f}%", ">= 55.0%"),
-            ("Balanced Accuracy", f"{float(metrics.get('balanced_accuracy', 0.570))*100:.1f}%", "Non-inferior to Champion"),
-            ("Sharpe Ratio", f"{float(metrics.get('sharpe', 1.62)):.2f}", ">= 1.20"),
-            ("Maximum Drawdown", f"{float(metrics.get('max_drawdown', 7.2)):.1f}%", "<= 15.0%"),
-            ("Brier Score", f"{float(metrics.get('brier_score', 0.19)):.4f}", "<= 0.25 (Probability Calibration)"),
-            ("Log Loss", f"{float(metrics.get('log_loss', 0.68)):.4f}", "<= 0.90"),
-            ("Coverage Rate", f"{float(metrics.get('coverage', 98.4)):.1f}%", ">= 80.0%"),
-            ("Abstention Rate", f"{float(metrics.get('abstention_rate', 1.6)):.1f}%", "<= 20.0%"),
+            ("Accuracy", _fmt_pct(metrics.get("accuracy")), ">= 55.0%"),
+            ("Balanced Accuracy", _fmt_pct(metrics.get("balanced_accuracy")), "Non-inferior to Champion"),
+            ("Sharpe Ratio", _fmt_num(metrics.get("sharpe"), fmt=".2f"), ">= 1.20"),
+            ("Maximum Drawdown", _fmt_num(metrics.get("max_drawdown"), suffix="%", fmt=".1f"), "<= 15.0%"),
+            ("Brier Score", _fmt_num(metrics.get("brier_score"), fmt=".4f"), "<= 0.25 (Probability Calibration)"),
+            ("Log Loss", _fmt_num(metrics.get("log_loss"), fmt=".4f"), "<= 0.90"),
+            ("Coverage Rate", _fmt_num(metrics.get("coverage"), suffix="%", fmt=".1f"), ">= 80.0%"),
+            ("Abstention Rate", _fmt_num(metrics.get("abstention_rate"), suffix="%", fmt=".1f"), "<= 20.0%"),
         ]
         tbl_metrics.setRowCount(len(m_rows))
         for r, (m_k, m_v, m_c) in enumerate(m_rows):
@@ -334,18 +341,9 @@ class CandidateDetailsDialog(QDialog):
         tbl_hyp.setColumnCount(2)
         tbl_hyp.setHorizontalHeaderLabels(["Hyperparameter", "Value"])
         tbl_hyp.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        hyp = candidate_data.get("hyperparameters", {})
+        hyp = candidate_data.get("hyperparameters") or {}
         if not hyp:
-            hyp = {
-                "model_type": "LightGBMClassifier",
-                "learning_rate": "0.03",
-                "num_leaves": "31",
-                "max_depth": "6",
-                "n_estimators": "200",
-                "feature_fraction": "0.85",
-                "class_weights": "balanced",
-                "calibration": "isotonic",
-            }
+            hyp = {"Config Status": "UNAVAILABLE (not recorded)"}
         tbl_hyp.setRowCount(len(hyp))
         for r, (hk, hv) in enumerate(hyp.items()):
             tbl_hyp.setItem(r, 0, QTableWidgetItem(str(hk)))
@@ -374,7 +372,7 @@ class CandidateDetailsDialog(QDialog):
         g_grid.addWidget(lbl_rej, 3, 1)
 
         g_grid.addWidget(QLabel("Dataset Fingerprint:"), 4, 0)
-        g_grid.addWidget(QLabel(str(candidate_data.get("dataset_fingerprint") or "dataset_manifest_v1.0")), 4, 1)
+        g_grid.addWidget(QLabel(str(candidate_data.get("dataset_fingerprint") or "UNAVAILABLE")), 4, 1)
 
         g_lay.addLayout(g_grid)
         g_lay.addStretch()
@@ -562,6 +560,7 @@ class ScannerWorker(QThread):
                 search_query=self.search_q,
                 sort_by=self.sort_by,
                 limit=45,
+                cancel_check=lambda: self._cancelled,
             )
             if self._cancelled:
                 return
@@ -636,6 +635,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         self._eval_worker: EvaluationWorker | None = None
         self._scanner_worker: ScannerWorker | None = None
         self._dm_worker: DualMindCritiqueWorker | None = None
+        self._retired_workers: list[Any] = []
         self._force_quit: bool = False
         self._sidebar_collapsed: bool = False
         self._user_pinned_sidebar: bool = False
@@ -909,9 +909,9 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         b_lay.setContentsMargins(6, 6, 6, 6)
         b_lay.setSpacing(3)
 
-        self.lbl_sidebar_status = QLabel("● SYSTEM ONLINE")
+        self.lbl_sidebar_status = QLabel("● PAPER SANDBOX")
         self.lbl_sidebar_status.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        self.lbl_sidebar_status.setStyleSheet("color: #22C55E; border: none;")
+        self.lbl_sidebar_status.setStyleSheet("color: #D6A84B; border: none;")
         b_lay.addWidget(self.lbl_sidebar_status)
 
         self.lbl_sidebar_mode = QLabel("MODE: SIMULATED ONLY")
@@ -1761,6 +1761,9 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         self.btn_dm_request.setEnabled(False)
         self.btn_dm_request.setText("🧠 Critiquing...")
 
+        if self._force_quit:
+            return
+        self._retire_worker(self._dm_worker)
         self._dm_worker = DualMindCritiqueWorker(self.controller, sym, tf, hz, parent=self)
         self._dm_worker.critique_ready.connect(self._on_dualmind_critique_ready)
         self._dm_worker.start()
@@ -3555,9 +3558,9 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         qx_layout.setSpacing(8)
 
         banner = QLabel(
-            "QUOTEX LIVE ANALYSIS & PREDICTION ENGINE — Platform Instrument vs. Underlying Market Asset\n"
-            "• Instruments backed by authorized underlying feeds (Interbank FX & Spot Crypto) generate real live predictions, levels, and confidence.\n"
-            "• Proprietary synthetic OTC equities without authorized public feeds explicitly report 'QUOTEX DATA UNAVAILABLE' (never fake prices)."
+            "QUOTEX IMPORTED-DATA & EXECUTION QUARANTINE MONITOR — Platform Instrument vs. Underlying Asset\n"
+            "• Direct Quotex Live API is UNAVAILABLE; predictions run exclusively on imported Quotex CSV/JSON files (external proxy substitution prohibited).\n"
+            "• Unimported instruments and proprietary OTC symbols report 'QUOTEX DATA UNAVAILABLE'; execution remains permanently QUARANTINED."
         )
         banner.setStyleSheet(
             "background-color: #141414; border: 1px solid #2B2B2B; border-radius: 6px; padding: 8px; color: #F5F5F5; font-size: 11px;"
@@ -3580,7 +3583,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
 
         filter_bar.addWidget(QLabel("Horizon:"))
         self.quotex_horizon_combo = QComboBox()
-        self.quotex_horizon_combo.addItems(["5m", "15m", "1h", "4h", "1d"])
+        self.quotex_horizon_combo.addItems(["1m", "5m", "15m", "30m", "1h", "4h", "1d"])
         self.quotex_horizon_combo.setCurrentText(self.active_horizon)
         self.quotex_horizon_combo.currentTextChanged.connect(lambda _: self._populate_quotex_table())
         filter_bar.addWidget(self.quotex_horizon_combo)
@@ -3669,25 +3672,27 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         try:
             data = self.controller.get_system_monitoring_telemetry()
             provs = data.get("providers", {})
-            p_nse = provs.get("NSE", {}).get("status", "OPEN")
-            p_bse = provs.get("BSE", {}).get("status", "OPEN")
+            p_nse = provs.get("NSE", {}).get("status", "UNAVAILABLE")
+            p_bse = provs.get("BSE", {}).get("status", "UNAVAILABLE")
             p_qx = provs.get("QUOTEX", {}).get("status", "QUARANTINED")
             self.lbl_mon_providers.setText(f"NSE: {p_nse} • BSE: {p_bse} • QX: {p_qx}")
 
             apis = data.get("api_websocket", {})
-            self.lbl_mon_apis.setText(f"REST: {apis.get('rest_status', 'OK')} • WS: {apis.get('websocket_stream', 'OK')} • Bridge: {apis.get('bridge_status', 'ONLINE')}")
+            self.lbl_mon_apis.setText(f"REST: {apis.get('rest_status', 'STANDBY')} • WS: {apis.get('websocket_stream', 'STANDBY')} • Bridge: {apis.get('bridge_status', 'STANDBY')}")
 
             db = data.get("database_pool", {})
-            self.lbl_mon_db.setText(f"SQLite {db.get('mode', 'WAL')} • Pool {db.get('pool_available', 10)}/{db.get('pool_size', 10)}")
+            self.lbl_mon_db.setText(f"SQLite {db.get('mode', 'UNKNOWN')} • Pool {db.get('pool_available', 0)}/{db.get('pool_size', 0)}")
 
             led = data.get("ledger_integrity", {})
-            self.lbl_mon_ledgers.setText(f"{led.get('total_ledger_files', 3)} Files • Integrity: {led.get('integrity_status', 'VALID')}")
+            self.lbl_mon_ledgers.setText(f"{led.get('total_ledger_files', 0)} Files • Integrity: {led.get('integrity_status', 'UNAVAILABLE')}")
 
             hst = data.get("host_resources", {})
-            self.lbl_mon_host.setText(f"CPU: {hst.get('cpu_percent', 0.0):.1f}% • RAM: {hst.get('memory_percent', 0.0):.1f}% • {hst.get('thread_count', 12)} Th")
+            cpu_val = hst.get("cpu_percent")
+            cpu_str = f"{float(cpu_val):.1f}%" if cpu_val is not None else "N/A"
+            self.lbl_mon_host.setText(f"CPU: {cpu_str} • RAM: {hst.get('memory_percent', 0.0):.1f}% • {hst.get('thread_count', 0)} Th")
 
             rec = data.get("recovery_breakers", {})
-            self.lbl_mon_recovery.setText(f"Snap: {rec.get('snapshot_status', 'FRESH')} • Breaker: {rec.get('circuit_breaker', 'NORMAL')}")
+            self.lbl_mon_recovery.setText(f"Snap: {rec.get('snapshot_status', 'UNKNOWN')} • Breaker: {rec.get('circuit_breaker', 'UNKNOWN')}")
         except Exception:
             pass
 
@@ -4050,44 +4055,61 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         if self._auto_start_workers:
             self.trigger_instrument_evaluation(self.active_symbol)
 
-    def _tray_exit_app(self) -> None:
+    def _retire_worker(self, worker: Any) -> None:
+        """Retain reference to a cancelled in-flight QThread until it exits cleanly."""
+        self._retired_workers = [w for w in self._retired_workers if w is not None and w.isRunning()]
+        if worker is not None:
+            if hasattr(worker, "cancel"):
+                try:
+                    worker.cancel()
+                except Exception:
+                    pass
+            if worker.isRunning():
+                self._retired_workers.append(worker)
+
+    @staticmethod
+    def _stop_and_wait_worker(worker: Any, timeout_ms: int = 10000) -> None:
+        if worker is None:
+            return
+        if hasattr(worker, "cancel"):
+            try:
+                worker.cancel()
+            except Exception:
+                pass
+        if worker.isRunning():
+            worker.wait(timeout_ms)
+
+    def _shutdown_workers_and_timers(self) -> None:
+        """Deterministically stop all desktop timers, background services, and active QThreads."""
         self._force_quit = True
         self.live_timer.stop()
         if hasattr(self, "scanner_timer") and self.scanner_timer:
             self.scanner_timer.stop()
         if hasattr(self, "clock_timer") and self.clock_timer:
             self.clock_timer.stop()
+        if hasattr(self, "_eval_timeout_timer") and self._eval_timeout_timer:
+            self._eval_timeout_timer.stop()
         self.controller.stop_background_services()
-        if self._eval_worker is not None and self._eval_worker.isRunning():
-            self._eval_worker.cancel()
-            self._eval_worker.wait(2000)
-        if self._scanner_worker is not None and self._scanner_worker.isRunning():
-            self._scanner_worker.cancel()
-            self._scanner_worker.wait(2000)
-        if hasattr(self, "_dm_worker") and self._dm_worker is not None and self._dm_worker.isRunning():
-            self._dm_worker.cancel()
-            self._dm_worker.wait(2000)
-        self.tray_icon.hide()
+        self._stop_and_wait_worker(self._eval_worker, timeout_ms=10000)
+        self._stop_and_wait_worker(self._scanner_worker, timeout_ms=10000)
+        self._stop_and_wait_worker(self._dm_worker, timeout_ms=10000)
+        for rw in list(getattr(self, "_retired_workers", [])):
+            self._stop_and_wait_worker(rw, timeout_ms=10000)
+        self._retired_workers = [w for w in self._retired_workers if w is not None and w.isRunning()]
+        if hasattr(self, "forex_tab") and hasattr(self.forex_tab, "shutdown_worker"):
+            self.forex_tab.shutdown_worker(timeout_ms=10000)
+        if hasattr(self, "quotex_workspace_tab") and hasattr(self.quotex_workspace_tab, "shutdown_workers"):
+            self.quotex_workspace_tab.shutdown_workers(timeout_ms=2500)
+
+    def _tray_exit_app(self) -> None:
+        self._shutdown_workers_and_timers()
+        if hasattr(self, "tray_icon") and self.tray_icon:
+            self.tray_icon.hide()
         QApplication.quit()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         """Cleanly shutdown application and background workers on window close."""
-        self._force_quit = True
-        self.live_timer.stop()
-        if hasattr(self, "scanner_timer") and self.scanner_timer:
-            self.scanner_timer.stop()
-        if hasattr(self, "clock_timer") and self.clock_timer:
-            self.clock_timer.stop()
-        self.controller.stop_background_services()
-        if self._eval_worker is not None and self._eval_worker.isRunning():
-            self._eval_worker.cancel()
-            self._eval_worker.wait(2000)
-        if self._scanner_worker is not None and self._scanner_worker.isRunning():
-            self._scanner_worker.cancel()
-            self._scanner_worker.wait(2000)
-        if hasattr(self, "_dm_worker") and self._dm_worker is not None and self._dm_worker.isRunning():
-            self._dm_worker.cancel()
-            self._dm_worker.wait(2000)
+        self._shutdown_workers_and_timers()
         if hasattr(self, "tray_icon") and self.tray_icon:
             self.tray_icon.hide()
         event.accept()
@@ -4194,12 +4216,14 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             self._retry_counts[symbol_or_query] = 0
 
         # 2. Coalesce repeated periodic ticks: do not cancel or restart an in-flight worker for same symbol
+        if self._force_quit:
+            return
         if self._eval_worker is not None and self._eval_worker.isRunning():
             if is_periodic_tick and getattr(self._eval_worker, "symbol", "") == symbol_or_query:
                 # Active worker already evaluating this symbol: let it finish
                 return
             if getattr(self._eval_worker, "symbol", "") != symbol_or_query or force_refresh:
-                self._eval_worker.cancel()
+                self._retire_worker(self._eval_worker)
             else:
                 return
 
@@ -4257,6 +4281,8 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         self._eval_timeout_timer.start(20000)
 
         # 6. Spawn and start background EvaluationWorker
+        if self._force_quit:
+            return
         self._eval_worker = EvaluationWorker(
             controller=self.controller,
             symbol=symbol_or_query,
@@ -4924,11 +4950,14 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             self.lbl_opps_rejections.setText("Exclusions / Rejections: None recorded in current scan batch")
 
     def trigger_scanner_refresh(self) -> None:
+        if self._force_quit:
+            return
         if self._scanner_worker is not None and self._scanner_worker.isRunning():
             return
         self.scanner_status_lbl.setText("Scanning active universe across exchanges...")
         if hasattr(self, "lbl_opps_status"):
             self.lbl_opps_status.setText("Status: SCANNING...")
+        self._retire_worker(self._scanner_worker)
         self._scanner_worker = ScannerWorker(
             controller=self.controller,
             market=self.scanner_market_combo.currentText(),
@@ -5252,12 +5281,13 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         )
         self.quotex_table.setRowCount(len(rows))
 
-        live_cnt = sum(1 for r in rows if "UNAVAILABLE" not in str(r.get("live_status", "")))
-        unavail_cnt = len(rows) - live_cnt
+        imported_cnt = sum(1 for r in rows if r.get("has_imported_data"))
+        genuine_cnt = sum(1 for r in rows if r.get("is_genuine_market_data"))
+        unavail_cnt = len(rows) - imported_cnt
         if hasattr(self, "quotex_status_lbl"):
             self.quotex_status_lbl.setText(
-                f"Showing {len(rows)} Quotex instruments ({live_cnt} active with live underlying feeds, {unavail_cnt} unsupported proprietary OTC). "
-                "Double-click any row to view its live chart, full forecast, and plain-English reasons."
+                f"Showing {len(rows)} Quotex instruments ({genuine_cnt} verified genuine import, {imported_cnt - genuine_cnt} test/unverified import, {unavail_cnt} QUOTEX DATA UNAVAILABLE). "
+                "Double-click any row to open the Quotex Workspace."
             )
 
         for r_idx, row in enumerate(rows):
@@ -5508,6 +5538,8 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
     # DIAGNOSTICS & SELF-DEVELOPMENT METHODS (Sections 10, 11, 12, 13, 18, 19)
     # =========================================================================
     def _on_tab_changed(self, index: int) -> None:
+        if self._force_quit:
+            return
         nav_idx = self._tab_map_to_nav.get(index, 0) if hasattr(self, "_tab_map_to_nav") else 0
         self._update_nav_selection(nav_idx)
         if index == 0:
@@ -6927,6 +6959,84 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
 
         self.learning_subtabs.addTab(tab_pt, " 6. Paper Trading & Feedback ")
 
+        # Subtab 6: 90% AUTONOMOUS ACCURACY EVOLUTION LOOP
+        tab_evo = QWidget()
+        evo_lay = QVBoxLayout(tab_evo)
+        evo_lay.setContentsMargins(6, 6, 6, 6)
+        evo_lay.setSpacing(6)
+
+        evo_top = QGroupBox("Autonomous 90% Accuracy Evolution Engine (Isolated Research)")
+        evo_grid = QGridLayout(evo_top)
+        evo_grid.setVerticalSpacing(4)
+        evo_grid.setHorizontalSpacing(14)
+
+        evo_grid.addWidget(QLabel("Evolution Status:"), 0, 0)
+        self.lbl_evo_status = QLabel("IDLE")
+        self.lbl_evo_status.setStyleSheet("color: #3987FF; font-weight: bold;")
+        evo_grid.addWidget(self.lbl_evo_status, 0, 1)
+
+        evo_grid.addWidget(QLabel("Best OOS Accuracy:"), 0, 2)
+        self.lbl_evo_best_acc = QLabel("0.00% (Target: 90.0%)")
+        self.lbl_evo_best_acc.setStyleSheet("color: #D6A84B; font-weight: bold;")
+        evo_grid.addWidget(self.lbl_evo_best_acc, 0, 3)
+
+        evo_grid.addWidget(QLabel("Completed Cycles:"), 1, 0)
+        self.lbl_evo_cycles = QLabel("0 / 6")
+        evo_grid.addWidget(self.lbl_evo_cycles, 1, 1)
+
+        evo_grid.addWidget(QLabel("Best Hypothesis:"), 1, 2)
+        self.lbl_evo_best_hyp = QLabel("NONE")
+        evo_grid.addWidget(self.lbl_evo_best_hyp, 1, 3)
+
+        evo_grid.addWidget(QLabel("Stopping / Gate Reason:"), 2, 0)
+        self.lbl_evo_reason = QLabel("Awaiting autonomous run")
+        self.lbl_evo_reason.setWordWrap(True)
+        evo_grid.addWidget(self.lbl_evo_reason, 2, 1, 1, 3)
+
+        evo_btns = QHBoxLayout()
+        self.btn_evo_start = QPushButton("Start / Resume Evolution Loop")
+        self.btn_evo_start.setStyleSheet("background-color: #0D2818; color: #22C55E; border: 1px solid #22C55E; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
+        self.btn_evo_start.clicked.connect(self._on_ctrl_start_evolution)
+        evo_btns.addWidget(self.btn_evo_start)
+
+        self.btn_evo_pause = QPushButton("Pause Evolution Loop")
+        self.btn_evo_pause.setStyleSheet("background-color: #261B0B; color: #D6A84B; border: 1px solid #D6A84B; font-weight: bold; padding: 4px 10px; border-radius: 4px;")
+        self.btn_evo_pause.clicked.connect(self._on_ctrl_pause_evolution)
+        evo_btns.addWidget(self.btn_evo_pause)
+        evo_btns.addStretch()
+        evo_grid.addLayout(evo_btns, 3, 0, 1, 4)
+
+        evo_lay.addWidget(evo_top)
+
+        evo_hist_grp = QGroupBox("Evolution Cycle Progress & OOS Holdout Metrics")
+        evo_hist_lay = QVBoxLayout(evo_hist_grp)
+        self.table_evo_cycles = QTableWidget()
+        self.table_evo_cycles.setColumnCount(7)
+        self.table_evo_cycles.setHorizontalHeaderLabels([
+            "Cycle", "Hypothesis ID", "Dir Acc %", "BUY Acc %", "SELL Acc %", "Resolved", "Coverage %"
+        ])
+        self.table_evo_cycles.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table_evo_cycles.setAlternatingRowColors(True)
+        evo_hist_lay.addWidget(self.table_evo_cycles)
+        evo_lay.addWidget(evo_hist_grp)
+
+        mi_grp = QGroupBox("Separated Market x Horizon V4 Intelligence Matrix (OrderFlow + Macro + Structure + News)")
+        mi_lay = QVBoxLayout(mi_grp)
+        self.lbl_mi_summary = QLabel("MI-V2 Status: IDLE")
+        self.lbl_mi_summary.setStyleSheet("color: #3987FF; font-weight: bold;")
+        mi_lay.addWidget(self.lbl_mi_summary)
+        self.table_mi_units = QTableWidget()
+        self.table_mi_units.setColumnCount(8)
+        self.table_mi_units.setHorizontalHeaderLabels([
+            "Unit (Market / TF / Hzn)", "Stage", "Holdout Acc %", "BUY Acc %", "SELL Acc %", "Resolved", "Cov %", "Net Expect (bps)"
+        ])
+        self.table_mi_units.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table_mi_units.setAlternatingRowColors(True)
+        mi_lay.addWidget(self.table_mi_units)
+        evo_lay.addWidget(mi_grp)
+
+        self.learning_subtabs.addTab(tab_evo, " 7. 90% Accuracy Evolution ")
+
         layout.addWidget(self.learning_subtabs)
 
         scroll.setWidget(container)
@@ -7071,6 +7181,22 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             QMessageBox.information(self, "Paper Simulation Paused", msg)
         else:
             QMessageBox.warning(self, "Action Failed", msg)
+        self._refresh_learning_tab()
+
+    def _on_ctrl_start_evolution(self) -> None:
+        success, msg = self.controller.start_accuracy_evolution_loop()
+        if success:
+            QMessageBox.information(self, "Evolution Loop Started", msg)
+        else:
+            QMessageBox.warning(self, "Evolution Loop Notice", msg)
+        self._refresh_learning_tab()
+
+    def _on_ctrl_pause_evolution(self) -> None:
+        success, msg = self.controller.pause_accuracy_evolution_loop()
+        if success:
+            QMessageBox.information(self, "Evolution Loop Paused", msg)
+        else:
+            QMessageBox.warning(self, "Evolution Loop Notice", msg)
         self._refresh_learning_tab()
 
     def _on_toggle_worker(self, worker_name: str, currently_alive: bool) -> None:
@@ -7365,3 +7491,52 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             self.table_pt_outcomes.setItem(r, 6, p_item)
             fees = float(o.get("fees_paid", 0.0)) + float(o.get("slippage_cost", 0.0))
             self.table_pt_outcomes.setItem(r, 7, QTableWidgetItem(f"₹{fees:,.2f}"))
+
+        # 7. Evolution Engine Telemetry
+        evo_info = telemetry.get("evolution", {})
+        evo_stat = str(evo_info.get("status", "IDLE"))
+        self.lbl_evo_status.setText(evo_stat)
+        if evo_info.get("target_achieved"):
+            self.lbl_evo_status.setStyleSheet("color: #22C55E; font-weight: bold;")
+        elif "STOPPED" in evo_stat or "FAILED" in evo_stat:
+            self.lbl_evo_status.setStyleSheet("color: #D6A84B; font-weight: bold;")
+        else:
+            self.lbl_evo_status.setStyleSheet("color: #3987FF; font-weight: bold;")
+        best_acc = float(evo_info.get("best_accuracy_pct", 0.0) or 0.0)
+        self.lbl_evo_best_acc.setText(f"{best_acc:.2f}% (Target: 90.0%)")
+        c_done = evo_info.get("cycles_completed", [])
+        self.lbl_evo_cycles.setText(f"{len(c_done)} / {evo_info.get('total_planned_cycles', 6)}")
+        self.lbl_evo_best_hyp.setText(str(evo_info.get("best_hypothesis_id", "NONE")))
+        self.lbl_evo_reason.setText(str(evo_info.get("stop_reason") or evo_info.get("last_error") or "Awaiting autonomous cycle"))
+
+        self.table_evo_cycles.setRowCount(len(c_done))
+        for r, cyc in enumerate(c_done):
+            self.table_evo_cycles.setItem(r, 0, QTableWidgetItem(str(cyc.get("cycle_number", r + 1))))
+            self.table_evo_cycles.setItem(r, 1, QTableWidgetItem(str(cyc.get("hypothesis_id", ""))))
+            self.table_evo_cycles.setItem(r, 2, QTableWidgetItem(f"{float(cyc.get('accuracy_pct', 0.0)):.2f}%"))
+            self.table_evo_cycles.setItem(r, 3, QTableWidgetItem(f"{float(cyc.get('buy_accuracy_pct', 0.0)):.2f}%"))
+            self.table_evo_cycles.setItem(r, 4, QTableWidgetItem(f"{float(cyc.get('sell_accuracy_pct', 0.0)):.2f}%"))
+            self.table_evo_cycles.setItem(r, 5, QTableWidgetItem(str(cyc.get("resolved_directional_count", 0))))
+            self.table_evo_cycles.setItem(r, 6, QTableWidgetItem(f"{float(cyc.get('coverage_pct', 0.0)):.2f}%"))
+
+        # Separated Market x Horizon V4 Intelligence Matrix
+        mi_info = evo_info.get("mi_v2", {})
+        mi_stat = str(mi_info.get("status", "IDLE"))
+        best_q = mi_info.get("best_qualified_unit") or {}
+        bq_txt = (
+            f"Best >=1k Resolved Unit: {best_q.get('unit_id')} (Stage {best_q.get('stage')}) = {float(best_q.get('holdout_accuracy_pct', 0.0)):.2f}%"
+            if best_q
+            else "Awaiting Stage 1-2 separated units"
+        )
+        self.lbl_mi_summary.setText(f"MI-V2 Status: {mi_stat} | {bq_txt}")
+        all_mi_rows = list(mi_info.get("stage2_units", [])) or list(mi_info.get("stage1_units", []))
+        self.table_mi_units.setRowCount(len(all_mi_rows))
+        for r, u in enumerate(all_mi_rows):
+            self.table_mi_units.setItem(r, 0, QTableWidgetItem(f"{u.get('market')}/{u.get('bar_timeframe')}->{u.get('forecast_horizon_label')}"))
+            self.table_mi_units.setItem(r, 1, QTableWidgetItem(f"S{u.get('stage', 1)}"))
+            self.table_mi_units.setItem(r, 2, QTableWidgetItem(f"{float(u.get('holdout_accuracy_pct', 0.0)):.2f}%"))
+            self.table_mi_units.setItem(r, 3, QTableWidgetItem(f"{float(u.get('buy_accuracy_pct', 0.0)):.2f}%"))
+            self.table_mi_units.setItem(r, 4, QTableWidgetItem(f"{float(u.get('sell_accuracy_pct', 0.0)):.2f}%"))
+            self.table_mi_units.setItem(r, 5, QTableWidgetItem(str(u.get("resolved_directional", 0))))
+            self.table_mi_units.setItem(r, 6, QTableWidgetItem(f"{float(u.get('coverage_pct', 0.0)):.2f}%"))
+            self.table_mi_units.setItem(r, 7, QTableWidgetItem(f"{float(u.get('net_expectancy_bps', 0.0)):+.2f}"))

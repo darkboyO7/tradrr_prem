@@ -50,7 +50,7 @@ class QuotexCandle(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     symbol: str = Field(..., description="Canonical Quotex symbol, e.g. 'QUOTEX:EURUSD'")
-    timeframe: str = Field(default="5m", description="Bar interval: '1m', '5m', '15m', '1h', '1d'")
+    timeframe: str = Field(default="5m", description="Bar interval: '1m', '5m', '15m', '30m', '1h', '1d'")
     timestamp_utc: datetime = Field(..., description="UTC start timestamp of the candle")
     open: float = Field(..., gt=0.0, description="Open price")
     high: float = Field(..., gt=0.0, description="High price")
@@ -110,7 +110,7 @@ class QuotexSymbolMapping(BaseModel):
     asset_type: QuotexAssetType
     underlying_instrument: str | None
     market_data_source: str
-    supported_horizons: list[str] = Field(default_factory=lambda: ["1m", "5m", "15m", "1h", "1d"])
+    supported_horizons: list[str] = Field(default_factory=lambda: ["1m", "5m", "15m", "30m", "1h", "1d"])
     status: QuotexSymbolStatus = QuotexSymbolStatus.DISCOVERED
     mapping_confidence: float = 1.0
     is_otc: bool = False

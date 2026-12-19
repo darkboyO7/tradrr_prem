@@ -1,0 +1,98 @@
+# JARVIS Neural Intelligence — Phase NI-01 Executive Audit
+
+**Directive ID:** `JARVIS-NEURAL-INTELLIGENCE-NI01`  
+**Audit Mode:** Strict Read-Only Forensic Architecture Audit  
+**Primary Repository:** [`D:/ant`](file:///d:/ant)  
+**Secondary Advisory Repository:** [`D:/DualMind`](file:///d:/DualMind)  
+**Report Series:** 1 of 8 (`NI01_EXECUTIVE_AUDIT.md`)
+
+---
+
+## 1. Executive Summary
+
+This report summarizes a strict read-only forensic audit of the **JARVIS Quantitative Trading Intelligence Platform** (`D:\ant`) and its loopback advisory bridge to **DualMind** (`D:\DualMind`). The mission of Phase NI-01 is to assess whether JARVIS can safely introduce a governed Neural Network Intelligence subsystem to complement its existing statistical, heuristic, and gradient-boosted tree (`LightGBM`) components without modifying production files, weakening risk gates, promoting unverified models, or compromising execution isolation.
+
+**Principal Finding — `VERIFIED`:**  
+JARVIS possesses a strong deterministic **pre-trade risk and execution boundary** ([`risk/engine.py`](file:///d:/ant/risk/engine.py), [`core/tokens.py`](file:///d:/ant/core/tokens.py), [`paper_trading/engine.py`](file:///d:/ant/paper_trading/engine.py), [`forex/paper/execution.py`](file:///d:/ant/forex/paper/execution.py)) and a cleanly isolated read-only **DualMind HTTP GET bridge** ([`bridge/router.py`](file:///d:/ant/bridge/router.py), [`signals/critique_evaluator.py`](file:///d:/ant/signals/critique_evaluator.py)). However, JARVIS is **NOT** ready for immediate neural network training on its existing ML datasets or live inference contracts.
+
+Specifically:
+1. **No Deep Learning Runtime Is Present (`NOT PRESENT`):** Neither `torch` (PyTorch), `tensorflow`, `keras`, `jax`, nor `onnxruntime` is installed in `D:\ant\.venv` (`Python 3.14.7`), although system hardware includes an **AMD Ryzen 5 5600H** (12 logical CPUs), **15.34 GB RAM** (5.91 GB free at sample time), and an **NVIDIA GeForce RTX 3050 Laptop GPU** (`4096 MiB` VRAM, CUDA `13.3` driver).
+2. **Existing Production ML Is Currently Failing Closed (`VERIFIED`):** Across all `49` `metadata.json` artifacts in `models_store/`, **`0` have `"is_production_ready": true`**, and [`models_store/lgbm_champion_v1.0/v1.0.0/`](file:///d:/ant/models_store) is empty. Consequently, [`ContinuousLearningController.get_active_champion_model()`](file:///d:/ant/learning/controller.py#L498-L501) returns `None`, and live inference in [`run_live_intelligence_pipeline`](file:///d:/ant/signals/fusion.py#L1320-L1337) fails closed (`ml_pred = None`) to rule-based technical/pattern/regime heuristics.
+3. **Existing Datasets & Split Pipelines Contain Critical Leakage, Mixing, and Scale Defects (`VERIFIED`):** Historical built dataset manifests in [`data/learning/datasets/`](file:///d:/ant/data/learning/datasets) contain **9 JSON manifests and 0 `.parquet` data files**, spanning only `~26` days (`2026-10-07` to `2026-11-02`, up to `8,581` usable samples in `manifest_491A664D4E28.json`), with mixed markets (`NSE`, `BSE`, `FOREX`, `CRYPTO`, `QUOTEX`), nominal unscaled price levels (`close`, `ema_9/20/50`, `atr_14`), mixed prediction horizons (`300s–86400s`), `enforce_market_isolation=False` in active trainers/controllers, `.bfill()` warmup lookahead across feature modules, and missing Val-to-Holdout horizon purging.
+4. **Feature, Label, and Registry Contracts Are Fragmented (`VERIFIED`):** Five incompatible feature schemas/definitions coexist (`FeaturePipeline` with `116` cols and `macd_line` instead of `macd`; `ALL_CANONICAL_FEATURES` with `51` cols; `FEATURE_SCHEMA_V1` with `22` cols; default `LightGBMPredictor` with `10` cols; `ForexFeatureExtractor` with `17` cols; and `MarketScannerService` with an approximate 10-feature subset), alongside inverted class index maps (`[SELL, NEUTRAL, BUY]` vs `[BUY, SELL, HOLD]`) and missing train-only feature normalization/scaling.
+
+**Phase NI-01 Verdict:** **`READY AFTER DATA GOVERNANCE REMEDIATION`** — Neural experimentation (`Phase NI-04+`) should begin **only after** Phase NI-02 remediates dataset isolation, closed-bar lineage, split/purge/embargo correctness, feature/class contract alignment, and train-only scaling, followed by an isolated Python `3.11`/`3.12` experimentation runtime (`Phase NI-03`).
+
+---
+
+## 2. Audit Scope & Verification Method
+
+All conclusions in this Phase NI-01 dossier follow strict verification classification labels:
+
+| Status Label | Definition Applied Across Reports |
+| :--- | :--- |
+| **`VERIFIED`** | Directly observed in source files, runtime configs, JSON manifests, hardware/venv probes, or bounded metadata inspection after explicit file/line verification. |
+| **`PARTIALLY VERIFIED`** | Component structure and contracts exist and were inspected, but runtime behavior under live load or full historical candle depth could not be executed in strict read-only mode. |
+| **`NOT VERIFIED`** | Behavior not empirically exercised (e.g., neural training convergence or multi-day prospective neural shadow performance). |
+| **`NOT PRESENT`** | Framework, module, calibration pipeline, or data artifact confirmed absent from `D:\ant` / `D:\DualMind` / `.venv`. |
+| **`NOT APPLICABLE`** | Excluded by NI-01 directive or permanent safety boundary (e.g., Quotex order execution, `D:\jweb`, live broker trading). |
+
+### Verification Status Summary Across Directive Domains
+
+| Directive Section | Domain | Verification Status | Summary Proof |
+| :--- | :--- | :---: | :--- |
+| **3.A** | Market Data & Quotex Quarantine | **`VERIFIED`** | [`data/market_state.py`](file:///d:/ant/data/market_state.py#L695-L815), [`data/ingestion/nse.py`](file:///d:/ant/data/ingestion/nse.py#L545-L639), [`data/ingestion/forex.py`](file:///d:/ant/data/ingestion/forex.py#L33-L100), [`market_data/providers/quotex/provider.py`](file:///d:/ant/market_data/providers/quotex/provider.py#L41-L90) |
+| **3.B** | Feature Engineering & Normalization | **`VERIFIED`** | [`features/pipeline.py`](file:///d:/ant/features/pipeline.py#L30-L166), [`features/incremental.py`](file:///d:/ant/features/incremental.py#L15-L200), [`learning/dataset.py`](file:///d:/ant/learning/dataset.py#L50-L161) — no scaler present (`NOT PRESENT`) |
+| **3.C** | Existing ML, Calibration & Registry | **`VERIFIED`** | [`models/base.py`](file:///d:/ant/models/base.py), [`models/ml_classifier.py`](file:///d:/ant/models/ml_classifier.py), [`models/ensemble.py`](file:///d:/ant/models/ensemble.py), [`models/registry.py`](file:///d:/ant/models/registry.py) |
+| **3.D** | End-to-End Prediction -> Paper Trace | **`VERIFIED`** | [`signals/fusion.py`](file:///d:/ant/signals/fusion.py#L707-L1540) -> [`risk/engine.py`](file:///d:/ant/risk/engine.py#L220-L689) -> [`paper_trading/engine.py`](file:///d:/ant/paper_trading/engine.py#L1751-L1850) / [`forex/paper/execution.py`](file:///d:/ant/forex/paper/execution.py#L236-L414) |
+| **3.E** | Market-Regime Intelligence | **`VERIFIED`** | [`analysis/regime.py`](file:///d:/ant/analysis/regime.py#L59-L200) & [`analysis/quantitative_engine.py`](file:///d:/ant/analysis/quantitative_engine.py#L45-L343) |
+| **3.F** | Continuous Learning & Governance | **`VERIFIED`** | [`learning/controller.py`](file:///d:/ant/learning/controller.py), [`learning/orchestrator.py`](file:///d:/ant/learning/orchestrator.py), [`learning/trainer.py`](file:///d:/ant/learning/trainer.py), [`learning/model_registry_governance.py`](file:///d:/ant/learning/model_registry_governance.py) |
+| **3.G** | DualMind Advisory Bridge | **`VERIFIED`** | [`bridge/router.py`](file:///d:/ant/bridge/router.py), [`bridge/schemas.py`](file:///d:/ant/bridge/schemas.py), [`signals/critique_evaluator.py`](file:///d:/ant/signals/critique_evaluator.py), [`D:/DualMind/intelligence/critique_engine.py`](file:///d:/DualMind/intelligence/critique_engine.py) |
+| **4** | Neural Architecture Compatibility | **`VERIFIED`** | Evaluated MLP, LSTM, GRU, Transformer, TCN, Autoencoders against measured data & hardware constraints |
+| **5** | Data & Financial ML Governance (20 pts) | **`VERIFIED`** | Audited all 20 leakage/provenance dimensions; identified critical blockers |
+| **6–10** | Benchmarking, Ensembles, UQ, Registry, Shadow | **`VERIFIED`** | Designed target contracts without source modification |
+| **11** | Hardware & Dependency Environment | **`VERIFIED`** | Measured CPU, RAM, GPU (`RTX 3050` 4 GiB), Python `3.14.7`, `.venv` packages |
+| **12–15** | Boundaries, Test Plan, 11-Phase Roadmap | **`VERIFIED`** | Preserves `RiskEngine`, `core/tokens.py`, Quotex quarantine, and DualMind advisory-only guarantees |
+
+---
+
+## 3. Environment & Asset Baseline (`VERIFIED`)
+
+| Category | Observed Measurement / Inventory | Architectural Implication |
+| :--- | :--- | :--- |
+| **CPU** | `AMD Ryzen 5 5600H with Radeon Graphics`, ~`3294 MHz`, `12` logical processors | Adequate for compact tabular/1D conv CPU inference and scikit-learn/LightGBM baselines. |
+| **System Memory** | `15.34 GB` physical RAM (`5.91 GB` available at sample time; `61%` load) | Prohibits loading the full `2.20 GB` `pending_predictions.jsonl` or heavy Transformer batches into memory alongside desktop UI/IDE processes. |
+| **GPU / CUDA** | `NVIDIA GeForce RTX 3050 Laptop GPU`, `4,294,967,296` bytes (`4096 MiB` VRAM), Driver `610.91`, `CUDA UMD 13.3` via `C:\Windows\System32\nvidia-smi.exe` (`0` GPU compute processes active; `AMD Radeon(TM) Graphics` `512 MiB` iGPU present) | Useful for isolated Phase NI-04/NI-05 training of compact neural nets (`< 2 GB` footprint), while production inference should remain CPU-first (`<= 4 GiB` VRAM prevents large sequence Transformers anyway). |
+| **Python & `.venv`** | `Python 3.14.7` (`MSC v.1944 64 bit (AMD64)`); `numpy==2.5.3`, `pandas==3.0.6`, `scipy==1.18.1`, `scikit-learn==1.9.1`, `lightgbm==4.7.0`, `xgboost==3.4.1`, `pyarrow==25.0.1`, `joblib==1.6.0`, `pydantic==2.13.5`, `pydantic-settings==2.15.0`, `fastapi==0.142.2`, `pyside6==6.12.0`, `aiosqlite==0.22.1` | `torch`, `tensorflow`, `keras`, `jax`, `onnxruntime`, `mlflow` (listed in `pyproject.toml:52`), `optuna`, `shap`, `statsmodels`, `numba`, `catboost` are **`NOT PRESENT`**. Python `3.14.7` lacks broad PyTorch/ONNX wheel compatibility, requiring a separate `Python 3.11/3.12` experimentation venv in NI-03. |
+| **Model Store (`models_store/`)** | `48` subdirectories (`101` files total); `49` `metadata.json` files (`0` have `is_production_ready: true`); `lgbm_champion_v1.0/v1.0.0/` is empty; active controller pointer `lgbm_candidate_v20261020_044046` has `is_production_ready: false`; latest candidate `lgbm_multiclass_candidate/v20261022_012518` reported `42.23%` 3-class OOS accuracy (`walk_forward_metrics.mean_fold_accuracy_pct: 38.44%`), rejected against `0.95` target | Production live ML currently fails closed cleanly (`ml_pred = None`). Baseline OOS edge is weak and latest shadow candidate (`lgbm_candidate_v20261104_170728_b2c93b` in `shadow_candidates.json`) collapsed to `19.91%` holdout accuracy (`ECE = 0.3313`, `Brier = 0.8069`). |
+| **Ledger & Dataset Assets** | `data/ledger/prediction_outcomes.jsonl` (`71,164,286 B`, `14,395` rows -> `11,723` RESOLVED across `NSE: 11,563`, `FOREX: 89`, `CRYPTO: 33`, **`QUOTEX: 32`**, `BSE: 6`); `pending_predictions.jsonl` (`2,200,272,346 B`); `forex_prediction_ledger.jsonl` (`21,622 B`); `critique_records.jsonl` (`0 B`); `data/learning/datasets/` (`9` JSON manifests, `0` Parquet files); `models/candidates/` (`109` `.joblib` files); `data/historical_candles/` (`1` file); `data/research/` (`1` file) | Current built manifests contain `<= 8,859` samples across `~26` days, and the historical prediction ledger is overwhelmingly intraday NSE ticks (`98.6%`) contaminated with `32` Quotex and sparse FX/Crypto rows. |
+
+---
+
+## 4. Top-10 Architectural Blockers Before Neural Deployment
+
+| ID | Severity | Finding Summary | Primary Source Reference |
+| :--- | :---: | :--- | :--- |
+| **NI-DEF-01** | **CRITICAL** | Active learning trainers/controllers disable market isolation (`enforce_market_isolation=False`), mix `NSE`, `BSE`, `FOREX`, `CRYPTO`, and `QUOTEX (32 rows)`, mix `300s–86400s` horizons, and train on unscaled nominal prices (`close`, `ema_*`, `atr_14`). | [`learning/controller.py#L1387`](file:///d:/ant/learning/controller.py#L1387), [`learning/orchestrator.py#L602`](file:///d:/ant/learning/orchestrator.py#L602), [`learning/trainer.py#L797`](file:///d:/ant/learning/trainer.py#L797) |
+| **NI-DEF-02** | **CRITICAL** | Zero train-only feature normalization (`StandardScaler`/`RobustScaler`) exists; `.bfill()` warmup lookahead appears across feature modules, and `_prepare_features(strict=False)` silently zero-fills missing columns. | [`learning/dataset.py#L506-L556`](file:///d:/ant/learning/dataset.py#L506-L556), [`features/price.py#L27-L41`](file:///d:/ant/features/price.py#L27-L41), [`models/ml_classifier.py#L186-L194`](file:///d:/ant/models/ml_classifier.py#L186-L194) |
+| **NI-DEF-03** | **CRITICAL** | Five divergent feature/indicator schemas exist (`FeaturePipeline` `116` cols emitting `macd_line`, `ALL_CANONICAL_FEATURES` `51` cols expecting `macd`, `IncrementalFeatureCalculator` with distinct `volatility_ratio` & `bb_squeeze`, `ForexFeatureExtractor` `17` cols, `MarketScannerService` synthetic `10` cols). | [`features/pipeline.py#L36-L78`](file:///d:/ant/features/pipeline.py#L36-L78), [`features/incremental.py#L82-L121`](file:///d:/ant/features/incremental.py#L82-L121), [`learning/dataset.py#L50-L144`](file:///d:/ant/learning/dataset.py#L50-L144), [`paper_trading/worker.py#L633`](file:///d:/ant/paper_trading/worker.py#L633) |
+| **NI-DEF-04** | **CRITICAL** | Split & purging flaws: `ChronologicalPartitionSplitter` skips train purge if `< 50%` survives and omits Val->Holdout horizon purging; `_enrich_with_walk_forward_candles` breaks timestamp length alignment so purge silently skips; Stage 7/8 `orchestrator.py` evaluates a naive 70/30 unpurged refit instead of the trained candidate. | [`learning/trainer.py#L388-L412`](file:///d:/ant/learning/trainer.py#L388-L412), [`learning/controller.py#L752-L795`](file:///d:/ant/learning/controller.py#L752-L795), [`learning/controller.py#L1580-L1633`](file:///d:/ant/learning/controller.py#L1580-L1633), [`learning/orchestrator.py#L675-L695`](file:///d:/ant/learning/orchestrator.py#L675-L695) |
+| **NI-DEF-05** | **HIGH** | Class-index inversion across evaluation modules: `[0=SELL, 1=NEUTRAL, 2=BUY]` in `LightGBMPredictor`/`DatasetBuilder`/`PaperTradingEvaluator` vs `[0=BUY, 1=SELL, 2=HOLD]` in `ProbabilityCalibrationEvaluator` (`CLASS_NAMES`) and `canonical_outcome_resolver.py`, plus `forecast.py` collapsing 3-class probs via `1 - ml_prob_up`. | [`learning/calibration_evaluator.py#L100`](file:///d:/ant/learning/calibration_evaluator.py#L100), [`learning/canonical_outcome_resolver.py#L325-L332`](file:///d:/ant/learning/canonical_outcome_resolver.py#L325-L332), [`signals/forecast.py#L208-L219`](file:///d:/ant/signals/forecast.py#L208-L219) |
+| **NI-DEF-06** | **HIGH** | Live calibration & misrepresentation: No empirically calibrated probabilities exist in `models/` or `learning/` trainers (`Probabilistic` weights use composite heuristic shares; UI displays fake `"isotonic"` label). Only `PaperTradingWorker` applies post-softmax log temperature (`FROZEN_TEMPERATURE=1.9615`). | [`desktop/main_window.py#L347`](file:///d:/ant/desktop/main_window.py#L347), [`signals/fusion.py#L519-L526`](file:///d:/ant/signals/fusion.py#L519-L526), [`paper_trading/worker.py#L638-L640`](file:///d:/ant/paper_trading/worker.py#L638-L640) |
+| **NI-DEF-07** | **HIGH** | Market data bar truthfulness & tip contamination: `NSEDataProvider` falls back to `1d` (`1440` min) bars stamped as `"5m"`; `MarketStateService.on_candle` strips `is_closed`/`source_provider`; `run_live_intelligence_pipeline` mutates trailing bar `close` with live ticks. | [`data/ingestion/nse.py#L579-L625`](file:///d:/ant/data/ingestion/nse.py#L579-L625), [`data/market_state.py#L774-L815`](file:///d:/ant/data/market_state.py#L774-L815), [`signals/fusion.py#L1052-L1055`](file:///d:/ant/signals/fusion.py#L1052-L1055) |
+| **NI-DEF-08** | **HIGH** | Registry & governance bypasses: `ModelRegistry.load_model` rejects non-4-class types; `EnsemblePredictorModel.load()` drops submodels (`sub_models=[]`); `sha256_hash` vs `model_sha256` field mismatch skips hash verification; `controller.run_cycle_now(force=True)` bypasses human approval; `FinalSignalDecision` strips `prediction_id` before `RiskApprovalToken` signing. | [`models/registry.py#L76-L88`](file:///d:/ant/models/registry.py), [`models/ensemble.py#L251-L272`](file:///d:/ant/models/ensemble.py), [`models/ml_classifier.py#L445`](file:///d:/ant/models/ml_classifier.py), [`learning/controller.py#L1433`](file:///d:/ant/learning/controller.py#L1433), [`risk/engine.py#L660`](file:///d:/ant/risk/engine.py#L660) |
+| **NI-DEF-09** | **MEDIUM** | Insufficient neural sequence corpus (`NOT PRESENT`): Zero multi-year clean OHLCV Parquet datasets on disk (`8,581` rows across `26` days is insufficient for deep sequence models without multi-year bar collection). | [`data/learning/datasets/manifest_491A664D4E28.json`](file:///d:/ant/data/learning/datasets/manifest_491A664D4E28.json) |
+| **NI-DEF-10** | **MEDIUM** | `MarketRegimeDetector` makes `TrendRegime.RANGING` practically unreachable (`close == ema_20` required); `DualMindImpactExperiment.run_comparative_study` emits hardcoded benchmark figures (`56.80%`, `63.20%`, `64.10%`). | [`analysis/regime.py#L75-L89`](file:///d:/ant/analysis/regime.py#L75-L89), [`learning/dualmind_impact_experiment.py#L94-L227`](file:///d:/ant/learning/dualmind_impact_experiment.py) |
+
+---
+
+## 5. Companion Deliverables Index
+
+1. [**Executive Audit (`NI01_EXECUTIVE_AUDIT.md`)**](file:///d:/ant/reports/neural_intelligence/NI01_EXECUTIVE_AUDIT.md) — Current document.
+2. [**Existing ML & Platform Architecture (`NI01_EXISTING_ML_ARCHITECTURE.md`)**](file:///d:/ant/reports/neural_intelligence/NI01_EXISTING_ML_ARCHITECTURE.md) — Section 3A–3G full source inventory, end-to-end call trace, hardware/dependency inventory.
+3. [**Data & Leakage Governance Audit (`NI01_DATA_AND_LEAKAGE_AUDIT.md`)**](file:///d:/ant/reports/neural_intelligence/NI01_DATA_AND_LEAKAGE_AUDIT.md) — Complete 20-point ML data hygiene & leakage audit plus dataset sufficiency assessment.
+4. [**Neural Architecture Comparison (`NI01_NEURAL_ARCHITECTURE_COMPARISON.md`)**](file:///d:/ant/reports/neural_intelligence/NI01_NEURAL_ARCHITECTURE_COMPARISON.md) — Rigorous evaluation of MLP, LSTM, GRU, Transformer, TCN, and Autoencoders.
+5. [**Benchmarking Framework Design (`NI01_BENCHMARKING_DESIGN.md`)**](file:///d:/ant/reports/neural_intelligence/NI01_BENCHMARKING_DESIGN.md) — Standardized, leakage-free experimental comparison protocol across baselines, LightGBM, and neural models.
+6. [**Integration & Governance Architecture (`NI01_INTEGRATION_ARCHITECTURE.md`)**](file:///d:/ant/reports/neural_intelligence/NI01_INTEGRATION_ARCHITECTURE.md) — Neural Ensemble, Uncertainty Contract, Registry & Lifecycle, Shadow Runner, DualMind Advisory Interface, Hard Boundaries, and 16-Category Test Plan.
+7. [**11-Phase Implementation Roadmap (`NI01_IMPLEMENTATION_ROADMAP.md`)**](file:///d:/ant/reports/neural_intelligence/NI01_IMPLEMENTATION_ROADMAP.md) — Scoped engineering phases `NI-01` through `NI-11` with effort estimates, impacted files, acceptance gates, and rollbacks.
+8. [**Final Verdict (`NI01_FINAL_VERDICT.md`)**](file:///d:/ant/reports/neural_intelligence/NI01_FINAL_VERDICT.md) — Formal answers to Questions 1–10 and official `READY AFTER DATA GOVERNANCE REMEDIATION` gate decision.

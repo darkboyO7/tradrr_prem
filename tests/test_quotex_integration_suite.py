@@ -470,3 +470,43 @@ def test_30_json_import_end_to_end():
     assert len(candles) == 2
     assert candles[0].high == 105.0
 
+
+@pytest.mark.asyncio
+async def test_31_all_routers_and_rest_clients_quarantine_quotex():
+    from data.orderbook.consolidated import ConsolidatedOrderBook
+    from execution.binance_rest import BinanceRESTExecutionClient
+    from execution.router import ChildOrderSlice, RoutingPlan, RoutingPolicy, SmartOrderRouter
+    from execution.synthetic_sor import SyntheticSmartOrderRouter
+
+    b_client = BinanceRESTExecutionClient(api_key="", api_secret="", testnet=True)
+    for bad_sym in ("QUOTEX:EURUSD_OTC", "QUOTEX:BTCUSD_QX", "OTC:GBPUSD"):
+        with pytest.raises(PermissionError, match="QUOTEX_EXECUTION_QUARANTINED"):
+            await b_client.place_order(symbol=bad_sym, side="BUY", order_type="MARKET", quantity=1.0, price=1.10)
+
+    sor = SmartOrderRouter(consolidated_book=ConsolidatedOrderBook("QUOTEX:EURUSD_OTC"))
+    with pytest.raises(PermissionError, match="QUOTEX_EXECUTION_QUARANTINED"):
+        sor.plan_order(symbol="QUOTEX:EURUSD_OTC", side="BUY", quantity=1.0)
+    with pytest.raises(PermissionError, match="QUOTEX_EXECUTION_QUARANTINED"):
+        await sor.execute_plan(
+            RoutingPlan(
+                symbol="QUOTEX:EURUSD_OTC",
+                side="BUY",
+                parent_quantity=1.0,
+                policy=RoutingPolicy.BEST_PRICE,
+                slices=[
+                    ChildOrderSlice(
+                        venue="simulated",
+                        symbol="QUOTEX:EURUSD_OTC",
+                        side="BUY",
+                        quantity=1.0,
+                        expected_price=1.08,
+                        expected_fee=0.0,
+                    )
+                ],
+            )
+        )
+
+    syn_sor = SyntheticSmartOrderRouter()
+    with pytest.raises(PermissionError, match="QUOTEX_EXECUTION_QUARANTINED"):
+        syn_sor.plan_liquidity_split(symbol="QUOTEX:BTCUSD_QX", side="BUY", parent_quantity=1.0)
+

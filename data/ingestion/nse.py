@@ -45,6 +45,17 @@ def _get_http_client() -> httpx.Client:
     return _SHARED_HTTP_CLIENT
 
 
+def close_shared_http_client() -> None:
+    """Cleanly close the shared synchronous HTTP client on shutdown."""
+    global _SHARED_HTTP_CLIENT
+    if _SHARED_HTTP_CLIENT is not None and not _SHARED_HTTP_CLIENT.is_closed:
+        try:
+            _SHARED_HTTP_CLIENT.close()
+        except Exception as exc:
+            logger.debug("Error closing shared NSE HTTP client", error=str(exc))
+    _SHARED_HTTP_CLIENT = None
+
+
 _DEFAULT_EQUITY_CACHE_FILE = Path(__file__).resolve().parent.parent / "universe" / "equity_candles_cache.json"
 _EQUITY_CACHE_FILE = _DEFAULT_EQUITY_CACHE_FILE
 

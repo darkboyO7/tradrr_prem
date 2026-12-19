@@ -16,6 +16,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from core.tokens import is_quarantined_symbol
+
 
 class SOROptimizationObjective(str, Enum):
     """Optimization objective for multi-venue order splitting."""
@@ -177,6 +179,9 @@ class SyntheticSmartOrderRouter:
         side_norm = side.upper()
         if side_norm not in ("BUY", "SELL"):
             raise ValueError(f"Invalid side {side}, must be BUY or SELL")
+        quarantined, q_reason = is_quarantined_symbol(symbol)
+        if quarantined:
+            raise PermissionError(f"QUOTEX_EXECUTION_QUARANTINED: {q_reason}")
         if parent_quantity <= 0:
             raise ValueError(f"Parent quantity must be positive, got {parent_quantity}")
 

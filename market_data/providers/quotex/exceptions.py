@@ -71,8 +71,16 @@ class QuotexDataUnavailableError(QuotexIntegrationError):
 
 
 class QuotexInvalidResponseError(QuotexIntegrationError):
-    def __init__(self, message: str = "Malformed or invalid response received from Quotex data source.") -> None:
-        super().__init__(QuotexErrorCode.QUOTEX_INVALID_RESPONSE, message)
+    def __init__(self, message: str = "Malformed or invalid response received from Quotex data source.", details: dict | None = None) -> None:
+        super().__init__(QuotexErrorCode.QUOTEX_INVALID_RESPONSE, message, details=details)
+
+
+class QuotexClarificationRequiredError(QuotexInvalidResponseError):
+    """Raised when instrument, timeframe, or timezone cannot be unambiguously identified."""
+
+    def __init__(self, message: str, clarification: dict | None = None) -> None:
+        self.clarification = dict(clarification or {})
+        super().__init__(f"CLARIFICATION_REQUIRED: {message}", details=self.clarification)
 
 
 class QuotexStaleDataError(QuotexIntegrationError):

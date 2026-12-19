@@ -980,6 +980,24 @@ class AutonomousLearningOrchestrator:
     # HEALTH TELEMETRY
     # =========================================================================
 
+    def get_evolution_telemetry(self) -> dict[str, Any]:
+        """Return persistent 90% accuracy autonomous evolution loop telemetry."""
+        try:
+            from learning.evolution_engine import AutonomousEvolutionEngine
+            return AutonomousEvolutionEngine.get_instance().get_telemetry()
+        except Exception as exc:
+            return {"status": "UNAVAILABLE", "error": str(exc)}
+
+    def start_evolution_loop(self) -> tuple[bool, str]:
+        """Start or resume the background 90% accuracy evolution loop cleanly."""
+        from learning.evolution_engine import AutonomousEvolutionEngine
+        return AutonomousEvolutionEngine.get_instance().start_background_loop()
+
+    def pause_evolution_loop(self) -> tuple[bool, str]:
+        """Pause the background 90% accuracy evolution loop cleanly."""
+        from learning.evolution_engine import AutonomousEvolutionEngine
+        return AutonomousEvolutionEngine.get_instance().pause()
+
     def get_health_telemetry(self) -> dict[str, Any]:
         """Return comprehensive health and status telemetry for dashboards."""
         return {
@@ -993,6 +1011,7 @@ class AutonomousLearningOrchestrator:
             "next_run_timestamp": self.next_run_timestamp,
             "controls": self.controls.to_dict(),
             "last_job_result": self.last_job_result.to_dict() if self.last_job_result else None,
+            "evolution_loop": self.get_evolution_telemetry(),
             "safety_checks": {
                 "live_trading_enabled": getattr(settings, "ENABLE_LIVE_TRADING", False),
                 "auto_promotion_disabled": getattr(settings, "ENABLE_MODEL_AUTO_PROMOTION", False) is False,

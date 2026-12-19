@@ -1,0 +1,2465 @@
+{
+  "captured_at_utc": "2026-12-12T14:27:17.218305+00:00",
+  "git_ant": {
+    "branch": "safe-release-baseline",
+    "head": "d9a8597712ded387e914cf57ad17856d1fbccd1b",
+    "status_count": 126,
+    "status": [
+      " M api/main.py",
+      " M core/config.py",
+      " M data/ingestion/nse.py",
+      " M data/ledger/pending_predictions.jsonl",
+      " M data/ledger/prediction_outcomes.jsonl",
+      " M data/market_state.py",
+      " M data/universe/equity_candles_cache.json",
+      " M data/universe/universe_sync_log.jsonl",
+      " M desktop/forex_tab.py",
+      " M desktop/main_window.py",
+      " M desktop/service_controller.py",
+      " M execution/binance_rest.py",
+      " M execution/router.py",
+      " M execution/synthetic_sor.py",
+      " M forex/services/background_worker.py",
+      " M learning/controller.py",
+      " M learning/dataset.py",
+      " M learning/ledger.py",
+      " M reports/phase10_measured_metrics.json",
+      " M signals/fusion.py",
+      " M signals/prediction_engine.py",
+      " M signals/scanner.py",
+      " M tests/conftest.py",
+      " M tests/test_automated_paper_and_learning.py",
+      " M tests/test_bridge_phase1.py",
+      " M tests/test_desktop_learning_control_center.py",
+      " M tests/test_learning_system.py",
+      " M tests/test_phase11_operational_hardening.py",
+      " M tests/test_phase6_prediction_engine.py",
+      " M tests/test_quotex_integration_suite.py",
+      " M tests/test_stage3_feature_prediction.py",
+      " M tests/test_stage4_decision_risk.py",
+      " M tests/test_stage5_backtest_governance.py",
+      "?? backups/",
+      "?? data/learning/datasets/",
+      "?? data/learning/model_evaluations_ledger.jsonl",
+      "?? data/learning/orchestrator_audit_ledger.jsonl",
+      "?? data/learning/orchestrator_state.json",
+      "?? data/learning/reports/",
+      "?? data/learning/resolved_learning_outcomes.jsonl",
+      "?? data/learning/shadow_candidates.json",
+      "?? data/ledger/critique_records.jsonl",
+      "?? data/ledger/forex_prediction_ledger.jsonl",
+      "?? data/ledger/pending_manifest.json",
+      "?? data/paper_trading/consumed_tokens.jsonl",
+      "?? data/paper_trading/forex_account_state.json",
+      "?? data/paper_trading/forex_paper_ledger.jsonl",
+      "?? data/paper_trading/forex_paper_positions.json",
+      "?? data/paper_trading/paper_order_ledger.jsonl",
+      "?? data/paper_trading/paper_performance_report.json",
+      "?? data/paper_trading/paper_positions.jsonl",
+      "?? data/paper_trading/paper_risk_state.json",
+      "?? data/paper_trading/paper_session_state.json",
+      "?? data/paper_trading/paper_trade_outcomes.jsonl",
+      "?? data/paper_trading/token_replay.db-shm",
+      "?? data/paper_trading/token_replay.db-wal",
+      "?? data/universe/quotex/",
+      "?? models/candidates/",
+      "?? neural_intelligence/",
+      "?? reports/master_completion/",
+      "?? reports/neural_intelligence/",
+      "?? scratch/analyze_routes.py",
+      "?? scratch/asset_verification_p2_final.json",
+      "?? scratch/audit_sql.py",
+      "?? scratch/backup_p2_files.py",
+      "?? scratch/check_baseline_assets.py",
+      "?? scratch/check_diff_remediations.py",
+      "?? scratch/check_dualmind_dbs.py",
+      "?? scratch/check_real_assets.py",
+      "?? scratch/check_tail.py",
+      "?? scratch/complete_routes.json",
+      "?? scratch/compute_phase11b2_diffs.py",
+      "?? scratch/create_stage_b_backups.py",
+      "?? scratch/extract_all_routes.py",
+      "?? scratch/extract_routes.py",
+      "?? scratch/find_api_callers.py",
+      "?? scratch/fix_e2e_signals.py",
+      "?? scratch/fix_forex_test.py",
+      "?? scratch/fix_fx_pair.py",
+      "?? scratch/fix_learning_hash.py",
+      "?? scratch/fix_mtf.py",
+      "?? scratch/fix_quotex_tests.py",
+      "?? scratch/fix_qx.py",
+      "?? scratch/generate_phase0_report.py",
+      "?? scratch/generate_phase11b_1_report.py",
+      "?? scratch/generate_phase11b_report.py",
+      "?? scratch/generate_report.py",
+      "?? scratch/list_routes.py",
+      "?? scratch/master_completion_24h/",
+      "?? scratch/master_completion_bench_root/",
+      "?? scratch/master_completion_diag_root/",
+      "?? scratch/master_completion_soak_store/",
+      "?? scratch/omega_phase0/",
+      "?? scratch/phase11b2_diffs.txt",
+      "?? scratch/phase11b2_hashes.txt",
+      "?? scratch/phase14_5/",
+      "?? scratch/phase14_6/isolated_quotex_audit_store/",
+      "?? scratch/phase14_6/persistent_24h_soak_store/",
+      "?? scratch/phase14_6/persistent_quotex_e2e_store/",
+      "?? scratch/phase14_6/persistent_soak_store/",
+      "?? scratch/preflight_inspection.py",
+      "?? scratch/reconcile_protected_assets.py",
+      "?? scratch/reconciliation_template.md",
+      "?? scratch/record_post_edit_hashes.py",
+      "?? scratch/report_template.md",
+      "?? scratch/restore_pending_ledger.py",
+      "?? scratch/routes_inventory.json",
+      "?? scratch/routes_manifest.json",
+      "?? scratch/run_isolated_tests.py",
+      "?? scratch/scan_all_models.py",
+      "?? scratch/test_aiosqlite_wal.py",
+      "?? scratch/test_provenance_scenarios.py",
+      "?? scratch/test_route_mapping.py",
+      "?? scratch/test_snapshot_security_isolated.py",
+      "?? scratch/test_sqlite_wal_verification.py",
+      "?? scratch/test_stage_h_failure_injection.py",
+      "?? scratch/test_tmp/",
+      "?? scratch/unified_diffs.txt",
+      "?? scratch/verify_13_assets.py",
+      "?? scratch/verify_baseline_hashes.py",
+      "?? scratch/verify_diffs.py",
+      "?? scratch/verify_phase11b2_exploit_prevention.py",
+      "?? scratch/verify_post_implementation_integrity.py",
+      "?? scratch/verify_protected_assets_p2.py",
+      "?? scratch/verify_reversal_accounting.py",
+      "?? tests/neural_intelligence/"
+    ]
+  },
+  "git_dualmind": {
+    "branch": "main",
+    "head": "c5ea3a192a689ae14a59167ee7f254566d68ff84",
+    "status_count": 10,
+    "status": [
+      " M self_evolution/controller.py",
+      " M self_evolution/development_agent.py",
+      " M self_evolution/improvement_discovery.py",
+      " M self_evolution/integration_manager.py",
+      " M self_evolution/project_intelligence.py",
+      " M self_evolution/test_orchestrator.py",
+      " M self_evolution/workspace_manager.py",
+      " M tests/test_self_evolution_m3.py",
+      " M tests/test_self_evolution_m4.py",
+      " M tests/test_self_evolution_m5.py"
+    ]
+  },
+  "safety_flags": {
+    "ENVIRONMENT": "development",
+    "ENABLE_LIVE_TRADING": false,
+    "ENABLE_AUTONOMOUS_PAPER_TRADING": false,
+    "ENABLE_NEURAL_SHADOW": false,
+    "ENABLE_MODEL_AUTO_PROMOTION": false,
+    "ENABLE_SIMULATED_EXECUTION": true,
+    "ENFORCE_RISK_TOKENS": true,
+    "ENABLE_LOCAL_BRIDGE": false
+  },
+  "sqlite_quick_check": {
+    "token_replay_db": [
+      [
+        "ok"
+      ]
+    ],
+    "dualmind_db": [
+      [
+        "ok"
+      ]
+    ]
+  },
+  "tree_file_counts": {
+    "ant_data_ledger": 6,
+    "ant_data_paper_trading": 16,
+    "ant_data_learning": 68,
+    "ant_data_universe": 11,
+    "ant_models_store": 101,
+    "ant_models_candidates": 138,
+    "ant_backups_master_completion": 33,
+    "dualmind_data": 4
+  },
+  "full_trees": {
+    "ant_data_ledger": {
+      "D:\\ant\\data\\ledger\\critique_records.jsonl": {
+        "size_bytes": 0,
+        "mtime_ns": 1794489900309011700,
+        "mtime_iso_local": "2026-11-12T18:55:00",
+        "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+      },
+      "D:\\ant\\data\\ledger\\forex_prediction_ledger.jsonl": {
+        "size_bytes": 21622,
+        "mtime_ns": 1794282220434410300,
+        "mtime_iso_local": "2026-11-10T09:13:40",
+        "sha256": "15511B1263946CAF4CB4E2FB90A95A4493825979BBE2985DCB5B88FA05333127"
+      },
+      "D:\\ant\\data\\ledger\\pending_manifest.json": {
+        "size_bytes": 261,
+        "mtime_ns": 1796967978257696800,
+        "mtime_iso_local": "2026-12-11T11:16:18",
+        "sha256": "964A510F5CA508CE3C87C6EEEF8EE28B3B3D2A9CF7968148FE0EA941F7C38BB5"
+      },
+      "D:\\ant\\data\\ledger\\pending_predictions.jsonl": {
+        "size_bytes": 74521989,
+        "mtime_ns": 1796967994287887400,
+        "mtime_iso_local": "2026-12-11T11:16:34",
+        "sha256": "BBCE9081E4969C261FF20706AA6F6E40DBC401C4C712B6E0333F7DE9E74371DB"
+      },
+      "D:\\ant\\data\\ledger\\prediction_outcomes.jsonl": {
+        "size_bytes": 169640844,
+        "mtime_ns": 1796967980115501100,
+        "mtime_iso_local": "2026-12-11T11:16:20",
+        "sha256": "D0B15C1D1D1EB76EF49B903D657CC3D55FD25B659DAB079F320EBD5486B83B65"
+      },
+      "D:\\ant\\data\\ledger\\prediction_outcomes.jsonl.bak": {
+        "size_bytes": 549821,
+        "mtime_ns": 1792466490590062600,
+        "mtime_iso_local": "2026-10-20T08:51:30",
+        "sha256": "D6EC09C9B2838DF563F06E06EB21161ACB725534B46D365C913CE48430BB827F"
+      }
+    },
+    "ant_data_paper_trading": {
+      "D:\\ant\\data\\paper_trading\\.paper_worker.lock": {
+        "size_bytes": 56,
+        "mtime_ns": 1792477844540997600,
+        "mtime_iso_local": "2026-10-20T12:00:44",
+        "sha256": "F8F94D26CAACA3637008DC2A8DAB478ACE977F3865CCC739488CD147571776AF"
+      },
+      "D:\\ant\\data\\paper_trading\\consumed_tokens.jsonl": {
+        "size_bytes": 23347,
+        "mtime_ns": 1795761053765840700,
+        "mtime_iso_local": "2026-11-27T12:00:53",
+        "sha256": "E6D0401442496504053F266896409C26D74CA61AA4329CFCB206212EDB9CECDB"
+      },
+      "D:\\ant\\data\\paper_trading\\forex_account_state.json": {
+        "size_bytes": 436,
+        "mtime_ns": 1794282220422661700,
+        "mtime_iso_local": "2026-11-10T09:13:40",
+        "sha256": "4118245883A7E640CD3975C2658AE49B6F7F11CD5F939A201D5423C453AD7582"
+      },
+      "D:\\ant\\data\\paper_trading\\forex_paper_ledger.jsonl": {
+        "size_bytes": 21733,
+        "mtime_ns": 1794282220422661700,
+        "mtime_iso_local": "2026-11-10T09:13:40",
+        "sha256": "C34BCC03B925E680614D99A56EA2893BB1B6BFF994C31D0E78080D50ADF245D3"
+      },
+      "D:\\ant\\data\\paper_trading\\forex_paper_positions.json": {
+        "size_bytes": 2,
+        "mtime_ns": 1794282220422661700,
+        "mtime_iso_local": "2026-11-10T09:13:40",
+        "sha256": "44136FA355B3678A1146AD16F7E8649E94FB4FC21FE77E8310C060F61CAAFF8A"
+      },
+      "D:\\ant\\data\\paper_trading\\paper_order_ledger.jsonl": {
+        "size_bytes": 115925,
+        "mtime_ns": 1795843630809130500,
+        "mtime_iso_local": "2026-11-28T10:57:10",
+        "sha256": "BC9F4E3CB050AE4A3E054DAE4380A75C49EF53E15E83607E527106D7280EB46A"
+      },
+      "D:\\ant\\data\\paper_trading\\paper_performance_report.json": {
+        "size_bytes": 1441,
+        "mtime_ns": 1793586072795814500,
+        "mtime_iso_local": "2026-11-02T07:51:12",
+        "sha256": "8D71A0873B9DD0F80381E008B775D7A4BB05356717523C488619016A0605A120"
+      },
+      "D:\\ant\\data\\paper_trading\\paper_positions.jsonl": {
+        "size_bytes": 73867,
+        "mtime_ns": 1795937027776154200,
+        "mtime_iso_local": "2026-11-29T12:53:47",
+        "sha256": "0B51443C5F6B3F7D19C689F0E0D5609E5CFF451966CCDCE1428FEEBB12E79D2A"
+      },
+      "D:\\ant\\data\\paper_trading\\paper_predictions.jsonl": {
+        "size_bytes": 4960,
+        "mtime_ns": 1792478337251386300,
+        "mtime_iso_local": "2026-10-20T12:08:57",
+        "sha256": "8002FD584378DF5E5BBC4ACA5295122147DE1A8957C583DFC76FBA5CAF2873EE"
+      },
+      "D:\\ant\\data\\paper_trading\\paper_risk_state.json": {
+        "size_bytes": 479,
+        "mtime_ns": 1796961878763116700,
+        "mtime_iso_local": "2026-12-11T09:34:38",
+        "sha256": "B635EA3744A383929230812512AB1A1FD3A465716111D0CFE3F8D4B0BAA4BBF7"
+      },
+      "D:\\ant\\data\\paper_trading\\paper_session_state.json": {
+        "size_bytes": 646,
+        "mtime_ns": 1796961878763116700,
+        "mtime_iso_local": "2026-12-11T09:34:38",
+        "sha256": "435D003F9519613494C1988E5716B645C6031F402A52B25B9529DE512C0DAC6C"
+      },
+      "D:\\ant\\data\\paper_trading\\paper_trade_outcomes.jsonl": {
+        "size_bytes": 27060,
+        "mtime_ns": 1795937027778152500,
+        "mtime_iso_local": "2026-11-29T12:53:47",
+        "sha256": "4B79CA1D8FCA9D31BD0ED54A89E9C78BB12991C97D4BF30FB9A90B6279B80769"
+      },
+      "D:\\ant\\data\\paper_trading\\token_replay.db": {
+        "size_bytes": 335872,
+        "mtime_ns": 1795962951176694800,
+        "mtime_iso_local": "2026-11-29T20:05:51",
+        "sha256": "56CEE4A43E7A5DDB58439386730306C3B0591084774139E376D5D51689037B5E"
+      },
+      "D:\\ant\\data\\paper_trading\\token_replay.db-shm": {
+        "size_bytes": 32768,
+        "mtime_ns": 1797085562741690800,
+        "mtime_iso_local": "2026-12-12T19:56:02",
+        "sha256": "FD4C9FDA9CD3F9AE7C962B0DDF37232294D55580E1AA165AA06129B8549389EB"
+      },
+      "D:\\ant\\data\\paper_trading\\token_replay.db-wal": {
+        "size_bytes": 0,
+        "mtime_ns": 1795964269935325600,
+        "mtime_iso_local": "2026-11-29T20:27:49",
+        "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+      },
+      "D:\\ant\\data\\paper_trading\\worker_heartbeat.json": {
+        "size_bytes": 1435,
+        "mtime_ns": 1792478338107071800,
+        "mtime_iso_local": "2026-10-20T12:08:58",
+        "sha256": "71AFC04348756E7F22E3DA243474CB849508829D1C6E1FAA6E59B663874281E4"
+      }
+    },
+    "ant_data_learning": {
+      "D:\\ant\\data\\learning\\datasets\\manifest_140E67B570A8.json": {
+        "size_bytes": 875,
+        "mtime_ns": 1793594756614626400,
+        "mtime_iso_local": "2026-11-02T10:15:56",
+        "sha256": "C796BE650AEB49FC652659B454880D913ABB5FAF7DE8F3E7E8A1D9D3619D19E1"
+      },
+      "D:\\ant\\data\\learning\\datasets\\manifest_1E55D42E43F9.json": {
+        "size_bytes": 875,
+        "mtime_ns": 1793594708759993200,
+        "mtime_iso_local": "2026-11-02T10:15:08",
+        "sha256": "AB8E4C418492E3D9753ACAAE9FE2E5BBF117B52C15BE16FDB9B60AA061C8B470"
+      },
+      "D:\\ant\\data\\learning\\datasets\\manifest_27E8834FBA4D.json": {
+        "size_bytes": 1378,
+        "mtime_ns": 1793593877554497000,
+        "mtime_iso_local": "2026-11-02T10:01:17",
+        "sha256": "F0AC29621833606AE3AF2849CFCDE88DA010AB740D9573C671035F448D93F7C3"
+      },
+      "D:\\ant\\data\\learning\\datasets\\manifest_378560E82E17.json": {
+        "size_bytes": 875,
+        "mtime_ns": 1793594586048409800,
+        "mtime_iso_local": "2026-11-02T10:13:06",
+        "sha256": "499A129F10C37C919C6273CCBE2B2574CF601C32A1FC97671145E613D19EBD03"
+      },
+      "D:\\ant\\data\\learning\\datasets\\manifest_491A664D4E28.json": {
+        "size_bytes": 2147,
+        "mtime_ns": 1793796197771681100,
+        "mtime_iso_local": "2026-11-04T18:13:17",
+        "sha256": "934DD558C51E0A7EB294951A39EB356E124B007D27F5758EB9A5072053C6F750"
+      },
+      "D:\\ant\\data\\learning\\datasets\\manifest_6FB980A56851.json": {
+        "size_bytes": 1378,
+        "mtime_ns": 1793594921642802200,
+        "mtime_iso_local": "2026-11-02T10:18:41",
+        "sha256": "BD13B6FB95ECC8C1B1079AF899023AC6E06178C8572EF5DC22B4B9D9722F7F09"
+      },
+      "D:\\ant\\data\\learning\\datasets\\manifest_7549067281D2.json": {
+        "size_bytes": 1378,
+        "mtime_ns": 1793586940287776700,
+        "mtime_iso_local": "2026-11-02T08:05:40",
+        "sha256": "669B6CC692A901EFE6306FDD0D002900FEA01489BE7B94AA03E5AFDA693C8631"
+      },
+      "D:\\ant\\data\\learning\\datasets\\manifest_D7F3D64DABA4.json": {
+        "size_bytes": 875,
+        "mtime_ns": 1793594664895573900,
+        "mtime_iso_local": "2026-11-02T10:14:24",
+        "sha256": "D3C25BB33068F47B64541161BB7CEB4D7650D4BD7C641E8CFC7B3FBBD359E743"
+      },
+      "D:\\ant\\data\\learning\\datasets\\manifest_EC378E1AF7B2.json": {
+        "size_bytes": 1378,
+        "mtime_ns": 1793588723836352200,
+        "mtime_iso_local": "2026-11-02T08:35:23",
+        "sha256": "70C28E459384C53AA3DBEDD70E37C0148F8B45CCFC408E78461369398C9EF6D8"
+      },
+      "D:\\ant\\data\\learning\\learning_audit_ledger.jsonl": {
+        "size_bytes": 25206963,
+        "mtime_ns": 1793405681360079300,
+        "mtime_iso_local": "2026-10-31T05:44:41",
+        "sha256": "2810B30E25B644F3CD35504457141C9926BB6954AE0D72718435538FB21CEEE5"
+      },
+      "D:\\ant\\data\\learning\\learning_controller_state.json": {
+        "size_bytes": 171728,
+        "mtime_ns": 1793408058330778000,
+        "mtime_iso_local": "2026-10-31T06:24:18",
+        "sha256": "83BABBB9DAF7E5B1F18BA36EB9660258DE67CF4374F87AC1856BA0B2AD2DF02E"
+      },
+      "D:\\ant\\data\\learning\\model_evaluations_ledger.jsonl": {
+        "size_bytes": 1082,
+        "mtime_ns": 1793812050403713800,
+        "mtime_iso_local": "2026-11-04T22:37:30",
+        "sha256": "131B413E3729F023FF35EEAA7C848A8F71EF525D3D0652D03C747E827344AAD0"
+      },
+      "D:\\ant\\data\\learning\\orchestrator_audit_ledger.jsonl": {
+        "size_bytes": 6354,
+        "mtime_ns": 1793896278703206900,
+        "mtime_iso_local": "2026-11-05T22:01:18",
+        "sha256": "F8E005557D5D6AC199F7F6FABA9E2EAB1E2BAEA1DD4B3CE9F139392F00FA0651"
+      },
+      "D:\\ant\\data\\learning\\orchestrator_state.json": {
+        "size_bytes": 621,
+        "mtime_ns": 1796962861736336200,
+        "mtime_iso_local": "2026-12-11T09:51:01",
+        "sha256": "39AC3D9954B63554997F38077949BBCB862C2BC6F9CEE135C3015D73F2C0E545"
+      },
+      "D:\\ant\\data\\learning\\reports\\evaluations\\cmp_20261104_170629_699c69.json": {
+        "size_bytes": 17513,
+        "mtime_ns": 1793811990553414600,
+        "mtime_iso_local": "2026-11-04T22:36:30",
+        "sha256": "D85BCA5C74DE9E1F66BFFB32D10D2564360CA5A572D4A665AC758ACBE5586994"
+      },
+      "D:\\ant\\data\\learning\\reports\\evaluations\\cmp_20261104_170729_cde2cc.json": {
+        "size_bytes": 17513,
+        "mtime_ns": 1793812050403713800,
+        "mtime_iso_local": "2026-11-04T22:37:30",
+        "sha256": "B4B39C23AC319E157687E7F90A3535F19707404F4D89478FD33FB59EE7AD4497"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261102_023417.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1793586857611421400,
+        "mtime_iso_local": "2026-11-02T08:04:17",
+        "sha256": "7107B1135BDCCDFE15EDA86A29F79AAE1031A46DFBCA5A1AAC70BB6E2071E7DE"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261102_023542.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1793586942937609400,
+        "mtime_iso_local": "2026-11-02T08:05:42",
+        "sha256": "14CDE9BC30D9AE433B8FD3A6479AED26BD71670210CAF101534C0DBAD00965DA"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261102_030409.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1793588649159598300,
+        "mtime_iso_local": "2026-11-02T08:34:09",
+        "sha256": "F6E7C10A6FA68CA46C415B44C7D85B2EE14BAB23DE0214535DF4AD741C9AFEF0"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261102_030500.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1793588700308772400,
+        "mtime_iso_local": "2026-11-02T08:35:00",
+        "sha256": "41A48115F19A645EFFD32C302876A7EDAAA464EF6736FD35E3E3C58328556DEF"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261102_030526.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1793588726867281000,
+        "mtime_iso_local": "2026-11-02T08:35:26",
+        "sha256": "93DC881C4D8E1105522417E953F0A35B10C29F3FEA95B60440E0CEB7FE362104"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261102_043120.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1793593880298373800,
+        "mtime_iso_local": "2026-11-02T10:01:20",
+        "sha256": "CB30EC60AE75541D7828BC22233A6E0139C19EB91A984FB238592121D5F314EF"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261102_044844.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1793594924542031200,
+        "mtime_iso_local": "2026-11-02T10:18:44",
+        "sha256": "5DFBEA0900860AA4FD17AED526376625A937EBE5CB644ACA848772E494621F27"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_042118.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796962878797515000,
+        "mtime_iso_local": "2026-12-11T09:51:18",
+        "sha256": "EC670A96BD35F336EE14766DCF8D01DB139BEED3F95BE17484CB5F29D5730FFC"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_042318.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796962998813108200,
+        "mtime_iso_local": "2026-12-11T09:53:18",
+        "sha256": "63E820C1F39B75B63586CC468E2B571A4EBCD50B277D909FB70FFE02AA240098"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_042518.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796963118834473900,
+        "mtime_iso_local": "2026-12-11T09:55:18",
+        "sha256": "96A3D24C4A735AD098DA81DA2D9BC14063D283894E6C5BEA3410A7E230E0FE0C"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_042718.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796963238839165400,
+        "mtime_iso_local": "2026-12-11T09:57:18",
+        "sha256": "15E7FFF3E009E4FB89DD7F451B527FB86A39107EA537D18E0DE9A3377FAEB904"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_042918.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796963358847816600,
+        "mtime_iso_local": "2026-12-11T09:59:18",
+        "sha256": "83D3514394AC19D3E486D3A596EDBD4C5ADDE5322A24552B74E012DDE21EDCBE"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_043118.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796963478858591200,
+        "mtime_iso_local": "2026-12-11T10:01:18",
+        "sha256": "F18C2CFA68F294D7739B5974CA7D7EAE4312F6A04A79B93AD6ACE0C7216E9C66"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_043318.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796963598872363300,
+        "mtime_iso_local": "2026-12-11T10:03:18",
+        "sha256": "F8C2E5C67453042EBECFC723FBB41E7F8D54FAFBE28853C564A3207EA92CAA19"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_043518.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796963718887685600,
+        "mtime_iso_local": "2026-12-11T10:05:18",
+        "sha256": "79054655FF834FD7B6A29C3BCAB966679E71773AE69996933C168BB88756C962"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_043718.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796963838893726900,
+        "mtime_iso_local": "2026-12-11T10:07:18",
+        "sha256": "3671AF4E03999D7133C45CB99DE1F3387CA4B3D47BD5C912125E1778FDADC0EC"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_043918.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796963958909920800,
+        "mtime_iso_local": "2026-12-11T10:09:18",
+        "sha256": "BE9813855037655D2084AA64FD4FD602C3490D77E3AFB998C48BBC47DDDDE78B"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_044118.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796964078968006200,
+        "mtime_iso_local": "2026-12-11T10:11:18",
+        "sha256": "F6AEA839D4650F0F8351998FA73124E90A571C2D8CEFF9C081646276BAA5DBD4"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_044318.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796964198975477100,
+        "mtime_iso_local": "2026-12-11T10:13:18",
+        "sha256": "5C3915726DB424A8DFEBCB78B95F091B846F14BCC1F68B55659BA37653A594C1"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_044518.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796964318983145700,
+        "mtime_iso_local": "2026-12-11T10:15:18",
+        "sha256": "0D322F330705EA5AB9950543D7A7809CBEB4CF763FB3A3EA95B0F9CD68EBE657"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_044718.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796964438993252700,
+        "mtime_iso_local": "2026-12-11T10:17:18",
+        "sha256": "0B15CF892B98A6747E591CF019B8D6FED7322ECD6A1B84A3F5563E5005EBE298"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_044918.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796964558998501400,
+        "mtime_iso_local": "2026-12-11T10:19:18",
+        "sha256": "AB53CE770046F41DB81B323002989F799733E48EEF2D69B9391732720C002B04"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_045119.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796964679005404500,
+        "mtime_iso_local": "2026-12-11T10:21:19",
+        "sha256": "71AA736D4E97ECF5AD38D6C8A85DD7D2BA2DAD6CF64D8367AE72896DDB3B6356"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_045319.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796964799019514900,
+        "mtime_iso_local": "2026-12-11T10:23:19",
+        "sha256": "04A55EFDFF8DCD6A4704F27D7746CF2F9D88ABA7EE936B5B1A3CD5840B340E57"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_045519.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796964919098137700,
+        "mtime_iso_local": "2026-12-11T10:25:19",
+        "sha256": "1DB78B419B088AA3EFBB40CF221889C2C3AB1A1F3F4C26A66A297F526D0543E3"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_045719.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796965039125687100,
+        "mtime_iso_local": "2026-12-11T10:27:19",
+        "sha256": "853B0D57F957E1B1D239B877C3083F1DC17C67F2E85C24C05AB125CCE7E57AFA"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_045919.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796965159139737900,
+        "mtime_iso_local": "2026-12-11T10:29:19",
+        "sha256": "8F9625275AD7CD0B4EF719E96D28DC0C44BBB3FB5789A3FCC63FE1EC2FB62F25"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_050119.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796965279256246000,
+        "mtime_iso_local": "2026-12-11T10:31:19",
+        "sha256": "2D06A2C1EADC6A0F962CE42D9136D4BEBB8F903639B5836FB61ECF0AAA9708E9"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_050319.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796965399263089700,
+        "mtime_iso_local": "2026-12-11T10:33:19",
+        "sha256": "5209717958F695484F44BE2AD30175BB77C4CC5882BB697A87DDE1FE21D2C4BB"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_050519.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796965519274961900,
+        "mtime_iso_local": "2026-12-11T10:35:19",
+        "sha256": "54BDCEF0C8F1954A9603C7E2A04BA06B42750D628288492858D09599F661C9F6"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_050719.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796965639283061100,
+        "mtime_iso_local": "2026-12-11T10:37:19",
+        "sha256": "4C798202833453086F3C63341CAF6EAAE7C613EEC97D66DF55C2FB2E5DD3A3AE"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_050919.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796965759295769500,
+        "mtime_iso_local": "2026-12-11T10:39:19",
+        "sha256": "F4A9267FF821F783CD43AA32D96A65DBAC57AB34ADD21B2A1F3B6AE93ACE554E"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_051119.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796965879297611400,
+        "mtime_iso_local": "2026-12-11T10:41:19",
+        "sha256": "6D7DEF25C3DB44D5B41E9FBD7C2CCE8955E508909D7FF4041222D494C99A6818"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_051319.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796965999299131600,
+        "mtime_iso_local": "2026-12-11T10:43:19",
+        "sha256": "098EF7B5040FCDAADA34949EC0FA1BF4D2F8B236C00DB8693ECADACB570D82DA"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_051519.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796966119312413900,
+        "mtime_iso_local": "2026-12-11T10:45:19",
+        "sha256": "53333103A0F7C2FFCA9F1133DBEF81DE7D0F83C63A78327E0C85AF93C40D2C29"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_051719.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796966239321956200,
+        "mtime_iso_local": "2026-12-11T10:47:19",
+        "sha256": "DA6460823C28C8C2E7898D3332F6E28FA2B2CB76B85F8C5F3AC94B3287DAE4C1"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_051919.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796966359330578700,
+        "mtime_iso_local": "2026-12-11T10:49:19",
+        "sha256": "927DE255498142D69D0D44624BBAF6F40D0610D290114331505F8EDDBE974E03"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_052119.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796966479343319400,
+        "mtime_iso_local": "2026-12-11T10:51:19",
+        "sha256": "0F136F53C8840F5E4C7B7C55C1B7A4DA1BEF412C7479864C7A174AA2A21A466A"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_052319.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796966599344996700,
+        "mtime_iso_local": "2026-12-11T10:53:19",
+        "sha256": "E8ACC7713E3896DDF82A2C07CFB0A112092EC9FC2D336E4851DA49C690687C2D"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_052519.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796966719361632500,
+        "mtime_iso_local": "2026-12-11T10:55:19",
+        "sha256": "D586B52CEF067200121035283096AD398050BA215C36A4D989169E9B2C523AC0"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_052719.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796966839375137100,
+        "mtime_iso_local": "2026-12-11T10:57:19",
+        "sha256": "728D6B5755A6E2E307A8E3FA0BE3B03E834750948BF1F47F4513FC7AA1DA4C64"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_052920.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796966960142410100,
+        "mtime_iso_local": "2026-12-11T10:59:20",
+        "sha256": "43468ECE72786F41E41F493AD27AF175E56C7299CF4EBF3694F290028D2F724C"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_053120.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796967080223423300,
+        "mtime_iso_local": "2026-12-11T11:01:20",
+        "sha256": "868DA053F984E046F10148AD0397A10EA510266A92C26ACFF605DF653D3C27E0"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_053320.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796967200235826800,
+        "mtime_iso_local": "2026-12-11T11:03:20",
+        "sha256": "5AA870E4A706E9FC4AD2519D1CE0BF3E8FD40C513FB0AB0620D2A8D0E3BD4E15"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_053520.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796967320245148500,
+        "mtime_iso_local": "2026-12-11T11:05:20",
+        "sha256": "E971AD9BCAA70A6D3E6B1FF4C33AB787A63C7E07B0D750E2FC5D8F2C9AA603EA"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_053720.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796967440251267100,
+        "mtime_iso_local": "2026-12-11T11:07:20",
+        "sha256": "8BC90E9238026F2998D05B14CA74AB3E2FE286D5288566C7167EEE5C9481590D"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_053920.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796967560262718100,
+        "mtime_iso_local": "2026-12-11T11:09:20",
+        "sha256": "F30C5E4C9607489FDD67424C3462777DAD8254706DDE31D5BEB1F8CBABF028F2"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_054120.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796967680271268900,
+        "mtime_iso_local": "2026-12-11T11:11:20",
+        "sha256": "B4B50602FFDF9D64509EA49C41BF110960F0A38AE284F994A36D40DA241F164B"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_054320.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796967800280763800,
+        "mtime_iso_local": "2026-12-11T11:13:20",
+        "sha256": "51F69D561FC1AA58A812EF83CD90B659761AF4E717278B15E989A77DA85DDB17"
+      },
+      "D:\\ant\\data\\learning\\reports\\learning_report_20261211_054521.json": {
+        "size_bytes": 219,
+        "mtime_ns": 1796967921219658300,
+        "mtime_iso_local": "2026-12-11T11:15:21",
+        "sha256": "C9D7EAC2E7054F2B01870C3D81E7D2789496286E5F51E3ED4840A39F14090D00"
+      },
+      "D:\\ant\\data\\learning\\resolved_learning_outcomes.jsonl": {
+        "size_bytes": 77592150,
+        "mtime_ns": 1796967980445048600,
+        "mtime_iso_local": "2026-12-11T11:16:20",
+        "sha256": "D83A5AAB6D56A8FF60EA76F1D6684942DB638A8E8CF488096EFE8D02CB2C9D53"
+      },
+      "D:\\ant\\data\\learning\\shadow_candidates.json": {
+        "size_bytes": 86867,
+        "mtime_ns": 1796967980933836900,
+        "mtime_iso_local": "2026-12-11T11:16:20",
+        "sha256": "290C619BD8CAD97FAE11BEE0F55E6FD39E871D966575E4FD1910F4A9AEA8246A"
+      }
+    },
+    "ant_data_universe": {
+      "D:\\ant\\data\\universe\\bse_instruments.csv": {
+        "size_bytes": 783123,
+        "mtime_ns": 1791461943518681900,
+        "mtime_iso_local": "2026-10-08T17:49:03",
+        "sha256": "53EBAC9D2180A583C361AFA8372D58065A1B6CDC1C9D5F74E285E946B10949A4"
+      },
+      "D:\\ant\\data\\universe\\clean_fx_daily_reference_cache.json": {
+        "size_bytes": 11085,
+        "mtime_ns": 1792484222125932800,
+        "mtime_iso_local": "2026-10-20T13:47:02",
+        "sha256": "A22D7881571B33529BAA6683F3089A464DB13E286A05C5461CC812F793673A36"
+      },
+      "D:\\ant\\data\\universe\\equity_candles_cache.json": {
+        "size_bytes": 1326513,
+        "mtime_ns": 1796962944612000800,
+        "mtime_iso_local": "2026-12-11T09:52:24",
+        "sha256": "6853A3F2EA42A225BA5BE6A26B6EA7BC0C55BC16E1F0CC13C57DBA116123E2F0"
+      },
+      "D:\\ant\\data\\universe\\fx_candles_cache.json": {
+        "size_bytes": 186557,
+        "mtime_ns": 1792478301560902900,
+        "mtime_iso_local": "2026-10-20T12:08:21",
+        "sha256": "35A434C0BFB3CE31A5063F146E46A6820653BE29C435C6D3E7EB910576DD55C5"
+      },
+      "D:\\ant\\data\\universe\\india_isin_sector_master.json": {
+        "size_bytes": 1360265,
+        "mtime_ns": 1791461977092974000,
+        "mtime_iso_local": "2026-10-08T17:49:37",
+        "sha256": "E0DD3E5C5B5F0DC0265C6EE6A5C135B857258C544467BAE169731909DD0EAD24"
+      },
+      "D:\\ant\\data\\universe\\nse_equity_l.csv": {
+        "size_bytes": 183561,
+        "mtime_ns": 1791371981213207100,
+        "mtime_iso_local": "2026-10-07T16:49:41",
+        "sha256": "C470FCE28A45D441114B7F6B7614C9E187AFF75268C5DF8CE0A9C83A1327EE8E"
+      },
+      "D:\\ant\\data\\universe\\nse_instruments.csv": {
+        "size_bytes": 686739,
+        "mtime_ns": 1791461957984489700,
+        "mtime_iso_local": "2026-10-08T17:49:17",
+        "sha256": "5B784B10032655F48D713CB7924C39D258C0F34C94325B74C815FC8EF5635547"
+      },
+      "D:\\ant\\data\\universe\\quotex\\candles\\QUOTEX_BTCUSD_QX__5m.json": {
+        "size_bytes": 1158,
+        "mtime_ns": 1795955330719237600,
+        "mtime_iso_local": "2026-11-29T17:58:50",
+        "sha256": "FFE1C88FCC97FC7024B95B69793E9ED0038D576F7C8E922AB64614F21B1B4145"
+      },
+      "D:\\ant\\data\\universe\\quotex\\candles\\QUOTEX_EURUSD__5m.json": {
+        "size_bytes": 1644,
+        "mtime_ns": 1795955330693354200,
+        "mtime_iso_local": "2026-11-29T17:58:50",
+        "sha256": "33F410BD75056E5ECD3B10C8B965CC4E955E5502256BC5063C56ED11D179C733"
+      },
+      "D:\\ant\\data\\universe\\quotex\\import_history.jsonl": {
+        "size_bytes": 1126,
+        "mtime_ns": 1795955330720234900,
+        "mtime_iso_local": "2026-11-29T17:58:50",
+        "sha256": "B05F70AAB831435A07D3538921E5D7BB53736AD28533B19F634791624789BCEC"
+      },
+      "D:\\ant\\data\\universe\\universe_sync_log.jsonl": {
+        "size_bytes": 526926,
+        "mtime_ns": 1794284685886151400,
+        "mtime_iso_local": "2026-11-10T09:54:45",
+        "sha256": "1465A796FC4AA621CE0FFE5F6568A4306DABD4C8079E3F9B92C97C42108A166E"
+      }
+    },
+    "ant_models_store": {
+      "D:\\ant\\models_store\\lgbm_candidate_v20261004_121403\\v20261004_121403\\metadata.json": {
+        "size_bytes": 858,
+        "mtime_ns": 1791116043162016600,
+        "mtime_iso_local": "2026-10-04T17:44:03",
+        "sha256": "21A316976F49B2B4EDEAFC37EE101AC18B4EACBABEE09A67D078B28B51766A84"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261004_121403\\v20261004_121403\\model.joblib": {
+        "size_bytes": 88796,
+        "mtime_ns": 1791116043149615600,
+        "mtime_iso_local": "2026-10-04T17:44:03",
+        "sha256": "1D39261652AA5F3AF44A6886423D1BD2870FB51A6A87C6E5BE04B1A1BA3B21E1"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261019_161541\\v20261019_161541\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792426542128477500,
+        "mtime_iso_local": "2026-10-19T21:45:42",
+        "sha256": "7F9E1BDA254A0BF7F8018B0EA5E4A3A1357A6947D61E50C70704DD0F2BE3AEAA"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261019_161541\\v20261019_161541\\model.joblib": {
+        "size_bytes": 37300,
+        "mtime_ns": 1792426542118913100,
+        "mtime_iso_local": "2026-10-19T21:45:42",
+        "sha256": "886886F016585E2D9B1E3C38F57176464AAC9DE501929700837119AC1E93891A"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261019_163943\\v20261019_163943\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792427983202693500,
+        "mtime_iso_local": "2026-10-19T22:09:43",
+        "sha256": "B8260B1D1B718D6153189FFBA594CA2478EB058B4C1FF347FB343AE481855003"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261019_163943\\v20261019_163943\\model.joblib": {
+        "size_bytes": 38740,
+        "mtime_ns": 1792427983191197000,
+        "mtime_iso_local": "2026-10-19T22:09:43",
+        "sha256": "2AF43A219CB3C9FCADC3343F5AADF9D23662FB6D650A125439A21B44B9DD6C61"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261019_163954\\v20261019_163954\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792427994270536400,
+        "mtime_iso_local": "2026-10-19T22:09:54",
+        "sha256": "0AD2FE269DD40EAEB46B934702EAD779231E1939977F4CB2758C2BC9E877215C"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261019_163954\\v20261019_163954\\model.joblib": {
+        "size_bytes": 40244,
+        "mtime_ns": 1792427994260536900,
+        "mtime_iso_local": "2026-10-19T22:09:54",
+        "sha256": "EA18C8D7DB3A06F87300DD150631A6ADD4AC55970A45F40E5C7F87F152A233BB"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261019_164043\\v20261019_164043\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792428043401909200,
+        "mtime_iso_local": "2026-10-19T22:10:43",
+        "sha256": "BF4073B6FB2EF7C0A6E9CBF50FD45F5A607FE329D73FA8D9D27976ABB4E7314D"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261019_164043\\v20261019_164043\\model.joblib": {
+        "size_bytes": 39636,
+        "mtime_ns": 1792428043392846000,
+        "mtime_iso_local": "2026-10-19T22:10:43",
+        "sha256": "5A31AA259BA4B176E59E3D9DCF1C1D0D2A7F8CD2B35E13219B6829033F36412A"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_033136\\v20261020_033136\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792467096793702700,
+        "mtime_iso_local": "2026-10-20T09:01:36",
+        "sha256": "AB115DDD2DBC7C6BFE43CBA86C89BE341545F23C2BAAC0BFDCAB49C7EF9B034D"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_033136\\v20261020_033136\\model.joblib": {
+        "size_bytes": 39620,
+        "mtime_ns": 1792467096783380600,
+        "mtime_iso_local": "2026-10-20T09:01:36",
+        "sha256": "DC231E23E248012506A98DCFC8B5F473E0C80DEB1BA842DAF793B1D8F42DBB9E"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_033722\\v20261020_033722\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792467442504989300,
+        "mtime_iso_local": "2026-10-20T09:07:22",
+        "sha256": "1FED434233A7FBEB80671519C56777886C57C02F1BFAA76FA3054DD51221D6C2"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_033722\\v20261020_033722\\model.joblib": {
+        "size_bytes": 39652,
+        "mtime_ns": 1792467442495989800,
+        "mtime_iso_local": "2026-10-20T09:07:22",
+        "sha256": "4A10E3EA96DC433AFC09FE61628A7D58A7088665683EE698CE9FC2F305559FA6"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_033856\\v20261020_033856\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792467536581483800,
+        "mtime_iso_local": "2026-10-20T09:08:56",
+        "sha256": "F352238AC2DA6546C38BF18CADD4D691320B3BD5FDA8DD03BA3C4B6A44A00764"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_033856\\v20261020_033856\\model.joblib": {
+        "size_bytes": 39556,
+        "mtime_ns": 1792467536572359700,
+        "mtime_iso_local": "2026-10-20T09:08:56",
+        "sha256": "634CC4BE294BA754A103FB7360EFA5BD7A58E456D4B794EE947256810E582239"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_041745\\v20261020_041745\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792469865238163000,
+        "mtime_iso_local": "2026-10-20T09:47:45",
+        "sha256": "58A3D031A5D9DD85EECC2E6AFA5B027D12C33A6251E3F320317B0E44782E290D"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_041745\\v20261020_041745\\model.joblib": {
+        "size_bytes": 39556,
+        "mtime_ns": 1792469865219123700,
+        "mtime_iso_local": "2026-10-20T09:47:45",
+        "sha256": "FD23A3296A811AC1A33BE99A054C7C1D72EC15C1C5DB6CA88F52C3735222FCAE"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_044046\\v20261020_044046\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792471246205834200,
+        "mtime_iso_local": "2026-10-20T10:10:46",
+        "sha256": "EBF940958DE5F617E359CDDAF802570CE0BF2E05A91F41A7350B0EC952F4307E"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_044046\\v20261020_044046\\model.joblib": {
+        "size_bytes": 39636,
+        "mtime_ns": 1792471246196131300,
+        "mtime_iso_local": "2026-10-20T10:10:46",
+        "sha256": "D955BE760504E9F690B6D3C21D9707FB7AD56A39C3BA5F03FE7AEBB833AC45C2"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_044146\\v20261020_044146\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792471306384333500,
+        "mtime_iso_local": "2026-10-20T10:11:46",
+        "sha256": "36EA5ED186E9ADC6E40B11F7894FBD46383506B673B5C875AE8C71D0B09C9376"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_044146\\v20261020_044146\\model.joblib": {
+        "size_bytes": 39860,
+        "mtime_ns": 1792471306374310900,
+        "mtime_iso_local": "2026-10-20T10:11:46",
+        "sha256": "5D092B44DE7798D9A6F8F7703E856DC1F5FBD3999E8669196CC12AFA1EF3C351"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_051950\\v20261020_051950\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792473590168801400,
+        "mtime_iso_local": "2026-10-20T10:49:50",
+        "sha256": "DB55D3BAB011CB58A80E3262C58F4D06F60EE66D1ED5C289B2B839634571E601"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_051950\\v20261020_051950\\model.joblib": {
+        "size_bytes": 115324,
+        "mtime_ns": 1792473590157801600,
+        "mtime_iso_local": "2026-10-20T10:49:50",
+        "sha256": "85494C3FE6A853D31EC0A864FC191A5E6B56BCBE32E0237C49FD97161358D749"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_111821\\v20261020_111821\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792495101673376200,
+        "mtime_iso_local": "2026-10-20T16:48:21",
+        "sha256": "EB0A7A0DC1A63FEFD6A7E965C01D9A4211F5F458DCD9A6C61B361791A1849841"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_111821\\v20261020_111821\\model.joblib": {
+        "size_bytes": 141884,
+        "mtime_ns": 1792495101665372700,
+        "mtime_iso_local": "2026-10-20T16:48:21",
+        "sha256": "7745E69B5C2A0979AB28545BB94330A2DB7EFCB834E321B689ACBF7484EDBEAB"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_111850\\v20261020_111850\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792495130960902300,
+        "mtime_iso_local": "2026-10-20T16:48:50",
+        "sha256": "F700AA118B82D4D17C601DB6333529690A60B492E952BDF7762C5CCBEF681B26"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_111850\\v20261020_111850\\model.joblib": {
+        "size_bytes": 141884,
+        "mtime_ns": 1792495130950391000,
+        "mtime_iso_local": "2026-10-20T16:48:50",
+        "sha256": "E8F1473C2B9DAA78F7783A9B61C54CDFB479729E295EC97A0759E20EE56DBB4F"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_111854\\v20261020_111854\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792495134855859200,
+        "mtime_iso_local": "2026-10-20T16:48:54",
+        "sha256": "B1BCE2EA41FA7EC949CA8550056CAE61407A4457E223277A6FD56F3217B316BA"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_111854\\v20261020_111854\\model.joblib": {
+        "size_bytes": 141884,
+        "mtime_ns": 1792495134846543500,
+        "mtime_iso_local": "2026-10-20T16:48:54",
+        "sha256": "7745E69B5C2A0979AB28545BB94330A2DB7EFCB834E321B689ACBF7484EDBEAB"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_114222\\v20261020_114222\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792496543071939800,
+        "mtime_iso_local": "2026-10-20T17:12:23",
+        "sha256": "1F04AA8897EF5B6058E492E287A013CC3523CC2A09C8E7A87CA9EE712A019E30"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_114222\\v20261020_114222\\model.joblib": {
+        "size_bytes": 142044,
+        "mtime_ns": 1792496543060576100,
+        "mtime_iso_local": "2026-10-20T17:12:23",
+        "sha256": "A23A5D47CEB84F6EFB183D0DC6AD044C7B993EC02221BA9289685D81756996B0"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_114252\\v20261020_114252\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792496572411978300,
+        "mtime_iso_local": "2026-10-20T17:12:52",
+        "sha256": "C93B9A59EB62F265113DEEF1295D009B7B12562B56A8D9B9C1034F734D8B63FB"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_114252\\v20261020_114252\\model.joblib": {
+        "size_bytes": 142172,
+        "mtime_ns": 1792496572401607300,
+        "mtime_iso_local": "2026-10-20T17:12:52",
+        "sha256": "678311D8D34D4F7D920A0B72B26528BF154011290BA5AB195AAA8B8D6D0521BA"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_114256\\v20261020_114256\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792496576319352800,
+        "mtime_iso_local": "2026-10-20T17:12:56",
+        "sha256": "D75EBF7751D120C4AC7EBC13EB2582361340AFB6F570C6A84BC9663BD1F84F36"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_114256\\v20261020_114256\\model.joblib": {
+        "size_bytes": 142172,
+        "mtime_ns": 1792496576310001800,
+        "mtime_iso_local": "2026-10-20T17:12:56",
+        "sha256": "531CE8086EF6D5F8195F10B8694CA3C82230757B99B3613ABC9D99B6DA5C82E5"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_121854\\v20261020_121854\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792498734614530100,
+        "mtime_iso_local": "2026-10-20T17:48:54",
+        "sha256": "133E7AEADE69F7143E7C6DF8E9AAD8E603A699071F4AE5317C6055C34A8A0D00"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_121854\\v20261020_121854\\model.joblib": {
+        "size_bytes": 141836,
+        "mtime_ns": 1792498734603755200,
+        "mtime_iso_local": "2026-10-20T17:48:54",
+        "sha256": "090D66A9F03FDB70057A17BBC1DD63812BDDB0B7D7AD235E153CC44F2FC70D66"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_121858\\v20261020_121858\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498738626085100,
+        "mtime_iso_local": "2026-10-20T17:48:58",
+        "sha256": "9A0C8DB10FDFE6BA37CF852A5AA99C183DF86E3244958E40A08F0F0A2B7E037C"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_121858\\v20261020_121858\\model.joblib": {
+        "size_bytes": 141836,
+        "mtime_ns": 1792498738615886600,
+        "mtime_iso_local": "2026-10-20T17:48:58",
+        "sha256": "5C0CAF5184A28C1A53CEDDA38D25F797794B3E8AC8244E0A28B38B50A9A9045C"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_121925\\v20261020_121925\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498765390704800,
+        "mtime_iso_local": "2026-10-20T17:49:25",
+        "sha256": "D3C06395BE84989AD8FDA488D90051ACB4D2F6F9818A7DC359870BB3B95518BF"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_121925\\v20261020_121925\\model.joblib": {
+        "size_bytes": 142348,
+        "mtime_ns": 1792498765378705600,
+        "mtime_iso_local": "2026-10-20T17:49:25",
+        "sha256": "8B487B13FE7E3F5F1163490DCDAC0BD0D5BFF582256C6E2DA64384EF5EDB0554"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_121954\\v20261020_121954\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792498794838879800,
+        "mtime_iso_local": "2026-10-20T17:49:54",
+        "sha256": "626EBAA821A121499F63857ADB192832A9A8A330DF00F8B026341A78DAE3F527"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_121954\\v20261020_121954\\model.joblib": {
+        "size_bytes": 142428,
+        "mtime_ns": 1792498794828414700,
+        "mtime_iso_local": "2026-10-20T17:49:54",
+        "sha256": "3213F911F5AF8D06BAAFFBF598EA4B59A2D8C4D2C66F109E66B1742665BF1F11"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_121958\\v20261020_121958\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498798860115600,
+        "mtime_iso_local": "2026-10-20T17:49:58",
+        "sha256": "0A6D6E2434399A342CF9AF662579B9947676ABC5ABAF0FB99A5926A01A974BC9"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_121958\\v20261020_121958\\model.joblib": {
+        "size_bytes": 142652,
+        "mtime_ns": 1792498798848612900,
+        "mtime_iso_local": "2026-10-20T17:49:58",
+        "sha256": "9990CCEA5F6A1F1F3932EFFD899C0C9CC4903A9BAA592DE1251E51A9F17D2FBE"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122025\\v20261020_122025\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498825562167700,
+        "mtime_iso_local": "2026-10-20T17:50:25",
+        "sha256": "D311A30D374F5ABDA0407F247132D341B69EB01B0457369FE5A1F90B8B78BC69"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122025\\v20261020_122025\\model.joblib": {
+        "size_bytes": 142412,
+        "mtime_ns": 1792498825549797700,
+        "mtime_iso_local": "2026-10-20T17:50:25",
+        "sha256": "F030F94BE89E7DAA9C604283613EE61D86C52BF7D95372D8AD8CA0FD5EC6DD9E"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122054\\v20261020_122054\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792498855078237500,
+        "mtime_iso_local": "2026-10-20T17:50:55",
+        "sha256": "5666A7B55D203E9344472D9A552D63454AD17854B7C8FD2CAEDB4AEA48292ACC"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122054\\v20261020_122054\\model.joblib": {
+        "size_bytes": 142140,
+        "mtime_ns": 1792498855066776900,
+        "mtime_iso_local": "2026-10-20T17:50:55",
+        "sha256": "989C61DF91E47C9558230F40DD87DECCAE9DE9259E9AC9C49AF9F4AC8475CA88"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122058\\v20261020_122058\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498859124871300,
+        "mtime_iso_local": "2026-10-20T17:50:59",
+        "sha256": "C4FB9B09F50F5300AC0632946235965CF35CBA1A4A8A9C9314B3E1F41F190ED7"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122058\\v20261020_122058\\model.joblib": {
+        "size_bytes": 142460,
+        "mtime_ns": 1792498859113460200,
+        "mtime_iso_local": "2026-10-20T17:50:59",
+        "sha256": "37B199E9EEA32592657B20666B3796C73C7F86EFB4ED98DD0C232A596E8FE76D"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122125\\v20261020_122125\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498885775218900,
+        "mtime_iso_local": "2026-10-20T17:51:25",
+        "sha256": "EFF4E40688D5563AD7EB4D9D2C2A325C9AD7E26875C365F409F5EFF34140E1B2"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122125\\v20261020_122125\\model.joblib": {
+        "size_bytes": 142684,
+        "mtime_ns": 1792498885763701000,
+        "mtime_iso_local": "2026-10-20T17:51:25",
+        "sha256": "63D74A54135DF73E7B65EE10E3A6DB50352189D6E261C3AC624C8B2403B9BB76"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122155\\v20261020_122155\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792498915292252900,
+        "mtime_iso_local": "2026-10-20T17:51:55",
+        "sha256": "ED1BDDFB0CE4A36240EEEC0789AB795B52CF617A1E21D1D2D97F6C9F5420339C"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122155\\v20261020_122155\\model.joblib": {
+        "size_bytes": 142540,
+        "mtime_ns": 1792498915282091200,
+        "mtime_iso_local": "2026-10-20T17:51:55",
+        "sha256": "4C993EFE3AC1E19E9756E328E16FEB2ABB878261C0CBCD5CD0B8C027667422B4"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122159\\v20261020_122159\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498919381890600,
+        "mtime_iso_local": "2026-10-20T17:51:59",
+        "sha256": "433300219A3F55789CE39557D62D5260782F0BC271FEAE27124CE1FFADFE6EAD"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122159\\v20261020_122159\\model.joblib": {
+        "size_bytes": 142476,
+        "mtime_ns": 1792498919370748700,
+        "mtime_iso_local": "2026-10-20T17:51:59",
+        "sha256": "EA4A5E0D7C21F206E5F8E5E34F3D668B597C863ADBEBDCBCF0ACC9EC08E623E5"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122225\\v20261020_122225\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498945950125700,
+        "mtime_iso_local": "2026-10-20T17:52:25",
+        "sha256": "4947647CDFD165341457ABA506F16AFE1B4CD6F825A7BF5CFB39B7DFDF83CA29"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122225\\v20261020_122225\\model.joblib": {
+        "size_bytes": 142636,
+        "mtime_ns": 1792498945940466100,
+        "mtime_iso_local": "2026-10-20T17:52:25",
+        "sha256": "097E015B3411792F83C77C05B919FA2DB69C52967C502CDC6FFDDF7AE28267D6"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122259\\v20261020_122259\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792498979636628400,
+        "mtime_iso_local": "2026-10-20T17:52:59",
+        "sha256": "700E5991F893799B82FA042830460D42233A12DC7A09097F7947B523791F4483"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122259\\v20261020_122259\\model.joblib": {
+        "size_bytes": 142588,
+        "mtime_ns": 1792498979625626400,
+        "mtime_iso_local": "2026-10-20T17:52:59",
+        "sha256": "7EE7D1530F75538E23476D15E845D5AE059D829A8AE6948DDED723DDB7904719"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122326\\v20261020_122326\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792499006185848300,
+        "mtime_iso_local": "2026-10-20T17:53:26",
+        "sha256": "0F3575D4218E58B4801170CE99E3E659A36D645353E552FAC0959BDCAE2F9B36"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122326\\v20261020_122326\\model.joblib": {
+        "size_bytes": 142652,
+        "mtime_ns": 1792499006174543700,
+        "mtime_iso_local": "2026-10-20T17:53:26",
+        "sha256": "2F0F237D3D4CE4192EAFE383118BDE134022236A35A3DE99C3B478C1D55B2FAB"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122355\\v20261020_122355\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792499035716006500,
+        "mtime_iso_local": "2026-10-20T17:53:55",
+        "sha256": "08154435E07FE2CB996FD0E7E36831BF30C10EAD0CF74AF7B9E044C7A6332075"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122355\\v20261020_122355\\model.joblib": {
+        "size_bytes": 142428,
+        "mtime_ns": 1792499035705006100,
+        "mtime_iso_local": "2026-10-20T17:53:55",
+        "sha256": "E95BF933080312850B822E7C95694FAEDAA96577A11D4730626584E030D3B003"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122359\\v20261020_122359\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792499039895238500,
+        "mtime_iso_local": "2026-10-20T17:53:59",
+        "sha256": "10B5332EFC252E3ABC66D58DF5F4A1F918C0369FEE36DA3DE34A27B3ABA6E0F1"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122359\\v20261020_122359\\model.joblib": {
+        "size_bytes": 142668,
+        "mtime_ns": 1792499039885031300,
+        "mtime_iso_local": "2026-10-20T17:53:59",
+        "sha256": "C528A2AFC6543EE79053FEB30977DEE48AF71AED41A2AC0EA321A476018B4A5A"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122426\\v20261020_122426\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792499066409318300,
+        "mtime_iso_local": "2026-10-20T17:54:26",
+        "sha256": "216C69F39922805DFF69ABC74E62609975E67BCFAE3D9F79A12501CA49C0F35E"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122426\\v20261020_122426\\model.joblib": {
+        "size_bytes": 142780,
+        "mtime_ns": 1792499066401238600,
+        "mtime_iso_local": "2026-10-20T17:54:26",
+        "sha256": "A3D989DF9DF9799C8F2C013615DC9BCADEF782069C8859FC229FE8E10038C45C"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122455\\v20261020_122455\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792499095931193800,
+        "mtime_iso_local": "2026-10-20T17:54:55",
+        "sha256": "A5378D0E3E5B59A942046CC49177011D2DFD98B785BB6CDA015F28FBD1DF33B5"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122455\\v20261020_122455\\model.joblib": {
+        "size_bytes": 142748,
+        "mtime_ns": 1792499095921882900,
+        "mtime_iso_local": "2026-10-20T17:54:55",
+        "sha256": "CC13AC8B2DB716DD8A41765C5C99F010FE11171DF1A80962441E12B68B45AFA9"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122556\\v20261020_122556\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792499156159927300,
+        "mtime_iso_local": "2026-10-20T17:55:56",
+        "sha256": "1D4F12227A95549C2C6B5587FBD1CE2C5C15AA233B65F63BF664E09DCA3A5746"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122556\\v20261020_122556\\model.joblib": {
+        "size_bytes": 143148,
+        "mtime_ns": 1792499156151867500,
+        "mtime_iso_local": "2026-10-20T17:55:56",
+        "sha256": "5B334002EF44B3716D49A2438A7AAF5B1DC7A3702045FF0C687A42ED6632E709"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122626\\v20261020_122626\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792499186727241800,
+        "mtime_iso_local": "2026-10-20T17:56:26",
+        "sha256": "B7C5EBF1B7079B7D7ABAF5E892967DF7D7AC775672B059FB40A3F35B4B939B64"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122626\\v20261020_122626\\model.joblib": {
+        "size_bytes": 143164,
+        "mtime_ns": 1792499186717243400,
+        "mtime_iso_local": "2026-10-20T17:56:26",
+        "sha256": "81C7607DBF752689C319094D479ADCBE0399D814C9F4B3A6AF876163B190139A"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122656\\v20261020_122656\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792499216381198900,
+        "mtime_iso_local": "2026-10-20T17:56:56",
+        "sha256": "4FCCD8BE28AB68DBBF512E3ED5645BAE45426C613A9952B35CB0CF1E4B7D9226"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122656\\v20261020_122656\\model.joblib": {
+        "size_bytes": 143036,
+        "mtime_ns": 1792499216370192900,
+        "mtime_iso_local": "2026-10-20T17:56:56",
+        "sha256": "3DAAAD0FE1132719BE23DA3064A8212F91E750E8876A1E75894D9609FAFF1A62"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122700\\v20261020_122700\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792499220493371200,
+        "mtime_iso_local": "2026-10-20T17:57:00",
+        "sha256": "CF139DBDE48A4CA285CE3562048E711A8DDF73E415E1BF0C1DF46CC61FB0BBA9"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122700\\v20261020_122700\\model.joblib": {
+        "size_bytes": 142940,
+        "mtime_ns": 1792499220484371000,
+        "mtime_iso_local": "2026-10-20T17:57:00",
+        "sha256": "7D23C26D04C9F6CB271582EF0547BE7A0C11D39B28D2550569D55279053596B3"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122726\\v20261020_122726\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792499246902118200,
+        "mtime_iso_local": "2026-10-20T17:57:26",
+        "sha256": "B65C912B85E8FE81B429D3F250D9D0F57C1554A8726DFADD19E7559D5D24BB70"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_122726\\v20261020_122726\\model.joblib": {
+        "size_bytes": 142940,
+        "mtime_ns": 1792499246893119300,
+        "mtime_iso_local": "2026-10-20T17:57:26",
+        "sha256": "7D23C26D04C9F6CB271582EF0547BE7A0C11D39B28D2550569D55279053596B3"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_140533\\v20261020_140533\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792505133685109500,
+        "mtime_iso_local": "2026-10-20T19:35:33",
+        "sha256": "6DFAEAFC6D7016BC05960F18552961B5392C06246E354C92BEA18594DE443D4F"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_140533\\v20261020_140533\\model.joblib": {
+        "size_bytes": 143020,
+        "mtime_ns": 1792505133674102100,
+        "mtime_iso_local": "2026-10-20T19:35:33",
+        "sha256": "0E43D6CCA95E51899242D24B9C16FA24E49DE01D49CED92B2B39A37EE8AAB45F"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_140602\\v20261020_140602\\metadata.json": {
+        "size_bytes": 1168,
+        "mtime_ns": 1792505163053098200,
+        "mtime_iso_local": "2026-10-20T19:36:03",
+        "sha256": "0CCC9B967D30E0A669A14DA1BD512F57A27E5322DD1F43CF015FD4B723CCE2E2"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_140602\\v20261020_140602\\model.joblib": {
+        "size_bytes": 143020,
+        "mtime_ns": 1792505163038807100,
+        "mtime_iso_local": "2026-10-20T19:36:03",
+        "sha256": "12E104E1863AE951EA813F2E173A2972E90A8559D5956A97BD1B1E1D0771C9C2"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_140606\\v20261020_140606\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792505166949384100,
+        "mtime_iso_local": "2026-10-20T19:36:06",
+        "sha256": "CBE0CDB0F0F1AE83AAB95E2773D02CD10BFCBEF958393136A78B7ED5D9277295"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_140606\\v20261020_140606\\model.joblib": {
+        "size_bytes": 143020,
+        "mtime_ns": 1792505166939659500,
+        "mtime_iso_local": "2026-10-20T19:36:06",
+        "sha256": "0E43D6CCA95E51899242D24B9C16FA24E49DE01D49CED92B2B39A37EE8AAB45F"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_140808\\v20261020_140808\\metadata.json": {
+        "size_bytes": 1443,
+        "mtime_ns": 1792505288920030500,
+        "mtime_iso_local": "2026-10-20T19:38:08",
+        "sha256": "67BC2AC75B93F472DC9D1D15865168E1ACCE87F0FA4B3DB64377E4E36A39ED62"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_140808\\v20261020_140808\\model.joblib": {
+        "size_bytes": 143068,
+        "mtime_ns": 1792505288908809000,
+        "mtime_iso_local": "2026-10-20T19:38:08",
+        "sha256": "5F50E9C0F389E419F1D57EC0C61BC5DFB4749B3D0D924DFE15944C7BAE6EAB81"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_144502\\v20261020_144502\\metadata.json": {
+        "size_bytes": 1133,
+        "mtime_ns": 1792507502843201000,
+        "mtime_iso_local": "2026-10-20T20:15:02",
+        "sha256": "D570F93F4408D4B28DE70B5A789381AE6974B84FBFF71BECD98D11DEE6B32D71"
+      },
+      "D:\\ant\\models_store\\lgbm_candidate_v20261020_144502\\v20261020_144502\\model.joblib": {
+        "size_bytes": 129772,
+        "mtime_ns": 1792507502833291500,
+        "mtime_iso_local": "2026-10-20T20:15:02",
+        "sha256": "74B5DFB6CD6E3FCA952BE163BF63040E5C5942FF3BB4EDBD3713A315E5C8EB95"
+      },
+      "D:\\ant\\models_store\\lgbm_multiclass_candidate\\v20261020_145200\\metadata.json": {
+        "size_bytes": 1052,
+        "mtime_ns": 1792507920878149500,
+        "mtime_iso_local": "2026-10-20T20:22:00",
+        "sha256": "A1102A41EFC10747753BD1E67882D2B6BCBA2122FB435DB2EF7E7FCF3DDED874"
+      },
+      "D:\\ant\\models_store\\lgbm_multiclass_candidate\\v20261020_145200\\model.joblib": {
+        "size_bytes": 129900,
+        "mtime_ns": 1792507920869149400,
+        "mtime_iso_local": "2026-10-20T20:22:00",
+        "sha256": "D76145FE1135E48A80D4BCBC4BB4826416BFF47A95E6706C4F5740260B439B55"
+      },
+      "D:\\ant\\models_store\\lgbm_multiclass_candidate\\v20261022_005844\\accuracy_evaluation_report.json": {
+        "size_bytes": 2131,
+        "mtime_ns": 1792631370414857900,
+        "mtime_iso_local": "2026-10-22T06:39:30",
+        "sha256": "E7B3CC39C0A3D95304C15FB0B6D738B0BC7925CBC50E335047C5E73E02B4DBB9"
+      },
+      "D:\\ant\\models_store\\lgbm_multiclass_candidate\\v20261022_005844\\metadata.json": {
+        "size_bytes": 1189,
+        "mtime_ns": 1792630724404622300,
+        "mtime_iso_local": "2026-10-22T06:28:44",
+        "sha256": "6D33D581EAD3FC579F114F7DE18E9CA81ED841476D24A21DBAEEC47DC0C85E99"
+      },
+      "D:\\ant\\models_store\\lgbm_multiclass_candidate\\v20261022_005844\\model.joblib": {
+        "size_bytes": 129532,
+        "mtime_ns": 1792630724386011100,
+        "mtime_iso_local": "2026-10-22T06:28:44",
+        "sha256": "C4601A21940DACE393EF7985CC0C7E1A3E06A2BCFD98A904594FF6F8E2C85A4E"
+      },
+      "D:\\ant\\models_store\\lgbm_multiclass_candidate\\v20261022_012518\\accuracy_evaluation_report.json": {
+        "size_bytes": 2158,
+        "mtime_ns": 1793375713410196400,
+        "mtime_iso_local": "2026-10-30T21:25:13",
+        "sha256": "1A4786BAF204E0F09CD5DA03840EAB074AA222775059E1E869A0C7A54642DF60"
+      },
+      "D:\\ant\\models_store\\lgbm_multiclass_candidate\\v20261022_012518\\metadata.json": {
+        "size_bytes": 1555,
+        "mtime_ns": 1792632318463818300,
+        "mtime_iso_local": "2026-10-22T06:55:18",
+        "sha256": "3369DDF6062B584E5E32B114C74E9691EC766F8D6BC825F9ADA70520A3E42327"
+      },
+      "D:\\ant\\models_store\\lgbm_multiclass_candidate\\v20261022_012518\\model.joblib": {
+        "size_bytes": 138668,
+        "mtime_ns": 1792632318453819400,
+        "mtime_iso_local": "2026-10-22T06:55:18",
+        "sha256": "868F34B26F396399FC903113AB2AED912A340E1FA4AD9834009C1B4FE535508F"
+      },
+      "D:\\ant\\models_store\\lgbm_multiclass_candidate\\v20261022_012518\\walk_forward_accuracy_report.json": {
+        "size_bytes": 14102,
+        "mtime_ns": 1792632318472423200,
+        "mtime_iso_local": "2026-10-22T06:55:18",
+        "sha256": "D23FED24761C462764429163C05EB75155473AD7D87801D65612799B1A98067F"
+      }
+    },
+    "ant_models_candidates": {
+      "D:\\ant\\models\\candidates\\cand_dbg_rej.joblib": {
+        "size_bytes": 6511,
+        "mtime_ns": 1793675217102154500,
+        "mtime_iso_local": "2026-11-03T08:36:57",
+        "sha256": "B6C9442DBF10DEB2A20A3A89475E9EC21555A2BF2095E9DE7AC51C1D76CACE57"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261102_030407.joblib": {
+        "size_bytes": 122009,
+        "mtime_ns": 1793588647474953500,
+        "mtime_iso_local": "2026-11-02T08:34:07",
+        "sha256": "C8FE11EB4F5668248B008E9ACD20003C97DC775D3687B4725F4465427B07C1D5"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261102_030458.joblib": {
+        "size_bytes": 122009,
+        "mtime_ns": 1793588698257002600,
+        "mtime_iso_local": "2026-11-02T08:34:58",
+        "sha256": "14DC40CB8A69DDFD0037F222B9AF895ABDD0F1A36CA4FB7ADD6F18EE3C1265F1"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261102_030524.joblib": {
+        "size_bytes": 122009,
+        "mtime_ns": 1793588724975640400,
+        "mtime_iso_local": "2026-11-02T08:35:24",
+        "sha256": "3307FD400AE8039E6F948EA19C771C923D6B08AF8ED8E4FB8A01D208A426E780"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261102_043118.joblib": {
+        "size_bytes": 123737,
+        "mtime_ns": 1793593878543885100,
+        "mtime_iso_local": "2026-11-02T10:01:18",
+        "sha256": "75557DCB2D391BDF699893A0CBB387B3B7022586AC2982EB728523873FFA7F53"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261102_044842.joblib": {
+        "size_bytes": 123625,
+        "mtime_ns": 1793594922620836200,
+        "mtime_iso_local": "2026-11-02T10:18:42",
+        "sha256": "FCFC914E6A9D933E90703DBAF869BB6AA519D28615F27E1FBAF687BAB6A43E89"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_015953_6a9a15.joblib": {
+        "size_bytes": 325689,
+        "mtime_ns": 1793671193826292400,
+        "mtime_iso_local": "2026-11-03T07:29:53",
+        "sha256": "15440F6C30AF59BCBAB31E69951944D7BE87F7F5154FE5F522D4060C1608F1D3"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_020741_1b28d2.joblib": {
+        "size_bytes": 48185,
+        "mtime_ns": 1793671661231837800,
+        "mtime_iso_local": "2026-11-03T07:37:41",
+        "sha256": "56B1CAFD877BB870DA87766BF97B7B8415E127AC9C4BFC520CBA9C7C2248971A"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_021526_aaef46.joblib": {
+        "size_bytes": 48185,
+        "mtime_ns": 1793672126090220600,
+        "mtime_iso_local": "2026-11-03T07:45:26",
+        "sha256": "E89698F26120D047EF1A0DCCE4E67E23550B1FCA2CF3D84D101B75D54B2AFA0A"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_022747_61c446.joblib": {
+        "size_bytes": 28415,
+        "mtime_ns": 1793672867821052000,
+        "mtime_iso_local": "2026-11-03T07:57:47",
+        "sha256": "04B15EEC5EA1EA50AEB9CF633D9F8B658A235F705A1A6A3DECB54417D4AF518B"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_022948_9321cd.joblib": {
+        "size_bytes": 48185,
+        "mtime_ns": 1793672988229662800,
+        "mtime_iso_local": "2026-11-03T07:59:48",
+        "sha256": "56391643A86B2990290C26832BCE0A47129B0FADD24E14C7630B109E247FF280"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_023918_8957f5.joblib": {
+        "size_bytes": 48185,
+        "mtime_ns": 1793673558917948700,
+        "mtime_iso_local": "2026-11-03T08:09:18",
+        "sha256": "5B0498143C50EFD118F4362DDEFE7729C667A2CF950BBFE1BFD5480FB0ADFCA4"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_025640_243146.joblib": {
+        "size_bytes": 48185,
+        "mtime_ns": 1793674600382623700,
+        "mtime_iso_local": "2026-11-03T08:26:40",
+        "sha256": "575177A0B5A3448A6444C4B880EAE10EA8C6C3D0B91CA87FB34E14A1D7BEBC70"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_030017_da38e3.joblib": {
+        "size_bytes": 48185,
+        "mtime_ns": 1793674817467891200,
+        "mtime_iso_local": "2026-11-03T08:30:17",
+        "sha256": "FC9FD6F5C573761473D81D89765160B2A75D85C60CDBCC32EBEDD2627C023FE3"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_030259_c91122.joblib": {
+        "size_bytes": 48185,
+        "mtime_ns": 1793674979095895100,
+        "mtime_iso_local": "2026-11-03T08:32:59",
+        "sha256": "696EC1702F29FE3F8CF31C335DED34B763FBC02D6B8C9E078DAE731E52C3DE1B"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_030451_47a4f8.joblib": {
+        "size_bytes": 48185,
+        "mtime_ns": 1793675091918476600,
+        "mtime_iso_local": "2026-11-03T08:34:51",
+        "sha256": "7DF3B91B2B44466F666683D02EAF118591D166C4A6DC0C82E8FDA4E2958D97B4"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_030739_959f1d.joblib": {
+        "size_bytes": 48185,
+        "mtime_ns": 1793675259245011300,
+        "mtime_iso_local": "2026-11-03T08:37:39",
+        "sha256": "A57353367BDA89646FAB077425D9973F8E04596D6D2F275D1F7DA2E7283BF5B2"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_030934_fc845b.joblib": {
+        "size_bytes": 48185,
+        "mtime_ns": 1793675374803901400,
+        "mtime_iso_local": "2026-11-03T08:39:34",
+        "sha256": "97CBF5CEA413167A1E9D74DDFE0137E1B4C7D836DA0520B1C0D9FEFE8F49959F"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_031228_7ec7d8.joblib": {
+        "size_bytes": 44441,
+        "mtime_ns": 1793675548787481800,
+        "mtime_iso_local": "2026-11-03T08:42:28",
+        "sha256": "1FF9363A0F1A31A2A0401614FDAFCE569A95447A182A1E55F34310202523D672"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_031435_e9c4dc.joblib": {
+        "size_bytes": 48185,
+        "mtime_ns": 1793675675801730100,
+        "mtime_iso_local": "2026-11-03T08:44:35",
+        "sha256": "04C75EA9DC96DE3CE4BF5A17637E70112CBFB0DF3C1C507737E7EC868492BAA1"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_031556_530d57.joblib": {
+        "size_bytes": 48185,
+        "mtime_ns": 1793675756890691300,
+        "mtime_iso_local": "2026-11-03T08:45:56",
+        "sha256": "DCA91C75B5FF9AAB97EE7C5461330101F7182409B8C4732ABA6FB9606E9280E0"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_041000_a0b37c.joblib": {
+        "size_bytes": 325833,
+        "mtime_ns": 1793679001268435400,
+        "mtime_iso_local": "2026-11-03T09:40:01",
+        "sha256": "A0107FDE95829D0FF562022EABD76A1B34AA92A9F9099019138802BBECDBD035"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_043322_6ddf8a.joblib": {
+        "size_bytes": 45657,
+        "mtime_ns": 1793680402141482200,
+        "mtime_iso_local": "2026-11-03T10:03:22",
+        "sha256": "D1165FB84F525175CF0D67D42A81C042682E1DAD21ED241A99334DF35158CD52"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_043444_c5ba0b.joblib": {
+        "size_bytes": 30159,
+        "mtime_ns": 1793680484162386900,
+        "mtime_iso_local": "2026-11-03T10:04:44",
+        "sha256": "20141426CDC283686176CAD1A63912AF2F5D717C97C77D4287E231C52D53E2D8"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261103_044354_ac0b9c.joblib": {
+        "size_bytes": 30159,
+        "mtime_ns": 1793681034558793400,
+        "mtime_iso_local": "2026-11-03T10:13:54",
+        "sha256": "BAA9B38621DDEF263FF50F9A256862857CA20ABEA51C9B2D88F40CD9E78426BD"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261104_125132_881187.joblib": {
+        "size_bytes": 46009,
+        "mtime_ns": 1793796692261680400,
+        "mtime_iso_local": "2026-11-04T18:21:32",
+        "sha256": "7E54A6FF3EA703BFB42DA9E27F9879E5E67FD807D0523DC20CFE5B54899903B7"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261104_125550_968bad.joblib": {
+        "size_bytes": 46009,
+        "mtime_ns": 1793796950158286800,
+        "mtime_iso_local": "2026-11-04T18:25:50",
+        "sha256": "D379229768192A2F9C99EB586EE01E0E8963D217BA2F376B537CFC64FCA3AE69"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261104_130001_375b45.joblib": {
+        "size_bytes": 46009,
+        "mtime_ns": 1793797201698253400,
+        "mtime_iso_local": "2026-11-04T18:30:01",
+        "sha256": "D6459F512AB57319F693D20E5B2FA820ACFEA4AC7FF83734C76F5F668007A72F"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261104_163907_9ede06.joblib": {
+        "size_bytes": 48473,
+        "mtime_ns": 1793810347473058700,
+        "mtime_iso_local": "2026-11-04T22:09:07",
+        "sha256": "4A282B516549891EBC9EFEA9D00E38BECDB7A7BE2E2193D413ECCB0F4FFF8BA7"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261104_164305_f7ed5e.joblib": {
+        "size_bytes": 48473,
+        "mtime_ns": 1793810586070266100,
+        "mtime_iso_local": "2026-11-04T22:13:06",
+        "sha256": "88E60B3153BA20FE4392A7FF8DF9CCCAB6386C0039B5B498A397E9C9A1D31DC2"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261104_165019_f0a145.joblib": {
+        "size_bytes": 48473,
+        "mtime_ns": 1793811019571766700,
+        "mtime_iso_local": "2026-11-04T22:20:19",
+        "sha256": "491294EF7450336F4E9C936468784B82B4F1D48E1BF23AC09F0DC0935D6EDA4F"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261104_165757_83a1a6.joblib": {
+        "size_bytes": 48121,
+        "mtime_ns": 1793811477559480800,
+        "mtime_iso_local": "2026-11-04T22:27:57",
+        "sha256": "9F2E4CECBE799F767DE4F4A8785B49871030A153FEE31CA7C08E75D7C2ED47AF"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261104_170001_4b9e08.joblib": {
+        "size_bytes": 48473,
+        "mtime_ns": 1793811601509707000,
+        "mtime_iso_local": "2026-11-04T22:30:01",
+        "sha256": "2E3FE1957896F8290586606E4FA3AD7B73DDECFC3635623CBCCED989965305B2"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261104_170331_8567a4.joblib": {
+        "size_bytes": 318745,
+        "mtime_ns": 1793811811834141900,
+        "mtime_iso_local": "2026-11-04T22:33:31",
+        "sha256": "7938DB33EFF7B8268CDE5089B5074A36E3702B7400E5E5FD309D243AF60255B7"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261104_170520_7d347c.joblib": {
+        "size_bytes": 318745,
+        "mtime_ns": 1793811921175602000,
+        "mtime_iso_local": "2026-11-04T22:35:21",
+        "sha256": "1E2D6862FEA220C9468DE2CF619F552303A35FD8656FE1F9A9D3FF206E6E4513"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261104_170628_69eee3.joblib": {
+        "size_bytes": 318745,
+        "mtime_ns": 1793811989480139000,
+        "mtime_iso_local": "2026-11-04T22:36:29",
+        "sha256": "970C4502015B7CD1CFA519EBB349BE48D4E9C519832A00A9A306655FF11F54E2"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261104_170728_b2c93b.joblib": {
+        "size_bytes": 318745,
+        "mtime_ns": 1793812049375525300,
+        "mtime_iso_local": "2026-11-04T22:37:29",
+        "sha256": "D2433441C0BCB7992A4E7796F0FDB9617D6CE7304D75CA180A08B3CA53790ECF"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261104_170831_96e3e7.joblib": {
+        "size_bytes": 48473,
+        "mtime_ns": 1793812111931931800,
+        "mtime_iso_local": "2026-11-04T22:38:31",
+        "sha256": "2294F628D166893ED7D6BAA279066887343A2DE7EAB6D7D686DBAB1446610EFC"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_143539_0c8822.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793889340047739000,
+        "mtime_iso_local": "2026-11-05T20:05:40",
+        "sha256": "556712FC3BC3F5B2D27B6332E689023494BCFF2BC4CFD21F56DB7154666DC23F"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_143644_6d7a64.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793889404430617800,
+        "mtime_iso_local": "2026-11-05T20:06:44",
+        "sha256": "273766DEB1563B15778928C5890EE55E460797957395D76D48107755ACD71564"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_143749_a716fb.joblib": {
+        "size_bytes": 328953,
+        "mtime_ns": 1793889470584087800,
+        "mtime_iso_local": "2026-11-05T20:07:50",
+        "sha256": "9DF5C4B9A4B46A5896AA00BFA36BCE213618DF37A6EE07D425F66172AF9FF2A2"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_143945_e7291a.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793889585549331900,
+        "mtime_iso_local": "2026-11-05T20:09:45",
+        "sha256": "D39E21B305BD30DD14D87A2F2DF995247FBCDFCBE4C6A97E9FF3A94D44B671D7"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_144055_72b0e9.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793889655158517400,
+        "mtime_iso_local": "2026-11-05T20:10:55",
+        "sha256": "C7C510444061952725F99A9F421EF7B9324453AE7A2E9952D33F409934EF3F17"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_160609_64e32c.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793894769698206900,
+        "mtime_iso_local": "2026-11-05T21:36:09",
+        "sha256": "D7262D2B17E0FF9332AC8557CD6DDF2E33C9420BC7AF4FBD264BE5ACA34573EE"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_160716_e6851e.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793894836815233700,
+        "mtime_iso_local": "2026-11-05T21:37:16",
+        "sha256": "A8288024FC76C61AFC67C591EAAE44A1808FF1D7C212045F6426D294DF0B4EC6"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_160825_25ccce.joblib": {
+        "size_bytes": 328953,
+        "mtime_ns": 1793894906618721300,
+        "mtime_iso_local": "2026-11-05T21:38:26",
+        "sha256": "0DCA732993221E9F8629A2BC673ED98437AB22998049E04586309BCC93335875"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_160838_16a637.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793894918628713200,
+        "mtime_iso_local": "2026-11-05T21:38:38",
+        "sha256": "AE3E41F470D36F904F6884148C28BF76D97DB91AADBF205CF078079A8EDFCC43"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_160928_32a17d.joblib": {
+        "size_bytes": 6303,
+        "mtime_ns": 1793894968686295800,
+        "mtime_iso_local": "2026-11-05T21:39:28",
+        "sha256": "67955D35E4B121C355A36281472F156DE0B682645A63E5CA44340C0880C03DE1"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_161014_b3f58a.joblib": {
+        "size_bytes": 45849,
+        "mtime_ns": 1793895015491262100,
+        "mtime_iso_local": "2026-11-05T21:40:15",
+        "sha256": "ED704DD358602E6E8336B8042A117EC7CEFF6765F257E3E82332A8D74498BC6B"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_161030_a7b1a8.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793895030755307800,
+        "mtime_iso_local": "2026-11-05T21:40:30",
+        "sha256": "168FB01F36B807C20C55091280A139D33DCD6C717EFCE026213C1874C9A3F1AE"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_161132_d9a788.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793895092592266200,
+        "mtime_iso_local": "2026-11-05T21:41:32",
+        "sha256": "5C88C7B7C45A85A962A4B6964AE260E36F3958AAE063944EC7DBF29DD627D4DC"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_162614_a028f8.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793895974196067300,
+        "mtime_iso_local": "2026-11-05T21:56:14",
+        "sha256": "7D1FD601A403820CE615827ACE63812B8500990F6022D40ABAA7F30C3A783433"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_162650_bec8db.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793896010154114600,
+        "mtime_iso_local": "2026-11-05T21:56:50",
+        "sha256": "50B478C03EF5ED4B1146A4316604303A82CC08998C9811F9B5FE8CDE7231EF2A"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_162811_a0fe62.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793896091753987600,
+        "mtime_iso_local": "2026-11-05T21:58:11",
+        "sha256": "7DAF6FF33D5ED3C19452498122EEE2CCD6845C62CCA5D62B84E6E83BDD34D587"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_162909_ed758f.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793896149804945900,
+        "mtime_iso_local": "2026-11-05T21:59:09",
+        "sha256": "B28672FE89C2D966551B2E352C4D57499CFA98CA168AF72442216C2E4D91B3C4"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_163015_931c7e.joblib": {
+        "size_bytes": 328953,
+        "mtime_ns": 1793896216754865700,
+        "mtime_iso_local": "2026-11-05T22:00:16",
+        "sha256": "EC81D291B73A455CC026B13DDB0830277D6C8F8116DEBA08D96FE30B0FEDAA0F"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_163339_f931d8.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793896419654574800,
+        "mtime_iso_local": "2026-11-05T22:03:39",
+        "sha256": "9FA6B151226BBCEF438798BCE59621327638FCA79765B928C9BEC0DBA19A8BFB"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_163819_85b57d.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793896699641822800,
+        "mtime_iso_local": "2026-11-05T22:08:19",
+        "sha256": "51F307F135484E74D7BB9F49E9E0622F67BA99A21F3ABEFF82B24AF249170CB1"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_163953_000607.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793896794003737900,
+        "mtime_iso_local": "2026-11-05T22:09:54",
+        "sha256": "EB4C8FF48E04487195A23FDF1A4BA2A94B2F69C6DA1DF9AE6761D7391F267FBE"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_163953_effcba.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793896794391970900,
+        "mtime_iso_local": "2026-11-05T22:09:54",
+        "sha256": "46905536DD7B246EBF05903EEE6A091472425886F47BE4875A8ADF4DEFDEBD25"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261105_164000_f5a192.joblib": {
+        "size_bytes": 47977,
+        "mtime_ns": 1793896800168575500,
+        "mtime_iso_local": "2026-11-05T22:10:00",
+        "sha256": "AFA6C025DD5487DB542B1D126488448B4589EFB3B6AA1B6A855985D383B70C46"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_044627_642a0d.joblib": {
+        "size_bytes": 50041,
+        "mtime_ns": 1793940388473153800,
+        "mtime_iso_local": "2026-11-06T10:16:28",
+        "sha256": "20D9F5F9ADDF7080A8B2D9FDE378FCDB9B375DA0423C4E219844FB3723023CEB"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_044638_57d5a1.joblib": {
+        "size_bytes": 50041,
+        "mtime_ns": 1793940398343830600,
+        "mtime_iso_local": "2026-11-06T10:16:38",
+        "sha256": "D7F32B97A31ADC689BA236860DD6787D2512CF51F2A2C05388C9F56E3EF0ECF8"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_044954_017995.joblib": {
+        "size_bytes": 50041,
+        "mtime_ns": 1793940595392382900,
+        "mtime_iso_local": "2026-11-06T10:19:55",
+        "sha256": "A8E2A80BA13D040521031AB8C888B2380DABEDC4E1CD7FC4D8D1C6CAD8044D7A"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_045005_80de04.joblib": {
+        "size_bytes": 50041,
+        "mtime_ns": 1793940605231295100,
+        "mtime_iso_local": "2026-11-06T10:20:05",
+        "sha256": "26E6581F367CC27620050D7D40E17C70CF26C3A2F455A12585A626A994C7B3D7"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_050032_c297ac.joblib": {
+        "size_bytes": 49561,
+        "mtime_ns": 1793941233034128400,
+        "mtime_iso_local": "2026-11-06T10:30:33",
+        "sha256": "EBCDCADAC7C3DB0186D22CC11BCD5672495E8739F6907AC882EC6E66FEF26259"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_050159_f80573.joblib": {
+        "size_bytes": 47961,
+        "mtime_ns": 1793941320473482900,
+        "mtime_iso_local": "2026-11-06T10:32:00",
+        "sha256": "A578E67A46C1ADE97338A5571A2EB618F9A32ECA95F30CCB12699573B29DE640"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_050200_8c884a.joblib": {
+        "size_bytes": 47961,
+        "mtime_ns": 1793941320684804000,
+        "mtime_iso_local": "2026-11-06T10:32:00",
+        "sha256": "71EEC123E185C6BD8DBD2A06EE428FFD7FC44B073E4C7DF50233C1B5017ED461"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_050211_93ba20.joblib": {
+        "size_bytes": 49561,
+        "mtime_ns": 1793941332013531900,
+        "mtime_iso_local": "2026-11-06T10:32:12",
+        "sha256": "47DD316BC1CF105E134A0E22C780E6997D435F5A48F57F3C1ACD93E3A7689EF1"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_051326_0c37a3.joblib": {
+        "size_bytes": 47785,
+        "mtime_ns": 1793942007475726700,
+        "mtime_iso_local": "2026-11-06T10:43:27",
+        "sha256": "1359DD1E2F46EF79B5D42A35CBF74E43695675406605BEBC706AAA8A7A9AC44B"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_051332_5a7a3b.joblib": {
+        "size_bytes": 47753,
+        "mtime_ns": 1793942012607527600,
+        "mtime_iso_local": "2026-11-06T10:43:32",
+        "sha256": "94BAB49B11E291C0DF62D81D0BE49D05B3F13EC6EC341A3661979B0BAED7689B"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_053656_f0a8ca.joblib": {
+        "size_bytes": 47705,
+        "mtime_ns": 1793943416224849700,
+        "mtime_iso_local": "2026-11-06T11:06:56",
+        "sha256": "3BEA6E650B18171656D769AD75964B18BC1F16A45C8BC5CFC894F8AFF3011DAB"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_053710_27c6a5.joblib": {
+        "size_bytes": 47721,
+        "mtime_ns": 1793943430104866500,
+        "mtime_iso_local": "2026-11-06T11:07:10",
+        "sha256": "80907D55627DEE5968997D0B32BE2C4319F531697E2F158D522DF24FBE912042"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_053812_752ed6.joblib": {
+        "size_bytes": 47705,
+        "mtime_ns": 1793943493650649100,
+        "mtime_iso_local": "2026-11-06T11:08:13",
+        "sha256": "00D1015B93E51FF8783B3B9DD9187FEA9D7EA5B94D4FB367DEA813E7FEAE38D0"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_053812_90e345.joblib": {
+        "size_bytes": 47705,
+        "mtime_ns": 1793943493300167600,
+        "mtime_iso_local": "2026-11-06T11:08:13",
+        "sha256": "AC735A6B96B890DBD2020557D7A5F0259F244C6764D5A46C393F83A8698B3E58"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_053820_7fbe2a.joblib": {
+        "size_bytes": 47705,
+        "mtime_ns": 1793943500511771400,
+        "mtime_iso_local": "2026-11-06T11:08:20",
+        "sha256": "FA3A60E94D98CD830709EFB97BC892A4F458C08449DBA8CA73B50E9441E8FC27"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_053832_5cc2e2.joblib": {
+        "size_bytes": 47705,
+        "mtime_ns": 1793943512488417800,
+        "mtime_iso_local": "2026-11-06T11:08:32",
+        "sha256": "99687BECC2AAE5D0CF1171182522B0721F60A1866806C146DB8C9A5BD1966E7B"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_053928_a64a5c.joblib": {
+        "size_bytes": 47705,
+        "mtime_ns": 1793943568944520900,
+        "mtime_iso_local": "2026-11-06T11:09:28",
+        "sha256": "29B996F12F00971FD0FFCF438A28493DEE843892C59B504732C9D8F0FF278A56"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_054041_bb3974.joblib": {
+        "size_bytes": 47705,
+        "mtime_ns": 1793943642662814100,
+        "mtime_iso_local": "2026-11-06T11:10:42",
+        "sha256": "254E9929E60395C38CE65C64020D2B81825C30FEE85C25BCC187498E5B206739"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_054042_ae2841.joblib": {
+        "size_bytes": 47705,
+        "mtime_ns": 1793943642922597300,
+        "mtime_iso_local": "2026-11-06T11:10:42",
+        "sha256": "1D43C25A8FC0696BF94AEA3B139C7580EB3DA2296C62E6469DCEDD286B98AE37"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_054049_a67685.joblib": {
+        "size_bytes": 47705,
+        "mtime_ns": 1793943649501912100,
+        "mtime_iso_local": "2026-11-06T11:10:49",
+        "sha256": "8926DCD0E6378B667FAB17B8449B7E68CC0C4D3918E833F614FEB5E68E07BDD9"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_061248_7ea3e8.joblib": {
+        "size_bytes": 47577,
+        "mtime_ns": 1793945569359225400,
+        "mtime_iso_local": "2026-11-06T11:42:49",
+        "sha256": "B9C570CC5B48F0B08D9572797993F1FDEBC9790D64DA50C1B6C45581336A6100"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_061259_592676.joblib": {
+        "size_bytes": 47593,
+        "mtime_ns": 1793945579785592700,
+        "mtime_iso_local": "2026-11-06T11:42:59",
+        "sha256": "6186A28D3123040C77E5FB94C69E4E416A85CAA728049042E1A3EA92C72C288F"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_061722_6e12a7.joblib": {
+        "size_bytes": 47593,
+        "mtime_ns": 1793945843607808200,
+        "mtime_iso_local": "2026-11-06T11:47:23",
+        "sha256": "B3EFC3F79E85EEDEBCBA95C8B63A8DE4DA81F11156E32A3ADDAFBEA4A2336216"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_061733_127121.joblib": {
+        "size_bytes": 47593,
+        "mtime_ns": 1793945853690499200,
+        "mtime_iso_local": "2026-11-06T11:47:33",
+        "sha256": "CB43C948AE77E87A00132DCE71444F7E9F7D7D498041D4707BF9CC54603A4584"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_073125_160fd3.joblib": {
+        "size_bytes": 46873,
+        "mtime_ns": 1793950286553224200,
+        "mtime_iso_local": "2026-11-06T13:01:26",
+        "sha256": "CB17C3811DCEACAC484B39805AFBBC0C55DCA704DDD0283BC52C6BC3501BB10F"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261106_073130_979fbf.joblib": {
+        "size_bytes": 46665,
+        "mtime_ns": 1793950290598826900,
+        "mtime_iso_local": "2026-11-06T13:01:30",
+        "sha256": "8593E95F04532E2D14E8FA825322075DAF81C7C9B97BEEF949EEEDCBC4BD09EB"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_111330_3335d1.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794050011728018300,
+        "mtime_iso_local": "2026-11-07T16:43:31",
+        "sha256": "6509A0AB370CE893E56129F5331030AEDE8C1E04916C4F011D4DF575A954FB61"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_111335_3d7fab.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794050015661089300,
+        "mtime_iso_local": "2026-11-07T16:43:35",
+        "sha256": "B61F917AADCC014B3AF8B3EF9568D10E7808B668DF064C4685ED17B1E2620E8A"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_111450_217044.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794050090354530600,
+        "mtime_iso_local": "2026-11-07T16:44:50",
+        "sha256": "90100245896BA433A27B6A83A0CE7B34B3ACABE3FCF23452E8909062DADC0FF2"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_111600_106cee.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794050161515363100,
+        "mtime_iso_local": "2026-11-07T16:46:01",
+        "sha256": "BEF55F4FD7A83D4B81333F3883CB096F044A15A87EEBE9F5C347C41B1DF947A6"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_111600_85060a.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794050161160529000,
+        "mtime_iso_local": "2026-11-07T16:46:01",
+        "sha256": "050E79B6A294FAD383147394B074C8C37F5027E960211D729B8B2F79876BFA05"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_111613_1f4fba.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794050173209311100,
+        "mtime_iso_local": "2026-11-07T16:46:13",
+        "sha256": "EDD937E8FB1868F73F8A11D17B625D41FC4DA7C8794661BF0D6D01AE2D57E60E"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_112259_ca1cc9.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794050579081775400,
+        "mtime_iso_local": "2026-11-07T16:52:59",
+        "sha256": "4312184518E24DD13FA7F7CF5B1F7CE210B60DA57E0A38AC2BA1640F99E82197"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_112459_33142e.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794050700704414200,
+        "mtime_iso_local": "2026-11-07T16:55:00",
+        "sha256": "2EAA4D59051FBAEF086D568B9A828304F3BBE2F6937E3DE44F5C678A8D56C351"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_112500_b87b0d.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794050701043679300,
+        "mtime_iso_local": "2026-11-07T16:55:01",
+        "sha256": "7C0D75E65E941451126957753975F4821DE06EBA468ABA7BA9C3A4D241478625"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_112507_2cdd32.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794050707790947300,
+        "mtime_iso_local": "2026-11-07T16:55:07",
+        "sha256": "D8C28F325CF5B5FD4D9C833ED4BA68AB594E03B1B7CF22EEF9A035B8AC176E4F"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_113530_1fe20e.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794051331050576400,
+        "mtime_iso_local": "2026-11-07T17:05:31",
+        "sha256": "87CF6CB037C925A9F90FC83ED51A36F974CFA0A35F79428FA60881C67E049D8B"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_113646_c97ccc.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794051407870605900,
+        "mtime_iso_local": "2026-11-07T17:06:47",
+        "sha256": "57ECAAC16B3C4089A51EB4D41085D39E85DE0D0616F31E4A34B9ABDEE3D4390A"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_113647_cd1205.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794051408141814800,
+        "mtime_iso_local": "2026-11-07T17:06:48",
+        "sha256": "D4C9D8BE43F3821301CC2BBDC35D6EEF030B8E160BC296377911DB9D06F450A8"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_113654_9abbab.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794051414154531000,
+        "mtime_iso_local": "2026-11-07T17:06:54",
+        "sha256": "D58FE40CBCB7928E53D8A0C9B69E53C6095859C5A8CE149E2CA682F5B55E961C"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_130805_669f4c.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794056886667986100,
+        "mtime_iso_local": "2026-11-07T18:38:06",
+        "sha256": "1EAFB7E6968A40355389238C78D496A70E8F5F07B59666B158665EB6733BF864"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_130811_168633.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794056891264898300,
+        "mtime_iso_local": "2026-11-07T18:38:11",
+        "sha256": "84F599994440AD9124DE5537BD7C93E548A584E9C0CFAFDC49A8AE50E74AD419"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_131258_b250fd.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794057178370051400,
+        "mtime_iso_local": "2026-11-07T18:42:58",
+        "sha256": "112D7A7240676BFC731F84DCD7D99633248C363428C7DD2E2D7BC3802FCD1192"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_131358_db2301.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794057239899045100,
+        "mtime_iso_local": "2026-11-07T18:43:59",
+        "sha256": "68461F28CFCC4B852D498F1315B3FD440AD52515A20F8E3FBE369F948D6CA385"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_131359_1cb2d1.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794057240179563400,
+        "mtime_iso_local": "2026-11-07T18:44:00",
+        "sha256": "0C3415AB2F233F94A9D0A23161A38E87F6A35915DF87DF45F0A4F3E8E703E71B"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261107_131405_edb40d.joblib": {
+        "size_bytes": 49337,
+        "mtime_ns": 1794057245686656100,
+        "mtime_iso_local": "2026-11-07T18:44:05",
+        "sha256": "8DD810E24363D49AFF0CBC04F86179852D17179BC3BD9A00B78EE53AD5C072FB"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261110_034206_8046e6.joblib": {
+        "size_bytes": 49577,
+        "mtime_ns": 1794282126922311500,
+        "mtime_iso_local": "2026-11-10T09:12:06",
+        "sha256": "F381E898D424F0CABC085405977052BE7F12B71A08A5F15140D719E24A79F601"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261110_034213_f7de5f.joblib": {
+        "size_bytes": 49577,
+        "mtime_ns": 1794282133269388400,
+        "mtime_iso_local": "2026-11-10T09:12:13",
+        "sha256": "AD093FB4CB909BFAE8E6D214A22289C5207B54A8E5E896F57B5238C97ED8B8F3"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_042128_c20b28.joblib": {
+        "size_bytes": 329625,
+        "mtime_ns": 1796962888951038400,
+        "mtime_iso_local": "2026-12-11T09:51:28",
+        "sha256": "955A8DB1F382DF815988921D06D96F7313D43DF3866F7B9EDC9DCCC5F2D13CDF"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_042133_1ed7dc.joblib": {
+        "size_bytes": 329625,
+        "mtime_ns": 1796962898991021700,
+        "mtime_iso_local": "2026-12-11T09:51:38",
+        "sha256": "24D430DDC472588FEE6B836545ED56290D702DD2963DCB142E4BDA7F59BD215E"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_042441_895d32.joblib": {
+        "size_bytes": 329625,
+        "mtime_ns": 1796963082032378200,
+        "mtime_iso_local": "2026-12-11T09:54:42",
+        "sha256": "F05353339F833B475541B862A2C9CBDE328D99490F5BB2B25EEFE0EFCDFEA71F"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_042743_b7cbc5.joblib": {
+        "size_bytes": 329673,
+        "mtime_ns": 1796963265158897500,
+        "mtime_iso_local": "2026-12-11T09:57:45",
+        "sha256": "6E62622982B26D4147AEC9B9ACD795934B4B3535EDD884ACED4A93CCB4AFF8E8"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_043047_ecc45d.joblib": {
+        "size_bytes": 329769,
+        "mtime_ns": 1796963448437304000,
+        "mtime_iso_local": "2026-12-11T10:00:48",
+        "sha256": "33823D39DBB9F00D374153E97D05E8205EBA39EB2D300F81827A26ED18CE9ADF"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_043350_b8f667.joblib": {
+        "size_bytes": 329305,
+        "mtime_ns": 1796963631669188400,
+        "mtime_iso_local": "2026-12-11T10:03:51",
+        "sha256": "200E77566965BA4A3EAFB68DFEAA6BFB77ED88AB98B8C3C01B05E08BDAFC0E99"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_043655_29d3d5.joblib": {
+        "size_bytes": 329657,
+        "mtime_ns": 1796963817452266800,
+        "mtime_iso_local": "2026-12-11T10:06:57",
+        "sha256": "C2D76F3DAB495202EEEDA2544CBD8EBB9657B2C2B95E3F7CB51A604F841E3B8A"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_044001_246607.joblib": {
+        "size_bytes": 330121,
+        "mtime_ns": 1796964003532128900,
+        "mtime_iso_local": "2026-12-11T10:10:03",
+        "sha256": "0DFFA0A1E41876B4FDE6D111BF3BB53EEF68EDD5DC859DC34D5CF5C0F2DFA767"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_044306_14fd3c.joblib": {
+        "size_bytes": 329689,
+        "mtime_ns": 1796964187566950900,
+        "mtime_iso_local": "2026-12-11T10:13:07",
+        "sha256": "9C296EB0FC7C0062CA17C4F7AC0E28E75528766AB4BF3FE84BF0C849872A0B23"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_044610_b68f18.joblib": {
+        "size_bytes": 327193,
+        "mtime_ns": 1796964371553875400,
+        "mtime_iso_local": "2026-12-11T10:16:11",
+        "sha256": "71F70402081E0F342880F811173266A803123B69E07A8031AE3697D293AC8F8D"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_044914_ee7156.joblib": {
+        "size_bytes": 330489,
+        "mtime_ns": 1796964555017736600,
+        "mtime_iso_local": "2026-12-11T10:19:15",
+        "sha256": "B4488F9A1AB655CB908122F1138160F5355400AB3CC128EF2A03ABCBF1BDB3C5"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_045217_daf3e7.joblib": {
+        "size_bytes": 327401,
+        "mtime_ns": 1796964738542625400,
+        "mtime_iso_local": "2026-12-11T10:22:18",
+        "sha256": "0268073707795308D9FFECA5CFF1A1DBE738F3FEC526540B00DBF0AE2F136B77"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_045520_b1967a.joblib": {
+        "size_bytes": 330329,
+        "mtime_ns": 1796964921982982900,
+        "mtime_iso_local": "2026-12-11T10:25:21",
+        "sha256": "583F05407881E60261DD937D2A8BE2EE3DB6F9BBBEB02DB15F14074A19C014E9"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_045824_3ecd60.joblib": {
+        "size_bytes": 330329,
+        "mtime_ns": 1796965105791730100,
+        "mtime_iso_local": "2026-12-11T10:28:25",
+        "sha256": "359E889A579C3E5E634EE41971D790285C16B52710DD7B08777FAC574B04855B"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_050128_e8288c.joblib": {
+        "size_bytes": 330409,
+        "mtime_ns": 1796965289392024900,
+        "mtime_iso_local": "2026-12-11T10:31:29",
+        "sha256": "74283914181C925D4D5F1E2D77A2E65735D06555C6EFCE6A25C5782560337B00"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_050431_000358.joblib": {
+        "size_bytes": 330505,
+        "mtime_ns": 1796965472942331200,
+        "mtime_iso_local": "2026-12-11T10:34:32",
+        "sha256": "59E773427E52D16CDD422BD97B1B43D15EB5E9B16CFC06DDEB0D99CFD74D9C05"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_050739_3cfaf5.joblib": {
+        "size_bytes": 331017,
+        "mtime_ns": 1796965662069587900,
+        "mtime_iso_local": "2026-12-11T10:37:42",
+        "sha256": "02C09BCD08531BE6314D9F6A008719A81FBD4A13F6E3C6A394A7C7D51B7AFE31"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_051044_b6c4de.joblib": {
+        "size_bytes": 328537,
+        "mtime_ns": 1796965846199420200,
+        "mtime_iso_local": "2026-12-11T10:40:46",
+        "sha256": "7C544B1E85F984A53DC483F71B75E9658B2EA785BE6ECDCB63A9E78AEC889133"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_051349_531fd2.joblib": {
+        "size_bytes": 330825,
+        "mtime_ns": 1796966030401480100,
+        "mtime_iso_local": "2026-12-11T10:43:50",
+        "sha256": "D6332F5131FC685238DEECC6574C21573B790E74DE5DDC8CA659F9B1D6A1660E"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_051653_52078e.joblib": {
+        "size_bytes": 331081,
+        "mtime_ns": 1796966214348508800,
+        "mtime_iso_local": "2026-12-11T10:46:54",
+        "sha256": "1247FAA3A8038B3982998FA451CC84E7991758D492CFE79ED69D0F2CB35FBE08"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_052000_378641.joblib": {
+        "size_bytes": 329929,
+        "mtime_ns": 1796966402661528700,
+        "mtime_iso_local": "2026-12-11T10:50:02",
+        "sha256": "0C99A44F63D059EAEFAA00EE5B289549F64E9B63EFC25C43102BBAB1B33489E0"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_052308_a878b0.joblib": {
+        "size_bytes": 319577,
+        "mtime_ns": 1796966590484667700,
+        "mtime_iso_local": "2026-12-11T10:53:10",
+        "sha256": "564A2CA39CA01496F428FB97156448921DD636C77738CCE081B8118ECB12D96C"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_052616_d15c76.joblib": {
+        "size_bytes": 315721,
+        "mtime_ns": 1796966777554654600,
+        "mtime_iso_local": "2026-12-11T10:56:17",
+        "sha256": "015CFF5CD64E091F8A3042C2AD6E924446E69E30B76149CC7D26F469FCA794B5"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_052927_14f3b2.joblib": {
+        "size_bytes": 314825,
+        "mtime_ns": 1796966975942505700,
+        "mtime_iso_local": "2026-12-11T10:59:35",
+        "sha256": "A39583436F7724C32C97CEF7249EF8F3C07D327028237D7F7D2E683309A09213"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_053240_40b667.joblib": {
+        "size_bytes": 535257,
+        "mtime_ns": 1796967162273704200,
+        "mtime_iso_local": "2026-12-11T11:02:42",
+        "sha256": "50C14D457AC4824DC222FD2D65F306A72EF47C9236FA348878A506138C435AFE"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_053547_022bca.joblib": {
+        "size_bytes": 545833,
+        "mtime_ns": 1796967349133311600,
+        "mtime_iso_local": "2026-12-11T11:05:49",
+        "sha256": "8C5013D7D6D5C95902EEE2E0B99598CC813D5E491E73A477A87B752714FD9B12"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_053859_6895bb.joblib": {
+        "size_bytes": 556617,
+        "mtime_ns": 1796967546053865700,
+        "mtime_iso_local": "2026-12-11T11:09:06",
+        "sha256": "474339F3C263270991ED8F12A5F8429EB1DC9D9B9AF1E5CBCE953FCF7139F68A"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_054212_5a2bf8.joblib": {
+        "size_bytes": 569561,
+        "mtime_ns": 1796967735732558100,
+        "mtime_iso_local": "2026-12-11T11:12:15",
+        "sha256": "D1B6091DC2B72FA40C819D6777652B07BCED82B524675A52C9A74DF393520931"
+      },
+      "D:\\ant\\models\\candidates\\lgbm_candidate_v20261211_054522_418be1.joblib": {
+        "size_bytes": 571321,
+        "mtime_ns": 1796967924286819900,
+        "mtime_iso_local": "2026-12-11T11:15:24",
+        "sha256": "B4648BC1B39082E094AEE34D9DEB322BD145A2BFC9D77CD7B8A45A15A2675B7D"
+      }
+    },
+    "ant_backups_master_completion": {
+      "D:\\ant\\backups\\master_completion\\phase11\\main_window.py": {
+        "size_bytes": 389362,
+        "mtime_ns": 1797070187743428900,
+        "mtime_iso_local": "2026-12-12T15:39:47",
+        "sha256": "615DECB661ED2D6C7B895D9FB3A8EAD1BD90AC8033B3542CAEF86BCFB3D1539A"
+      },
+      "D:\\ant\\backups\\master_completion\\phase11\\service_controller.py": {
+        "size_bytes": 186396,
+        "mtime_ns": 1797070149116753200,
+        "mtime_iso_local": "2026-12-12T15:39:09",
+        "sha256": "3C24F087BB20EE0C93E6AB7A01880E4F50DBE90537C61F23D3E0D7762386669F"
+      },
+      "D:\\ant\\backups\\master_completion\\phase11\\test_desktop_learning_control_center.py": {
+        "size_bytes": 16949,
+        "mtime_ns": 1795933274168407600,
+        "mtime_iso_local": "2026-11-29T11:51:14",
+        "sha256": "F3ED5C7D47B0FD0E108B8D9094DFCF9350C9C4FB64DDD178DDA6952D88D5915E"
+      },
+      "D:\\ant\\backups\\master_completion\\phase11\\test_phase11_operational_hardening.py": {
+        "size_bytes": 21813,
+        "mtime_ns": 1794551152622892800,
+        "mtime_iso_local": "2026-11-13T11:55:52",
+        "sha256": "DC73C2F116FA8935E43186EC96AA9583C92369146827DB7D393D06599B15F975"
+      },
+      "D:\\ant\\backups\\master_completion\\phase1_2\\api\\main.py": {
+        "size_bytes": 204059,
+        "mtime_ns": 1795954446710453100,
+        "mtime_iso_local": "2026-11-29T17:44:06",
+        "sha256": "758531066F938E97897333A08E51C8E21200C85C65507BB863B1B7A7542C39B8"
+      },
+      "D:\\ant\\backups\\master_completion\\phase1_2\\data\\ingestion\\nse.py": {
+        "size_bytes": 34459,
+        "mtime_ns": 1796391709098504500,
+        "mtime_iso_local": "2026-12-04T19:11:49",
+        "sha256": "1B1F9CA87084EB90D81B9D3A14FACC3B76EF053E3144FD47AF4B708CE2082776"
+      },
+      "D:\\ant\\backups\\master_completion\\phase1_2\\data\\market_state.py": {
+        "size_bytes": 93836,
+        "mtime_ns": 1795955132783904100,
+        "mtime_iso_local": "2026-11-29T17:55:32",
+        "sha256": "DD3B5469743D84A7D251629D16224B1E0C2F675097E2A5E88874393057482165"
+      },
+      "D:\\ant\\backups\\master_completion\\phase1_2\\desktop\\forex_tab.py": {
+        "size_bytes": 71391,
+        "mtime_ns": 1795956278625362900,
+        "mtime_iso_local": "2026-11-29T18:14:38",
+        "sha256": "B279E06588824AB3AEB56D79D77D43DA396400BC38916BBE8818C53A07C9FEED"
+      },
+      "D:\\ant\\backups\\master_completion\\phase1_2\\desktop\\main_window.py": {
+        "size_bytes": 388330,
+        "mtime_ns": 1796388766662450300,
+        "mtime_iso_local": "2026-12-04T18:22:46",
+        "sha256": "A5E8DDCDECC8D7C2757ECC52D48F0AAC79A2BD43DE7F303DDB0793CA19B9E9F4"
+      },
+      "D:\\ant\\backups\\master_completion\\phase1_2\\desktop\\service_controller.py": {
+        "size_bytes": 186058,
+        "mtime_ns": 1796388874544136500,
+        "mtime_iso_local": "2026-12-04T18:24:34",
+        "sha256": "7E46146128E73BDA0006DD79FE9F105E05387116467C483F7402BC81DC517743"
+      },
+      "D:\\ant\\backups\\master_completion\\phase1_2\\forex\\services\\background_worker.py": {
+        "size_bytes": 4809,
+        "mtime_ns": 1793801741405646700,
+        "mtime_iso_local": "2026-11-04T19:45:41",
+        "sha256": "8E2C781A1D00D1272F829664F5A99BFF60913D250B8E83DCB4152D25C49A92AB"
+      },
+      "D:\\ant\\backups\\master_completion\\phase1_2\\learning\\ledger.py": {
+        "size_bytes": 84304,
+        "mtime_ns": 1796391708068987500,
+        "mtime_iso_local": "2026-12-04T19:11:48",
+        "sha256": "C1FE7D6D7E79D796FDE25B31A4D7181C11EC63E6EFFAD5FDCF680E8EE6CAF369"
+      },
+      "D:\\ant\\backups\\master_completion\\phase1_2\\manifest.json": {
+        "size_bytes": 3042,
+        "mtime_ns": 1797070128815851200,
+        "mtime_iso_local": "2026-12-12T15:38:48",
+        "sha256": "34586B431631B5023B0ADBFBE45CF01B80FA751281F003C17BB1D8549BD1BCEB"
+      },
+      "D:\\ant\\backups\\master_completion\\phase1_2\\signals\\scanner.py": {
+        "size_bytes": 41835,
+        "mtime_ns": 1796391709333637800,
+        "mtime_iso_local": "2026-12-04T19:11:49",
+        "sha256": "A08324B12FAFCEA5EFADA6845BE8B3E3B1F572CADBA61BF459FFA9DD395542DC"
+      },
+      "D:\\ant\\backups\\master_completion\\phase1_2\\tests\\conftest.py": {
+        "size_bytes": 27293,
+        "mtime_ns": 1796391723976026100,
+        "mtime_iso_local": "2026-12-04T19:12:03",
+        "sha256": "F1194BBA6363A65DEC4617CC004BD556C2FEC5F3B5E7A19D2D91A049C3FB9F80"
+      },
+      "D:\\ant\\backups\\master_completion\\phase1_2\\tests\\test_bridge_phase1.py": {
+        "size_bytes": 43089,
+        "mtime_ns": 1795885140116096500,
+        "mtime_iso_local": "2026-11-28T22:29:00",
+        "sha256": "E315FF3B497DE0FE91BCF1C456682117F7B733189946BE9F4652910070527490"
+      },
+      "D:\\ant\\backups\\master_completion\\phase3_4\\learning\\controller.py": {
+        "size_bytes": 76325,
+        "mtime_ns": 1796391708598828400,
+        "mtime_iso_local": "2026-12-04T19:11:48",
+        "sha256": "5E4E4AA11A3C196CC67802788F17E5C9901E9BF2CC738140ED4A9C2EF43FC2EC"
+      },
+      "D:\\ant\\backups\\master_completion\\phase3_4\\learning\\dataset.py": {
+        "size_bytes": 60486,
+        "mtime_ns": 1796389106212999500,
+        "mtime_iso_local": "2026-12-04T18:28:26",
+        "sha256": "ADFF0FECF0801D3E66C66638C1923DE5B97A698D4C01B3C0B0301D2215633D76"
+      },
+      "D:\\ant\\backups\\master_completion\\phase3_4\\manifest.json": {
+        "size_bytes": 2408,
+        "mtime_ns": 1797070650414584000,
+        "mtime_iso_local": "2026-12-12T15:47:30",
+        "sha256": "A1BFCE04477E0475714941D1DBB6D05BB0B94293702AE99799C9AE3D8F9BC3E3"
+      },
+      "D:\\ant\\backups\\master_completion\\phase3_4\\neural_intelligence\\features_v2.py": {
+        "size_bytes": 23378,
+        "mtime_ns": 1796920803395809500,
+        "mtime_iso_local": "2026-12-10T22:10:03",
+        "sha256": "A8C6C96624C6D0478858CD3F26A480A2EB0DF6E306718245A0BEDE357166CC3B"
+      },
+      "D:\\ant\\backups\\master_completion\\phase3_4\\tests\\neural_intelligence\\test_ni02_data_governance.py": {
+        "size_bytes": 18120,
+        "mtime_ns": 1796921904749401100,
+        "mtime_iso_local": "2026-12-10T22:28:24",
+        "sha256": "91DA0FD0D98D03D794AF118FEC65FABAEB9984743B3647C223659D23687D3764"
+      },
+      "D:\\ant\\backups\\master_completion\\phase3_4\\tests\\test_learning_system.py": {
+        "size_bytes": 17316,
+        "mtime_ns": 1794283815778724300,
+        "mtime_iso_local": "2026-11-10T09:40:15",
+        "sha256": "F987F9C0D39667DE171E1FFCE1CA2FBA467A5974BA1A79A5E2B7799E2FB4B173"
+      },
+      "D:\\ant\\backups\\master_completion\\phase3_4\\tests\\test_stage3_feature_prediction.py": {
+        "size_bytes": 15011,
+        "mtime_ns": 1793887190176687400,
+        "mtime_iso_local": "2026-11-05T19:29:50",
+        "sha256": "B1888B9B8AAEBD1C7E7AAD87FC34D239B76AF700A2B5AA69D900ED1A7BDA96BF"
+      },
+      "D:\\ant\\backups\\master_completion\\phase3_4\\tests\\test_stage4_decision_risk.py": {
+        "size_bytes": 13783,
+        "mtime_ns": 1795932982417992300,
+        "mtime_iso_local": "2026-11-29T11:46:22",
+        "sha256": "CD223F9E92C84BC35AE58F4669B17BD28C5932BCAF5B8034C10CE320DAFB2749"
+      },
+      "D:\\ant\\backups\\master_completion\\phase3_4\\tests\\test_stage5_backtest_governance.py": {
+        "size_bytes": 17882,
+        "mtime_ns": 1793887190184929900,
+        "mtime_iso_local": "2026-11-05T19:29:50",
+        "sha256": "E6F9D5BA4DAC9A8C33B9396F0A423DBA7CDD4BE986DC5BB7B5DF303404E4835A"
+      },
+      "D:\\ant\\backups\\master_completion\\phase5_6\\signals\\fusion.py": {
+        "size_bytes": 77478,
+        "mtime_ns": 1796923333657367200,
+        "mtime_iso_local": "2026-12-10T22:52:13",
+        "sha256": "373DCE74E5A72E5B5108D228065216AE9A17D1E1C0661B7B00597F7AB762B370"
+      },
+      "D:\\ant\\backups\\master_completion\\phase5_6\\signals\\prediction_engine.py": {
+        "size_bytes": 23880,
+        "mtime_ns": 1795955056458856100,
+        "mtime_iso_local": "2026-11-29T17:54:16",
+        "sha256": "CB68C6EFB9AC632695A590F58CA4BC5CF342A2A325EE2A36481B44E0BF7EBF6E"
+      },
+      "D:\\ant\\backups\\master_completion\\phase5_6\\tests\\test_phase6_prediction_engine.py": {
+        "size_bytes": 11387,
+        "mtime_ns": 1794493510371968400,
+        "mtime_iso_local": "2026-11-12T19:55:10",
+        "sha256": "C6297AFC9EB90733F8393C8F60867A8AE87047590E2E661DD35D89EEAB48CECE"
+      },
+      "D:\\ant\\backups\\master_completion\\phase7_8\\execution\\binance_rest.py": {
+        "size_bytes": 9470,
+        "mtime_ns": 1793585257379122900,
+        "mtime_iso_local": "2026-11-02T07:37:37",
+        "sha256": "86363D399859CFBE08B853F92337FF298E13B7ED97A56E5F322BE52E4EC3DB0A"
+      },
+      "D:\\ant\\backups\\master_completion\\phase7_8\\execution\\router.py": {
+        "size_bytes": 16320,
+        "mtime_ns": 1791202046437209900,
+        "mtime_iso_local": "2026-10-05T17:37:26",
+        "sha256": "4462CE72FF3538653785283884511B9BEA3FC6810811AC226CD17BDA3CA97F4F"
+      },
+      "D:\\ant\\backups\\master_completion\\phase7_8\\execution\\synthetic_sor.py": {
+        "size_bytes": 18831,
+        "mtime_ns": 1791305499097710300,
+        "mtime_iso_local": "2026-10-06T22:21:39",
+        "sha256": "5D749806C7A6B68EEE2455918297FF9EDCB739A89D46E5351452B9C0E158A846"
+      },
+      "D:\\ant\\backups\\master_completion\\phase7_8\\tests\\test_quotex_integration_suite.py": {
+        "size_bytes": 20282,
+        "mtime_ns": 1795428861714729800,
+        "mtime_iso_local": "2026-11-23T15:44:21",
+        "sha256": "AF9ABE8F350B7CC892C0D999E866479CE479296F6E80385AED32B29346F86A14"
+      },
+      "D:\\ant\\backups\\master_completion\\tests\\test_automated_paper_and_learning.py": {
+        "size_bytes": 13177,
+        "mtime_ns": 1795433832228749300,
+        "mtime_iso_local": "2026-11-23T17:07:12",
+        "sha256": "C7AC9DD77A21F1D3DDCDC49BBCBEE350682581A383A992B9D4CFB746A53E8DD9"
+      }
+    },
+    "dualmind_data": {
+      "D:\\DualMind\\data\\.gitkeep": {
+        "size_bytes": 0,
+        "mtime_ns": 1794194659015120400,
+        "mtime_iso_local": "2026-11-09T08:54:19",
+        "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+      },
+      "D:\\DualMind\\data\\dualmind.db": {
+        "size_bytes": 331776,
+        "mtime_ns": 1796620951754140000,
+        "mtime_iso_local": "2026-12-07T10:52:31",
+        "sha256": "796DEF87AF9C70563F6D2E98E3765F64CCA4EF3B30BDA2B97687111A6279B6F0"
+      },
+      "D:\\DualMind\\data\\dualmind.db-shm": {
+        "size_bytes": 32768,
+        "mtime_ns": 1797085562742689000,
+        "mtime_iso_local": "2026-12-12T19:56:02",
+        "sha256": "FD4C9FDA9CD3F9AE7C962B0DDF37232294D55580E1AA165AA06129B8549389EB"
+      },
+      "D:\\DualMind\\data\\dualmind.db-wal": {
+        "size_bytes": 0,
+        "mtime_ns": 1796737665697905800,
+        "mtime_iso_local": "2026-12-08T19:17:45",
+        "sha256": "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855"
+      }
+    }
+  }
+}

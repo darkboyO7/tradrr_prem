@@ -51,6 +51,12 @@ class ForexBackgroundWorker:
             cls._instance = cls()
         return cls._instance
 
+    @classmethod
+    def stop_if_initialized(cls, timeout: float = 3.0) -> None:
+        """Stop the shared background worker only if an instance was already created."""
+        if cls._instance is not None:
+            cls._instance.stop(timeout=timeout)
+
     def start(self) -> bool:
         """Starts the background worker thread safely."""
         if self._running:
@@ -103,7 +109,7 @@ class ForexBackgroundWorker:
             except Exception as exc:
                 self.consecutive_errors += 1
                 logger.error("Error in Forex background loop: %s", exc)
-                time.sleep(min(10.0, 1.0 * self.consecutive_errors))
+                self._stop_event.wait(timeout=min(10.0, 1.0 * self.consecutive_errors))
 
             # Sleep short quantum to allow responsive shutdown
             self._stop_event.wait(timeout=1.0)

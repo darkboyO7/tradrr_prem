@@ -168,11 +168,11 @@ class TestWorkerLifecycleAndSafeShutdown:
 
         # Verify all three workers received cancel() and wait()
         mock_eval.cancel.assert_called_once()
-        mock_eval.wait.assert_called_once_with(2000)
+        mock_eval.wait.assert_called_once_with(10000)
         mock_scanner.cancel.assert_called_once()
-        mock_scanner.wait.assert_called_once_with(2000)
+        mock_scanner.wait.assert_called_once_with(10000)
         mock_dm.cancel.assert_called_once()
-        mock_dm.wait.assert_called_once_with(2000)
+        mock_dm.wait.assert_called_once_with(10000)
 
         assert close_evt.isAccepted() is True
         mock_controller.stop_background_services.assert_called_once()

@@ -805,9 +805,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Shutting down Trading Intelligence Platform API server...")
     try:
         from learning.ledger import PredictionLedgerService
-        PredictionLedgerService.get_instance().stop_background_resolver()
-    except Exception:
-        pass
+        led_inst = getattr(PredictionLedgerService, "_instance", None)
+        if led_inst is not None:
+            led_inst.stop_background_resolver()
+    except Exception as exc:
+        logger.debug("Outcome resolver shutdown warning", error=str(exc))
+    try:
+        from data.ingestion.nse import close_shared_http_client
+        close_shared_http_client()
+    except Exception as exc:
+        logger.debug("Shared HTTP client shutdown warning", error=str(exc))
     global _pipeline
     if _pipeline and _pipeline._is_running:
         await _pipeline.stop()

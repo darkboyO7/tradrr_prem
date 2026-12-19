@@ -105,6 +105,39 @@ class QuotexMarketDataProvider(MarketDataProvider):
             ),
         }
 
+    def get_external_data_boundary_report(self) -> dict[str, Any]:
+        """Stage 11 formal boundary distinguishing Quotex OTC/NON_OTC from external FX & Crypto feeds."""
+        base = self.get_authorized_live_mode_status()
+        return {
+            **base,
+            "boundary_schema_version": "QUOTEX-EXTERNAL-BOUNDARY-v1.0",
+            "scraping_or_unofficial_prohibited": True,
+            "proxy_substitution_prohibited": True,
+            "streams": {
+                "QUOTEX_OTC": {
+                    "source": "USER_HISTORICAL_IMPORT_ONLY",
+                    "description": "Proprietary broker synthetic OTC pricing; isolated from external Forex/Crypto.",
+                    "external_proxy_permitted": False,
+                },
+                "QUOTEX_NON_OTC": {
+                    "source": "USER_HISTORICAL_IMPORT_ONLY",
+                    "description": "Quotex displayed non-OTC instrument stream; never assumed identical to broker-external quotes.",
+                    "external_proxy_permitted": False,
+                },
+                "EXTERNAL_FOREX": {
+                    "source": "STANDALONE_FX_PROVIDER",
+                    "description": "Authorized external interbank/FX feed kept strictly inside JARVIS Forex subsystem.",
+                    "represented_as_quotex_quote": False,
+                },
+                "EXTERNAL_CRYPTO": {
+                    "source": "STANDALONE_CRYPTO_PROVIDER",
+                    "description": "Authorized external spot/exchange feed kept strictly outside Quotex OTC/Non-OTC tracks.",
+                    "represented_as_quotex_quote": False,
+                },
+            },
+            "acquisition_pathway": "USER_CSV_JSON_ZIP_AND_MONITORED_INBOX",
+        }
+
     def record_analysis_prediction(self, record: dict[str, Any]) -> dict[str, Any]:
         """Persist read-only historical Quotex analysis prediction record into importer store."""
         return self.importer.record_analysis_prediction(record)
@@ -194,9 +227,12 @@ class QuotexMarketDataProvider(MarketDataProvider):
     def import_file(
         self,
         file_path: Path | str,
-        symbol: str,
-        timeframe: str = "5m",
+        symbol: str | None = None,
+        timeframe: str | None = None,
         skip_invalid_rows: bool = True,
+        attest_genuine_export: bool = False,
+        source_timezone: str | None = None,
+        source_evidence: str | None = None,
     ) -> dict[str, Any]:
         """Import and audit a local CSV or JSON file into the Quotex store."""
         rec = self.importer.import_file(
@@ -204,8 +240,11 @@ class QuotexMarketDataProvider(MarketDataProvider):
             symbol=symbol,
             timeframe=timeframe,
             skip_invalid_rows=skip_invalid_rows,
+            attest_genuine_export=attest_genuine_export,
+            source_timezone=source_timezone,
+            source_evidence=source_evidence,
         )
-        self.health.record_success(count=int(rec.get("imported_count", 0)), symbol=symbol)
+        self.health.record_success(count=int(rec.get("imported_count", 0)), symbol=str(rec.get("canonical_symbol") or symbol or ""))
         self.touch_event()
         return rec
 
@@ -219,7 +258,7 @@ class QuotexMarketDataProvider(MarketDataProvider):
             return len(self.importer.get_candles(mapping.canonical_symbol, timeframe=timeframe, limit=1)) > 0
         return any(
             len(self.importer.get_candles(mapping.canonical_symbol, timeframe=tf, limit=1)) > 0
-            for tf in ("5m", "1m", "15m", "1h", "4h", "1d")
+            for tf in ("5m", "1m", "15m", "30m", "1h", "4h", "1d")
         )
 
     def get_imported_series_summary(self) -> list[dict[str, Any]]:
@@ -267,7 +306,7 @@ class QuotexMarketDataProvider(MarketDataProvider):
         timeout: float = 8.0,
     ) -> dict[str, list[Candle]]:
         """Fetch multi-timeframe candles from imported data without borrowing underlying proxies."""
-        tfs = timeframes or ["5m", "15m", "1h", "4h", "1d"]
+        tfs = timeframes or ["5m", "15m", "30m", "1h", "4h", "1d"]
         res: dict[str, list[Candle]] = {}
         for tf in tfs:
             res[tf] = self.fetch_historical_candles_sync(symbol=symbol, timeframe=tf, limit=limit, timeout=timeout)

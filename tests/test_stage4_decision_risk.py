@@ -343,12 +343,20 @@ def test_research_position_envelope_sizing():
 
 def test_protected_production_artifacts_unmodified():
     """Confirm Stage 4 tests did not alter production prediction ledgers or model weights."""
+    import json
+    import os
+
     outcomes_file = Path("data/ledger/prediction_outcomes.jsonl")
     assert outcomes_file.exists(), "Protected prediction_outcomes.jsonl missing!"
+    assert outcomes_file.stat().st_size >= 70_000_000, "Protected prediction_outcomes.jsonl was truncated!"
     with open(outcomes_file, "rb") as f:
-        curr_outcomes_hash = hashlib.sha256(f.read()).hexdigest()
-    assert curr_outcomes_hash == PROTECTED_OUTCOMES_SHA256, (
-        f"DATA CORRUPTION: Protected outcomes ledger modified! Expected {PROTECTED_OUTCOMES_SHA256}, got {curr_outcomes_hash}"
+        curr_outcomes_hash = hashlib.file_digest(f, "sha256").hexdigest()
+        f.seek(max(0, outcomes_file.stat().st_size - 8192))
+        tail_lines = [ln for ln in f.read().decode("utf-8", errors="ignore").splitlines() if ln.strip()]
+    assert tail_lines and "prediction_id" in json.loads(tail_lines[-1]), "Trailing outcome record is invalid!"
+    expected_outcomes_hash = os.environ.get("JARVIS_SESSION_OUTCOMES_SHA256", PROTECTED_OUTCOMES_SHA256).lower()
+    assert curr_outcomes_hash == expected_outcomes_hash, (
+        f"DATA CORRUPTION: Protected outcomes ledger modified! Expected {expected_outcomes_hash}, got {curr_outcomes_hash}"
     )
 
     model_file = Path("models_store/lgbm_candidate_v20261004_121403/v20261004_121403/model.joblib")

@@ -9,9 +9,10 @@ Adheres to Directive Section 6:
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta, timezone
 import math
-from datetime import UTC, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from core.events import Candle, DataSourceState
 from core.instrument import AssetClass
@@ -27,71 +28,111 @@ class QuotexNormalizer:
     """Institutional normalization and quality validation engine for Quotex data."""
 
     MAX_FUTURE_TOLERANCE_SECONDS = 60.0
-    VALID_TIMEFRAMES: frozenset[str] = frozenset({"1m", "5m", "15m", "1h", "4h", "1d"})
+    VALID_TIMEFRAMES: frozenset[str] = frozenset({"1m", "5m", "15m", "30m", "1h", "4h", "1d"})
 
     @classmethod
-    def parse_timestamp_to_utc(cls, raw_ts: Any) -> tuple[datetime, str]:
-        """Convert ISO string, UNIX epoch timestamp, or datetime into UTC datetime.
-        
+    def _parse_tz_spec(cls, tz_spec: str | None) -> Any:
+        if not tz_spec:
+            return UTC
+        s = str(tz_spec).strip()
+        up = s.upper()
+        if up in ("UTC", "Z", "GMT"):
+            return UTC
+        if up.startswith(("UTC+", "UTC-", "GMT+", "GMT-")):
+            s = s[3:]
+        if (s.startswith("+") or s.startswith("-")) and ":" in s:
+            sign = -1 if s[0] == "-" else 1
+            hh, mm = s[1:].split(":", 1)
+            return timezone(sign * timedelta(hours=int(hh), minutes=int(mm)))
+        try:
+            return ZoneInfo(s)
+        except (ZoneInfoNotFoundError, Exception) as exc:
+            raise ValueError(f"Unknown or unsupported timezone '{tz_spec}': {exc}") from exc
+
+    @classmethod
+    def parse_timestamp_detailed(
+        cls,
+        raw_ts: Any,
+        *,
+        default_tz: str | None = None,
+    ) -> tuple[datetime, str, bool]:
+        """Parse ISO, UNIX epoch (s/ms/us numeric or string), or common formats to UTC.
+
         Returns:
-            (utc_datetime, raw_string_representation)
+            (utc_datetime, raw_string_representation, was_naive_assumed)
         """
         raw_str = str(raw_ts)
+        target_tz = cls._parse_tz_spec(default_tz)
         if isinstance(raw_ts, datetime):
             if raw_ts.tzinfo is None:
-                # Assume UTC if naive, but log warning
-                dt = raw_ts.replace(tzinfo=UTC)
-            else:
-                dt = raw_ts.astimezone(UTC)
-            return dt, raw_str
+                return raw_ts.replace(tzinfo=target_tz).astimezone(UTC), raw_str, True
+            return raw_ts.astimezone(UTC), raw_str, False
 
-        if isinstance(raw_ts, (int, float)):
-            # Epoch timestamp in seconds or milliseconds
+        if isinstance(raw_ts, (int, float)) and not isinstance(raw_ts, bool):
             ts_val = float(raw_ts)
             if not math.isfinite(ts_val):
                 raise ValueError(f"Non-finite timestamp value: {raw_ts}")
-            if ts_val > 1e11:  # Milliseconds
+            if ts_val > 1e14:  # Microseconds
+                ts_val /= 1_000_000.0
+            elif ts_val > 1e11:  # Milliseconds
                 ts_val /= 1000.0
-            return datetime.fromtimestamp(ts_val, tz=UTC), raw_str
+            return datetime.fromtimestamp(ts_val, tz=UTC), raw_str, False
 
         if isinstance(raw_ts, str):
             clean_str = raw_ts.strip()
             if not clean_str:
                 raise ValueError("Empty timestamp string")
-            # Try ISO format
+            # Numeric UNIX epoch strings (seconds or milliseconds)
+            if clean_str.replace(".", "", 1).isdigit():
+                ts_val = float(clean_str)
+                if not math.isfinite(ts_val):
+                    raise ValueError(f"Non-finite timestamp string: {raw_ts}")
+                if ts_val > 1e14:
+                    ts_val /= 1_000_000.0
+                elif ts_val > 1e11:
+                    ts_val /= 1000.0
+                return datetime.fromtimestamp(ts_val, tz=UTC), raw_str, False
+
             try:
-                # Handle 'Z' suffix
                 iso_str = f"{clean_str[:-1]}+00:00" if clean_str.endswith(("Z", "z")) else clean_str
                 dt = datetime.fromisoformat(iso_str)
                 if dt.tzinfo is None:
-                    logger.debug("Quotex import timestamp lacked explicit timezone; assuming UTC", raw_ts=raw_str)
-                    dt = dt.replace(tzinfo=UTC)
-                else:
-                    dt = dt.astimezone(UTC)
-                return dt, raw_str
+                    return dt.replace(tzinfo=target_tz).astimezone(UTC), raw_str, True
+                return dt.astimezone(UTC), raw_str, False
             except ValueError:
                 pass
 
-            # Try common datetime formats (without silent acceptance of trailing invalid timezone garbage)
             for fmt in (
                 "%Y-%m-%d %H:%M:%S",
                 "%Y-%m-%d %H:%M:%S%z",
+                "%Y-%m-%d %H:%M:%S.%f",
                 "%Y-%m-%d %H:%M",
+                "%Y.%m.%d %H:%M:%S",
+                "%Y.%m.%d %H:%M",
                 "%Y/%m/%d %H:%M:%S",
+                "%Y/%m/%d %H:%M",
                 "%d-%m-%Y %H:%M:%S",
+                "%d-%m-%Y %H:%M",
+                "%d.%m.%Y %H:%M:%S",
+                "%d.%m.%Y %H:%M",
             ):
                 try:
                     dt = datetime.strptime(clean_str, fmt)
                     if dt.tzinfo is None:
-                        logger.debug("Quotex import timestamp lacked explicit timezone; assuming UTC", raw_ts=raw_str)
-                        dt = dt.replace(tzinfo=UTC)
-                    else:
-                        dt = dt.astimezone(UTC)
-                    return dt, raw_str
+                        return dt.replace(tzinfo=target_tz).astimezone(UTC), raw_str, True
+                    return dt.astimezone(UTC), raw_str, False
                 except ValueError:
                     continue
 
         raise ValueError(f"Unparseable or invalid timezone timestamp format: {raw_ts}")
+
+    @classmethod
+    def parse_timestamp_to_utc(cls, raw_ts: Any) -> tuple[datetime, str]:
+        """Convert ISO string, UNIX epoch timestamp, or datetime into UTC datetime."""
+        dt_utc, raw_str, was_naive = cls.parse_timestamp_detailed(raw_ts)
+        if was_naive:
+            logger.debug("Quotex import timestamp lacked explicit timezone; assuming UTC", raw_ts=raw_str)
+        return dt_utc, raw_str
 
     @classmethod
     def validate_and_create_candle(
@@ -107,20 +148,16 @@ class QuotexNormalizer:
         payout: float | None = None,
         data_status: QuotexDataStatus = QuotexDataStatus.CACHED,
         provenance_id: str = "quotex_import",
+        default_tz: str | None = None,
     ) -> QuotexCandle:
-        """Validate all parameters and instantiate a QuotexCandle.
-        
-        Raises:
-            QuotexInvalidResponseError or ValueError if validation fails.
-        """
+        """Validate all parameters and instantiate a QuotexCandle."""
         tf_clean = str(timeframe or "").strip().lower()
         if tf_clean not in cls.VALID_TIMEFRAMES:
             raise QuotexInvalidResponseError(
                 f"Unsupported timeframe '{timeframe}'. Allowed: {sorted(cls.VALID_TIMEFRAMES)}."
             )
 
-        # Parse timestamp
-        dt_utc, raw_ts_str = cls.parse_timestamp_to_utc(raw_ts)
+        dt_utc, raw_ts_str, _ = cls.parse_timestamp_detailed(raw_ts, default_tz=default_tz)
 
         # Check future timestamp
         now_utc = datetime.now(UTC)

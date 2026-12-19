@@ -544,10 +544,6 @@ class PredictionLedgerService:
                 ledger_file=desired_ledger,
                 pending_ledger_file=desired_pending,
             )
-            if cls._instance.total_resolved < 10:
-                cls._instance.evaluate_walk_forward_on_real_candles()
-            if not cls._instance.last_self_dev_report:
-                cls._instance.run_self_development_cycle("NSE:TCS")
         return cls._instance
 
     @classmethod
@@ -1438,8 +1434,19 @@ class PredictionLedgerService:
             return report
 
         df = pd.DataFrame(candles)
-        for col in ("open", "high", "low", "close", "volume"):
-            df[col] = pd.to_numeric(df[col], errors="coerce").ffill().bfill()
+        for col in ("open", "high", "low", "close"):
+            df[col] = pd.to_numeric(df[col], errors="coerce").ffill()
+        if "volume" in df.columns:
+            df["volume"] = pd.to_numeric(df["volume"], errors="coerce").ffill().fillna(0.0)
+        df = df.dropna(subset=["open", "high", "low", "close"]).reset_index(drop=True)
+        if len(df) < 80:
+            report = {
+                "status": "SKIPPED_INSUFFICIENT_BARS",
+                "champion_model_id": self.champion_model_id,
+                "verdict": "RETAINED_CHAMPION",
+            }
+            self.last_self_dev_report = report
+            return report
 
         fp = FeaturePipeline()
         feat_df = CandlestickPatternDetector.scan_patterns(fp.compute_all_features(df))

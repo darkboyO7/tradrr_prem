@@ -1,0 +1,80 @@
+{
+  "dedicated_persistent_storage_root": "D:\\ant\\scratch\\master_completion_soak_store",
+  "target_duration_seconds": 60.0,
+  "actual_duration_seconds": 60.12,
+  "cycle_interval_seconds": 1.0,
+  "checkpoint_interval_seconds": 300.0,
+  "recovery_interval_seconds": 900.0,
+  "checkpoints_written": 0,
+  "checkpoint_log_path": "D:\\ant\\scratch\\master_completion_soak_store\\soak_checkpoints.jsonl",
+  "meets_24h_requirement": false,
+  "soak_status": "INCOMPLETE_24H_BOUNDED_RUN",
+  "production_storage_100pct_untouched": true,
+  "continuous_storage_watchdog_checks": 6,
+  "storage_violations": [],
+  "isolated_files_created": {
+    "data\\paper_trading\\forex_account_state.json": 439,
+    "data\\paper_trading\\forex_paper_ledger.jsonl": 37740,
+    "data\\paper_trading\\forex_paper_positions.json": 2,
+    "data\\paper_trading\\fsm_state.json": 161,
+    "data\\paper_trading\\paper_order_ledger.jsonl": 142398,
+    "data\\paper_trading\\paper_positions.jsonl": 98703,
+    "data\\paper_trading\\paper_risk_state.json": 455,
+    "data\\paper_trading\\paper_session_state.json": 596,
+    "data\\paper_trading\\paper_trade_outcomes.jsonl": 44969,
+    "data\\paper_trading\\session_fsm.json": 177,
+    "data\\paper_trading\\token_replay.db": 40960,
+    "data\\security\\risk_token.key": 127,
+    "data\\trading.db": 4096,
+    "logs\\desktop_app.log": 47265
+  },
+  "cycles_completed": 60,
+  "throughput_cycles_per_min": 59.88,
+  "duplicate_order_ids": 0,
+  "error_count": 0,
+  "errors_sample": [],
+  "latency_ms": {
+    "min": 87.61,
+    "mean": 104.72,
+    "p95": 148.25,
+    "max": 294.63
+  },
+  "rss_mb": {
+    "start": 324.3,
+    "end": 331.76,
+    "min": 324.3,
+    "max": 324.3,
+    "delta": 7.46
+  },
+  "cpu": {
+    "process_cpu_seconds": 2.92,
+    "avg_process_cpu_pct_of_single_core": 4.86,
+    "interval_samples_pct": []
+  },
+  "queues": {
+    "orders_recorded": 139,
+    "open_positions_end": 0,
+    "pending_orders_end": 0,
+    "fx_open_positions_end": 0,
+    "api_rate_bucket_keys": 0
+  },
+  "checklist_verifications": {
+    "duplicate_client_id_blocked": 60,
+    "stale_data_rejected": 6,
+    "missing_token_rejected": 12,
+    "replay_token_rejected": 60,
+    "quotex_quarantined": 12,
+    "provider_failure_handled": 4,
+    "market_session_checks_ok": 6,
+    "recovery_checks_ok": 1,
+    "emergency_stop_verified": true,
+    "multi_currency_inr_usd_isolated": true
+  },
+  "final_balances": {
+    "paper_equity_inr": 101404.85,
+    "paper_cash_inr": 101534.13,
+    "paper_cash_usd": 49998.47,
+    "forex_balance_usd": 100420.0,
+    "forex_total_commission_usd": 36.0
+  }
+}

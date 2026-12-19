@@ -12,11 +12,12 @@ Verifies:
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import shutil
 import tempfile
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,7 @@ from paper_trading.models import OrderSide, OrderStatus, OrderType, PaperOrder, 
 from paper_trading.simulator import ExecutionSimulator
 from learning.workers import ContinuousLearningSupervisor
 from learning.controller import ContinuousLearningController
+from learning.ledger import PredictionLedgerService
 from learning.shadow import ShadowModelManager
 
 
@@ -283,6 +285,68 @@ class TestAutomatedPaperTradingAndLearning:
 
     def test_10_continuous_learning_pipeline_cycle_and_governance(self) -> None:
         """Verify continuous learning cycle executes, trains candidate, and locks promotion without approval."""
+        # Seed deterministic resolved prediction outcomes in isolated storage because
+        # PredictionLedgerService.get_instance() no longer performs synchronous startup
+        # network/self-development side-effects on an empty ledger.
+        ledger = PredictionLedgerService.get_instance()
+        ctrl = ContinuousLearningController.get_instance()
+        base_dt = datetime(2026, 11, 2, 4, 0, tzinfo=UTC)
+        seeded_lines: list[str] = []
+        for idx in range(30):
+            pred_dt = base_dt + timedelta(minutes=15 * idx)
+            res_dt = pred_dt + timedelta(minutes=15)
+            class_mod = idx % 3
+            if class_mod == 0:
+                action, outcome, market_dir, class_int = "BUY", "WIN", "BUY", 2
+                entry_p = 3500.0 + (idx % 5) * 4.0
+                exit_p = entry_p * 1.008
+                ret_pct = 0.80
+            elif class_mod == 1:
+                action, outcome, market_dir, class_int = "HOLD", "NEUTRAL", "HOLD", 1
+                entry_p = 3505.0 + (idx % 5) * 3.0
+                exit_p = entry_p * 1.0001
+                ret_pct = 0.01
+            else:
+                action, outcome, market_dir, class_int = "SELL", "WIN", "SELL", 0
+                entry_p = 3510.0 + (idx % 5) * 4.0
+                exit_p = entry_p * 0.992
+                ret_pct = -0.80
+
+            rec = {
+                "prediction_id": f"auto_paper_seed_{idx:03d}",
+                "symbol": "TCS",
+                "canonical_symbol": "NSE:TCS",
+                "market": "NSE",
+                "action": action,
+                "status": "RESOLVED",
+                "outcome": outcome,
+                "market_target_direction": market_dir,
+                "market_class_int": class_int,
+                "entry_price": round(entry_p, 4),
+                "exit_price": round(exit_p, 4),
+                "market_return_pct": ret_pct,
+                "horizon_seconds": 900,
+                "predicted_at": pred_dt.isoformat(),
+                "resolved_at": res_dt.isoformat(),
+                "features_used": {
+                    "rsi_14": 30.0 + float((idx * 7) % 50),
+                    "ema_20": 3490.0 + float(idx % 10),
+                    "macd_line": -2.5 + float((idx % 6) - 2) * 0.9,
+                    "atr_14": 12.0 + float(idx % 4) * 1.5,
+                    "volatility_10": 0.01 + float(idx % 5) * 0.002,
+                    "return_1": (-0.01 if class_mod == 2 else (0.01 if class_mod == 0 else 0.0001)),
+                    "volume_ratio": 0.8 + float(idx % 4) * 0.25,
+                    "adx_14": 18.0 + float(idx % 7) * 2.5,
+                    "bb_width": 0.02 + float(idx % 3) * 0.005,
+                    "roc_5": (-1.2 if class_mod == 2 else (1.4 if class_mod == 0 else 0.05)),
+                },
+            }
+            ledger._resolved_outcomes.append(rec)
+            seeded_lines.append(json.dumps(rec))
+
+        ctrl.ledger_file.parent.mkdir(parents=True, exist_ok=True)
+        ctrl.ledger_file.write_text("\n".join(seeded_lines) + "\n", encoding="utf-8")
+
         sup = ContinuousLearningSupervisor.get_instance()
         assert sup is not None
 
@@ -295,7 +359,6 @@ class TestAutomatedPaperTradingAndLearning:
         assert results.get("reporting") is True
 
         # Check telemetry and promotion lock
-        ctrl = ContinuousLearningController.get_instance()
         status = ctrl.get_status_telemetry()
         assert status.get("is_production_ready") is False or settings.ENABLE_MODEL_AUTO_PROMOTION is False
         assert "lgbm_champion_v1" in status.get("active_champion_model", "")

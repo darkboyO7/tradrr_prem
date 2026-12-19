@@ -150,10 +150,11 @@ class TestDualMindQualitativeIntegration:
     """Tests DualMind critique advisory layer and veto efficacy."""
 
     def test_dualmind_veto_forces_hold_abstention(self) -> None:
+        """Verify DualMind critique remains strictly advisory and cannot veto JARVIS quantitative decisions."""
         df = generate_synthetic_candles(n_bars=60, trend_type="bullish", seed=1)
         engine = PredictionIntelligenceEngine()
 
-        # Generate without critique -> BUY
+        # Generate without critique -> authoritative JARVIS direction
         unfiltered = engine.generate_prediction(
             df=df,
             canonical_symbol="NSE:TCS",
@@ -177,10 +178,12 @@ class TestDualMindQualitativeIntegration:
             dualmind_critique=veto_critique,
         )
 
-        assert filtered.direction == PredictionDirection.HOLD
-        assert filtered.abstention_reason == PredictionAbstentionReason.DUALMIND_VETO
+        # DualMind advisory flags are preserved without altering JARVIS direction or forcing HOLD
+        assert filtered.direction == unfiltered.direction
+        assert filtered.abstention_reason != PredictionAbstentionReason.DUALMIND_VETO
         assert filtered.dualmind_veto_recommended is True
         assert filtered.dualmind_objection_summary is not None
+        assert "Advisory warning" in filtered.human_explanation
 
     def test_dualmind_critique_predictive_value_audit(self) -> None:
         # Simulate 100 historical trades where DualMind vetoed 20 bad trades

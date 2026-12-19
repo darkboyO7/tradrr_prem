@@ -236,11 +236,15 @@ class MarketStateService:
             return DataFreshnessStatus.DISCONNECTED, f"Provider connection dropped or failed ({connection_state})"
 
         # 5. Pre-market detection for Indian Equities (NSE/BSE 09:00 - 09:15 IST on trading days)
+        # Only classify as PRE_MARKET when the observation itself is fresh; previous-day / holiday closes remain CACHED/STALE.
         if market in (MarketType.NSE, MarketType.BSE):
             kolkata_now = now_dt.astimezone(ZoneInfo("Asia/Kolkata"))
             if kolkata_now.weekday() in (0, 1, 2, 3, 4):
                 if time(9, 0) <= kolkata_now.time() < time(9, 15):
-                    return DataFreshnessStatus.PRE_MARKET, "NSE/BSE Pre-market session active (09:00 - 09:15 IST)"
+                    if event_timestamp is not None:
+                        ev_clean_pm = event_timestamp if event_timestamp.tzinfo else event_timestamp.replace(tzinfo=UTC)
+                        if (now_dt - ev_clean_pm).total_seconds() <= stale_threshold_seconds:
+                            return DataFreshnessStatus.PRE_MARKET, "NSE/BSE Pre-market session active (09:00 - 09:15 IST)"
 
         # 6. Market session closed
         if not session_open:
@@ -1821,6 +1825,21 @@ class MarketStateService:
                 event_timestamp=ev_ts,
                 stale_threshold_seconds=self.stale_threshold_seconds,
             ).value
+            fresh_status, _ = self.classify_data_freshness(
+                market=state.market,
+                provider=state.provider,
+                event_timestamp=ev_ts,
+                session_open=state.session_open,
+                last_price=state.last_price,
+                bid_price=state.bid_price,
+                ask_price=state.ask_price,
+                connection_state=state.connection_state,
+                stale_threshold_seconds=self.stale_threshold_seconds,
+                consecutive_unchanged_count=state.consecutive_unchanged_count,
+                now=now,
+            )
+            state.data_freshness_status = fresh_status.value
+            state.feed_stalled = (fresh_status == DataFreshnessStatus.FEED_STALLED)
         return state
 
     @_synchronized_state
@@ -1854,6 +1873,21 @@ class MarketStateService:
                 event_timestamp=ev_ts,
                 stale_threshold_seconds=self.stale_threshold_seconds,
             ).value
+            fresh_status, _ = self.classify_data_freshness(
+                market=state.market,
+                provider=state.provider,
+                event_timestamp=ev_ts,
+                session_open=state.session_open,
+                last_price=state.last_price,
+                bid_price=state.bid_price,
+                ask_price=state.ask_price,
+                connection_state=state.connection_state,
+                stale_threshold_seconds=self.stale_threshold_seconds,
+                consecutive_unchanged_count=state.consecutive_unchanged_count,
+                now=now,
+            )
+            state.data_freshness_status = fresh_status.value
+            state.feed_stalled = (fresh_status == DataFreshnessStatus.FEED_STALLED)
             if market is None or state.market == market:
                 res.append(state)
         return res
