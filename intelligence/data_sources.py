@@ -50,13 +50,13 @@ import numpy as np
 import pandas as pd
 
 from core.logging import get_logger
-from core.storage_paths import assert_isolated_storage_write, get_research_dir, get_storage_root
+from core.storage_paths import assert_isolated_storage_write, get_research_dir, get_storage_root, resolve_default_research_root
 from data.orderbook.l2_book import OrderBookL2
 
 logger = get_logger("intelligence_data_sources")
 
-INTELLIGENCE_ROOT = Path(r"D:\ant_neural_research\intelligence")
-DEFAULT_DATASETS_RAW_DIR = Path(r"D:\ant_neural_research\datasets\raw")
+INTELLIGENCE_ROOT = resolve_default_research_root() / "intelligence"
+DEFAULT_DATASETS_RAW_DIR = resolve_default_research_root() / "datasets" / "raw"
 ORDERFLOW_DIR = INTELLIGENCE_ROOT / "orderflow"
 MACRO_DIR = INTELLIGENCE_ROOT / "macro"
 EVENTS_DIR = INTELLIGENCE_ROOT / "events"

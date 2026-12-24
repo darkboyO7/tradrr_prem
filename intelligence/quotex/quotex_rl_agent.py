@@ -34,13 +34,14 @@ from core.storage_paths import (
     assert_isolated_storage_write,
     get_research_dir,
     get_storage_root,
+    resolve_default_research_root,
 )
 from intelligence.quotex.quotex_features import parse_quotex_horizon_bars
 from intelligence.quotex.quotex_instruments import QuotexOTCClassification
 
 logger = get_logger("quotex_rl_agent")
 
-DEFAULT_QUOTEX_RESEARCH_ROOT = Path(r"D:\ant_neural_research\quotex")
+DEFAULT_QUOTEX_RESEARCH_ROOT = resolve_default_research_root() / "quotex"
 QUOTEX_RL_POLICY_SCHEMA_VERSION = "QUOTEX-RL-POLICY-v2.0"
 EXECUTION_QUARANTINED = True
 

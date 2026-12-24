@@ -22,6 +22,7 @@ from core.storage_paths import (
     PROD_MODELS_DIR,
     assert_isolated_storage_write,
     is_subpath_of,
+    resolve_default_research_root,
 )
 from neural_intelligence.contracts import (
     CLASS_MAPPING_V2_NEURAL,
@@ -37,7 +38,7 @@ from neural_intelligence.leakage_and_splits import (
     compute_label_uniqueness_weights,
 )
 
-DEFAULT_RESEARCH_ROOT = Path(r"D:\ant_neural_research")
+DEFAULT_RESEARCH_ROOT = resolve_default_research_root()
 QUARANTINED_MARKETS = frozenset({"QUOTEX", "BINARY", "OTC"})
 
 

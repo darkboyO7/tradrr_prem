@@ -33,12 +33,12 @@ from typing import Any
 
 logger = logging.getLogger("quotex_fusion_engine")
 
-from core.storage_paths import assert_isolated_storage_write, get_research_dir, get_storage_root
+from core.storage_paths import assert_isolated_storage_write, get_research_dir, get_storage_root, resolve_default_research_root
 from intelligence.quotex.quotex_adaptive_trust import QuotexAdaptiveTrustEngine
 from intelligence.quotex.quotex_horizon_confidence import QuotexConfidenceCalibrator
 from intelligence.quotex.quotex_instruments import QuotexInstrumentProfile, QuotexOTCClassification
 
-DEFAULT_QUOTEX_RESEARCH_ROOT = Path(r"D:\ant_neural_research\quotex")
+DEFAULT_QUOTEX_RESEARCH_ROOT = resolve_default_research_root() / "quotex"
 FUSION_SCHEMA_VERSION = "QUOTEX-FUSION-v1.0"
 
 ALL_FUSION_EXPERTS: tuple[str, ...] = (

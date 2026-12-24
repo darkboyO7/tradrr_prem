@@ -23,7 +23,7 @@ import numpy as np
 
 logger = logging.getLogger("quotex_prediction")
 
-from core.storage_paths import get_storage_root
+from core.storage_paths import get_storage_root, resolve_default_research_root
 from intelligence.quotex.quotex_data_validator import QuotexDataQualityReport
 from intelligence.quotex.quotex_experts import QuotexMultiExpertAggregator
 from intelligence.quotex.quotex_features import (
@@ -42,7 +42,7 @@ from intelligence.quotex.quotex_pattern_engine import QuotexPatternEngine
 from intelligence.quotex.quotex_provider import QUOTEX_ANALYSIS_TIMEFRAMES, QuotexIntelligenceProvider
 
 QUOTEX_VALID_SIGNALS: frozenset[str] = frozenset({"BUY", "SELL", "HOLD", "NO_TRADE"})
-DEFAULT_QUOTEX_MODELS_DIR = Path(r"D:\ant_neural_research\quotex\models")
+DEFAULT_QUOTEX_MODELS_DIR = resolve_default_research_root() / "quotex" / "models"
 
 
 @dataclass

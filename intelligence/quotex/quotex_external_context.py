@@ -36,7 +36,7 @@ import numpy as np
 import pandas as pd
 
 from core.logging import get_logger
-from core.storage_paths import assert_isolated_storage_write, get_research_dir, get_storage_root
+from core.storage_paths import assert_isolated_storage_write, get_research_dir, get_storage_root, resolve_default_research_root
 from intelligence.quotex.quotex_instruments import (
     QuotexInstrumentProfile,
     QuotexOTCClassification,
@@ -45,8 +45,8 @@ from intelligence.quotex.quotex_instruments import (
 
 logger = get_logger("quotex_external_context")
 
-DEFAULT_INTELLIGENCE_ROOT = Path(r"D:\ant_neural_research\intelligence")
-DEFAULT_QUOTEX_RESEARCH_ROOT = Path(r"D:\ant_neural_research\quotex")
+DEFAULT_INTELLIGENCE_ROOT = resolve_default_research_root() / "intelligence"
+DEFAULT_QUOTEX_RESEARCH_ROOT = resolve_default_research_root() / "quotex"
 
 EXTERNAL_CONTEXT_SCHEMA_VERSION = "QUOTEX-EXT-CTX-v1.0"
 DEFAULT_FX_QUOTE_STALE_SECONDS = 300.0

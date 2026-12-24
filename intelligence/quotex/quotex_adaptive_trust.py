@@ -22,11 +22,11 @@ from pathlib import Path
 import threading
 from typing import Any
 
-from core.storage_paths import assert_isolated_storage_write, get_research_dir, get_storage_root
+from core.storage_paths import assert_isolated_storage_write, get_research_dir, get_storage_root, resolve_default_research_root
 from intelligence.quotex.quotex_instruments import QuotexOTCClassification
 from intelligence.quotex.quotex_outcome_intelligence import QuotexOutcomeIntelligence
 
-DEFAULT_QUOTEX_RESEARCH_ROOT = Path(r"D:\ant_neural_research\quotex")
+DEFAULT_QUOTEX_RESEARCH_ROOT = resolve_default_research_root() / "quotex"
 
 MIN_PROVEN_OBS = 12
 PRIOR_STRENGTH = 14.0

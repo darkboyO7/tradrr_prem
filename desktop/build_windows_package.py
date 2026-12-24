@@ -2,12 +2,41 @@
 
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 
 from PIL import Image, ImageDraw
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from core.config import APP_VERSION
+
+
+_APP_HIDDEN_IMPORTS = (
+    "core.config",
+    "core.storage_paths",
+    "core.system_lock",
+    "desktop.app",
+    "desktop.main_window",
+    "desktop.service_controller",
+    "desktop.quotex_tab",
+    "desktop.quotex_async_worker",
+    "desktop.forex_tab",
+    "desktop.chart_widget",
+    "desktop.theme",
+    "learning.evolution_engine",
+    "learning.evolution_features",
+    "learning.evolution_models",
+    "risk.limits",
+    "signals.fusion",
+    "signals.prediction_engine",
+    "market_data.providers.quotex.provider",
+)
 
 
 def generate_windows_ico(target_ico: Path) -> None:
@@ -36,40 +65,49 @@ def generate_windows_ico(target_ico: Path) -> None:
     )
 
 
-def build_executables() -> None:
-    root = Path(__file__).resolve().parent.parent
+def build_executables(*, install: bool = True) -> None:
+    root = ROOT
     ico_path = root / "desktop" / "assets" / "app_icon.ico"
     generate_windows_ico(ico_path)
-    print(f"[1/4] Generated Windows Icon: {ico_path}")
+    print(f"[1/4] Generated Windows Icon (v{APP_VERSION}): {ico_path}")
 
     pyinstaller_exe = root / ".venv" / "Scripts" / "pyinstaller.exe"
     dist_dir = root / "dist"
     build_dir = root / "build"
+    data_sep = ";" if sys.platform == "win32" else ":"
+
+    app_cmd = [
+        str(pyinstaller_exe),
+        "--noconfirm",
+        "--clean",
+        "--onefile",
+        "--windowed",
+        "--name",
+        "TradingIntelligencePlatform",
+        "--icon",
+        str(ico_path),
+        "--paths",
+        str(root),
+        "--add-data",
+        f"{ico_path}{data_sep}desktop/assets",
+        "--collect-submodules",
+        "intelligence",
+        "--collect-submodules",
+        "neural_intelligence",
+        "--distpath",
+        str(dist_dir),
+        "--workpath",
+        str(build_dir / "app"),
+        "--specpath",
+        str(build_dir),
+    ]
+    for mod in _APP_HIDDEN_IMPORTS:
+        app_cmd.extend(["--hidden-import", mod])
+    app_cmd.append(str(root / "desktop" / "launcher_entry.py"))
 
     # 1. Build TradingIntelligencePlatform.exe
-    print("[2/4] Building TradingIntelligencePlatform.exe...")
-    subprocess.run(
-        [
-            str(pyinstaller_exe),
-            "--noconfirm",
-            "--clean",
-            "--onefile",
-            "--windowed",
-            "--name",
-            "TradingIntelligencePlatform",
-            "--icon",
-            str(ico_path),
-            "--distpath",
-            str(dist_dir),
-            "--workpath",
-            str(build_dir / "app"),
-            "--specpath",
-            str(build_dir),
-            str(root / "desktop" / "launcher_entry.py"),
-        ],
-        cwd=str(root),
-        check=True,
-    )
+    print(f"[2/4] Building TradingIntelligencePlatform.exe v{APP_VERSION}...")
+    subprocess.run(app_cmd, cwd=str(root), check=True)
 
     app_exe = dist_dir / "TradingIntelligencePlatform.exe"
     if app_exe.exists():
@@ -77,7 +115,7 @@ def build_executables() -> None:
         print(f"      -> Built: {app_exe} and {root / 'TradingIntelligencePlatform.exe'}")
 
     # 2. Build Trading Intelligence Platform Setup.exe
-    print("[3/4] Building Trading Intelligence Platform Setup.exe...")
+    print(f"[3/4] Building Trading Intelligence Platform Setup.exe v{APP_VERSION}...")
     subprocess.run(
         [
             str(pyinstaller_exe),
@@ -89,6 +127,12 @@ def build_executables() -> None:
             "Trading Intelligence Platform Setup",
             "--icon",
             str(ico_path),
+            "--paths",
+            str(root),
+            "--add-data",
+            f"{ico_path}{data_sep}desktop/assets",
+            "--hidden-import",
+            "core.config",
             "--distpath",
             str(dist_dir),
             "--workpath",
@@ -106,11 +150,21 @@ def build_executables() -> None:
         shutil.copy2(setup_exe, root / "Trading Intelligence Platform Setup.exe")
         print(f"      -> Built: {setup_exe} and {root / 'Trading Intelligence Platform Setup.exe'}")
 
-    # 3. Execute silent installation to register Desktop & Start-Menu shortcuts
-    print("[4/4] Installing Desktop Application and creating Windows Shortcuts...")
-    subprocess.run([str(setup_exe), "--silent"], cwd=str(root), check=True)
-    print("      -> Installation complete!")
+    # 3. Execute silent installation when requested
+    if install:
+        print("[4/4] Installing Desktop Application and creating Windows Shortcuts...")
+        subprocess.run([str(setup_exe), "--silent"], cwd=str(root), check=True)
+        print("      -> Installation complete!")
+    else:
+        print("[4/4] Skipped host installation (--no-install).")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=f"Build JARVIS Windows Desktop Package v{APP_VERSION}")
+    parser.add_argument("--no-install", action="store_true", help="Build executables only without running setup installer.")
+    args = parser.parse_args()
+    build_executables(install=not args.no_install)
 
 
 if __name__ == "__main__":
-    build_executables()
+    main()

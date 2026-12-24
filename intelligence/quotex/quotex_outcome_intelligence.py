@@ -30,14 +30,14 @@ from typing import Any
 
 import numpy as np
 
-from core.storage_paths import assert_isolated_storage_write, get_research_dir, get_storage_root
+from core.storage_paths import assert_isolated_storage_write, get_research_dir, get_storage_root, resolve_default_research_root
 from intelligence.quotex.quotex_accuracy_engine import _compute_ece
 from intelligence.quotex.quotex_instruments import QuotexOTCClassification
 from intelligence.quotex.quotex_outcome_evaluator import QuotexOutcomeEvaluator
 from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
 from learning.accuracy_evaluator import calculate_wilson_confidence_interval
 
-DEFAULT_QUOTEX_RESEARCH_ROOT = Path(r"D:\ant_neural_research\quotex")
+DEFAULT_QUOTEX_RESEARCH_ROOT = resolve_default_research_root() / "quotex"
 
 
 def _safe_float(val: Any, default: float = 0.0) -> float:

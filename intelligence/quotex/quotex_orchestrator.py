@@ -32,7 +32,7 @@ from sklearn.linear_model import LogisticRegression
 
 from core.config import settings
 from core.logging import get_logger
-from core.storage_paths import get_storage_root
+from core.storage_paths import get_storage_root, resolve_default_research_root
 from intelligence.quotex.quotex_accuracy_engine import QuotexAccuracyEngine
 from intelligence.quotex.quotex_diagnostics import QuotexDiagnosticsEngine
 from intelligence.quotex.quotex_features import build_quotex_labeled_panel, parse_quotex_horizon_bars
@@ -57,7 +57,7 @@ from learning.evolution_models import (
 
 logger = get_logger("quotex_orchestrator")
 
-DEFAULT_QUOTEX_RESEARCH_ROOT = Path(r"D:\ant_neural_research\quotex")
+DEFAULT_QUOTEX_RESEARCH_ROOT = resolve_default_research_root() / "quotex"
 
 QUOTEX_EVOLUTION_UNITS: tuple[dict[str, Any], ...] = (
     {"unit_id": "QX_OTC_5M_H1_5M", "otc_track": "OTC", "timeframe": "5m", "horizon_label": "5m"},

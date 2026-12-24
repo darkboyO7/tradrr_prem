@@ -98,7 +98,8 @@ def launch_desktop_app(verify_and_exit: bool = False) -> int:
 
     setup_desktop_file_logging()
     logger = logging.getLogger("desktop.app")
-    logger.info("Initializing JARVIS Desktop Trading Platform (Just A Rather Very Intelligent System)...")
+    from core.config import APP_VERSION
+    logger.info("Initializing JARVIS Desktop Trading Platform v%s (Just A Rather Very Intelligent System)...", APP_VERSION)
     _set_windows_app_id()
 
     # Enforce Windows single-instance execution inside active storage root
@@ -127,11 +128,11 @@ def launch_desktop_app(verify_and_exit: bool = False) -> int:
         pass
 
     app = QApplication.instance() or QApplication(sys.argv)
+    from core.config import APP_VERSION, settings
     app.setApplicationName("JARVIS — Just A Rather Very Intelligent System")
+    app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName("JARVIS Intelligent Systems")
     app.setWindowIcon(create_app_icon())
-
-    from core.config import settings
 
     controller = DesktopServiceController()
 

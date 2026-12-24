@@ -74,14 +74,36 @@ dmypy.json
 *.sqlite
 *.sqlite3
 *.db
+*.db-wal
+*.db-shm
 data/cache/*
 data/parquet/*
 data/raw/*
+data/security/
+data/bridge/token_registry.json
+data/paper_trading/
+data/universe/quotex/
+data/learning/resolved_learning_outcomes.jsonl
+data/learning/model_evaluations_ledger.jsonl
+data/learning/orchestrator_audit_ledger.jsonl
+data/learning/orchestrator_state.json
+data/learning/shadow_candidates.json
+data/ledger/critique_records.jsonl
+data/ledger/forex_prediction_ledger.jsonl
+data/ledger/pending_manifest.json
 !data/cache/.gitkeep
 !data/parquet/.gitkeep
 !data/raw/.gitkeep
 mlruns/
 mlartifacts/
+
+# Local rollback backups, private model stores & ephemeral soak dumps
+backups/
+models_store/
+scratch/master_completion_24h/
+scratch/phase14_6/persistent_*/
+scratch/phase14_6/isolated_*/
+scratch/test_tmp/
 
 # Logs and lock files
 logs/

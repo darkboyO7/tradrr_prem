@@ -25,7 +25,7 @@ from sklearn.cluster import KMeans
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import log_loss
 
-from core.storage_paths import assert_isolated_storage_write, get_research_dir, get_storage_root
+from core.storage_paths import assert_isolated_storage_write, get_research_dir, get_storage_root, resolve_default_research_root
 from intelligence.quotex.quotex_features import QUOTEX_ALL_FEATURE_NAMES, build_quotex_labeled_panel
 from intelligence.quotex.quotex_instruments import (
     QuotexOTCClassification,
@@ -34,7 +34,7 @@ from intelligence.quotex.quotex_instruments import (
 )
 from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
 
-DEFAULT_QUOTEX_RESEARCH_ROOT = Path(r"D:\ant_neural_research\quotex")
+DEFAULT_QUOTEX_RESEARCH_ROOT = resolve_default_research_root() / "quotex"
 DISCOVERY_SCHEMA_VERSION = "QUOTEX-DISCOVERY-v1.0"
 MAX_REDUNDANCY_CORR = 0.88
 MIN_VALIDATION_ROWS = 28

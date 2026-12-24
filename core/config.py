@@ -6,10 +6,21 @@ and default application configurations.
 
 import math
 from pathlib import Path
+import sys
 from typing import Literal
 
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+APP_NAME = "JARVIS — Trading Intelligence Platform"
+APP_VERSION = "2.1.0"
+
+
+def _default_base_dir() -> Path:
+    """Resolve application base directory safely in source and PyInstaller frozen modes."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
 
 
 class Settings(BaseSettings):
@@ -23,7 +34,9 @@ class Settings(BaseSettings):
     )
 
     # Base Paths
-    BASE_DIR: Path = Field(default_factory=lambda: Path(__file__).resolve().parent.parent)
+    BASE_DIR: Path = Field(default_factory=_default_base_dir)
+    APP_NAME: str = APP_NAME
+    APP_VERSION: str = APP_VERSION
 
     # Application Environment
     ENVIRONMENT: Literal["development", "staging", "production", "test"] = "development"
@@ -48,7 +61,7 @@ class Settings(BaseSettings):
     BRIDGE_RATE_LIMIT_RPM: int = 60
     BRIDGE_ALLOWED_HOSTS: list[str] | str = ["127.0.0.1", "localhost", "[::1]"]
     BRIDGE_REGISTRY_PATH: Path = Field(
-        default_factory=lambda: Path(__file__).resolve().parent.parent / "data" / "bridge" / "token_registry.json"
+        default_factory=lambda: _default_base_dir() / "data" / "bridge" / "token_registry.json"
     )
 
     # TimescaleDB / PostgreSQL
@@ -63,13 +76,13 @@ class Settings(BaseSettings):
 
     # SQLite fallback for standalone local development / unit tests
     SQLITE_DATABASE_PATH: Path = Field(
-        default_factory=lambda: Path(__file__).resolve().parent.parent / "data" / "trading.db"
+        default_factory=lambda: _default_base_dir() / "data" / "trading.db"
     )
     MODEL_STORAGE_DIR: Path = Field(
-        default_factory=lambda: Path(__file__).resolve().parent.parent / "models_store"
+        default_factory=lambda: _default_base_dir() / "models_store"
     )
     HISTORICAL_DATA_DIR: Path = Field(
-        default_factory=lambda: Path(__file__).resolve().parent.parent / "data" / "historical_candles"
+        default_factory=lambda: _default_base_dir() / "data" / "historical_candles"
     )
 
     # Redis Cache & Bus
@@ -100,12 +113,12 @@ class Settings(BaseSettings):
     ENFORCE_RISK_TOKENS: bool = True
     RISK_TOKEN_SECRET_KEY: str = Field(default="", repr=False)
     RISK_TOKEN_SECRET_FILE: Path = Field(
-        default_factory=lambda: Path(__file__).resolve().parent.parent / "data" / "security" / "risk_token.key"
+        default_factory=lambda: _default_base_dir() / "data" / "security" / "risk_token.key"
     )
     RISK_TOKEN_KEY_VERSION: str = "v1"
     RISK_TOKEN_TTL_SECONDS: float = 30.0
     RISK_TOKEN_REPLAY_DB_PATH: Path = Field(
-        default_factory=lambda: Path(__file__).resolve().parent.parent / "data" / "paper_trading" / "token_replay.db"
+        default_factory=lambda: _default_base_dir() / "data" / "paper_trading" / "token_replay.db"
     )
     ENABLE_LIVE_TRADING: bool = False
     ENABLE_MODEL_AUTO_PROMOTION: bool = False

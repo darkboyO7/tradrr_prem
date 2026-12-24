@@ -19,6 +19,26 @@ PROD_MODELS_DIR = (REPO_ROOT / "models_store").resolve()
 PROD_REPORTS_DIR = (REPO_ROOT / "reports").resolve()
 
 
+def resolve_default_research_root() -> Path:
+    """Resolve external research root portably without breaking existing dev data.
+
+    Precedence:
+    1. ``JARVIS_NEURAL_RESEARCH_ROOT`` environment variable.
+    2. Existing legacy dev path ``D:\\ant_neural_research`` (preserves Stage 20-29 data).
+    3. Per-user platform data dir (no developer-specific drive required on installed hosts).
+    """
+    env_override = os.environ.get("JARVIS_NEURAL_RESEARCH_ROOT", "").strip()
+    if env_override:
+        return Path(env_override)
+    legacy_dev_root = Path(r"D:\ant_neural_research")
+    if legacy_dev_root.exists():
+        return legacy_dev_root
+    if os.name == "nt":
+        local_appdata = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+        return local_appdata / "TradingIntelligencePlatform" / "research"
+    return Path.home() / ".local" / "share" / "TradingIntelligencePlatform" / "research"
+
+
 def _safe_resolve(path_val: Path | str) -> Path:
     try:
         return Path(path_val).resolve()

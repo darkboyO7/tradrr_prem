@@ -22,9 +22,15 @@ Write-Host "[2/3] Installing pinned dependencies from requirements.txt..." -Fore
 & $VenvPython -m pip install --upgrade pip
 & $VenvPython -m pip install -r requirements.txt
 
-Write-Host "[3/3] Installing package in editable mode..." -ForegroundColor Yellow
+Write-Host "[3/4] Installing package in editable mode..." -ForegroundColor Yellow
 & $VenvPython -m pip install -e . --no-deps
 
+Write-Host "[4/4] Ensuring writable runtime directories exist (preserving existing data)..." -ForegroundColor Yellow
+foreach ($rel in @("data\ledger", "data\paper_trading", "data\learning\datasets", "data\learning\reports", "data\universe\quotex\candles", "logs", "models_store")) {
+    New-Item -ItemType Directory -Force -Path (Join-Path $ScriptDir $rel) | Out-Null
+}
+
 Write-Host "==============================================================================" -ForegroundColor Cyan
-Write-Host "Setup Complete! You can now run .\launch_app.ps1 or .\run_tests.ps1" -ForegroundColor Green
+Write-Host "Setup Complete (v2.1.0)! Paper/Research Only safety defaults preserved." -ForegroundColor Green
+Write-Host "Run .\launch_app.ps1 or .\run_tests.ps1" -ForegroundColor Green
 Write-Host "==============================================================================" -ForegroundColor Cyan

@@ -29,12 +29,12 @@ from typing import Any
 
 from core.config import settings
 from core.logging import get_logger
-from core.storage_paths import assert_isolated_storage_write, get_storage_root
+from core.storage_paths import assert_isolated_storage_write, get_storage_root, resolve_default_research_root
 from learning.evolution_models import NEURAL_VENV_PYTHON
 
 logger = get_logger("quotex_resource_manager")
 
-DEFAULT_QUOTEX_RESEARCH_ROOT = Path(r"D:\ant_neural_research\quotex")
+DEFAULT_QUOTEX_RESEARCH_ROOT = resolve_default_research_root() / "quotex"
 
 COMPUTE_TIERS: tuple[str, ...] = (
     "CACHED_REUSE",

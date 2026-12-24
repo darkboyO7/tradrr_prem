@@ -17,7 +17,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
-from core.storage_paths import assert_isolated_storage_write, get_research_dir, get_storage_root
+from core.storage_paths import assert_isolated_storage_write, get_research_dir, get_storage_root, resolve_default_research_root
 from intelligence.quotex.quotex_data_quality import QuotexDataQualityEngine
 from intelligence.quotex.quotex_data_validator import classify_series_provenance
 from intelligence.quotex.quotex_instruments import QuotexOTCClassification, classify_quotex_instrument
@@ -26,7 +26,7 @@ from intelligence.quotex.quotex_outcome_evaluator import QuotexOutcomeEvaluator
 from intelligence.quotex.quotex_outcome_intelligence import QuotexOutcomeIntelligence
 from intelligence.quotex.quotex_provider import QUOTEX_ANALYSIS_TIMEFRAMES, QuotexIntelligenceProvider
 
-DEFAULT_QUOTEX_RESEARCH_ROOT = Path(r"D:\ant_neural_research\quotex")
+DEFAULT_QUOTEX_RESEARCH_ROOT = resolve_default_research_root() / "quotex"
 
 MIN_MEMORY_BARS = 45
 MIN_UNSUP_RAW_BARS = 280

@@ -1,15 +1,16 @@
-"""Trading Intelligence Platform — Windows Setup Installer (Trading Intelligence Platform Setup.exe).
+"""JARVIS Trading Intelligence Platform — Windows Setup Installer (Trading Intelligence Platform Setup.exe).
 
-Installs:
+Installs/upgrades cleanly while preserving existing user data:
 - TradingIntelligencePlatform.exe Desktop Application
-- Runtime & local service configuration
-- Authoritative NSE/BSE/Quotex universe master cache
-- Windows Desktop Shortcut ("Trading Intelligence Platform.lnk")
-- Windows Start-Menu Shortcut ("Trading Intelligence Platform.lnk")
+- Versioned runtime configuration & enforced paper/research-only safety defaults
+- Authoritative NSE/BSE/Quotex universe master reference files (copied only if absent)
+- Required writable runtime directories (never overwriting existing data)
+- Windows Desktop & Start-Menu shortcuts (unless --no-shortcuts is supplied)
 """
 
 from __future__ import annotations
 
+import argparse
 import ctypes
 import json
 import os
@@ -17,6 +18,41 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+
+try:
+    from core.config import APP_VERSION
+except Exception:
+    APP_VERSION = "2.1.0"
+
+_REQUIRED_RUNTIME_DIRS = (
+    "data/ledger",
+    "data/paper_trading",
+    "data/learning/datasets",
+    "data/learning/reports",
+    "data/universe/quotex/candles",
+    "logs",
+    "models_store",
+)
+
+_SEED_UNIVERSE_FILES = (
+    "nse_equity_l.csv",
+    "nse_instruments.csv",
+    "bse_instruments.csv",
+    "india_isin_sector_master.json",
+)
+
+_ENFORCED_SAFETY_DEFAULTS = {
+    "ENABLE_LIVE_TRADING": False,
+    "ENABLE_AUTONOMOUS_PAPER_TRADING": False,
+    "ENABLE_NEURAL_SHADOW": False,
+    "ENABLE_MODEL_AUTO_PROMOTION": False,
+    "ENFORCE_RISK_TOKENS": True,
+    "ENABLE_LOCAL_BRIDGE": False,
+}
+
+
+def _ps_escape(val: Path | str) -> str:
+    return str(val).replace("'", "''")
 
 
 def _create_windows_shortcut(
@@ -30,13 +66,13 @@ def _create_windows_shortcut(
     try:
         shortcut_path.parent.mkdir(parents=True, exist_ok=True)
         ps_script = (
-            f"$ws = New-Object -ComObject WScript.Shell; "
-            f"$s = $ws.CreateShortcut('{shortcut_path}'); "
-            f"$s.TargetPath = '{target_exe}'; "
-            f"$s.WorkingDirectory = '{working_dir}'; "
-            f"$s.IconLocation = '{icon_path}'; "
-            f"$s.Description = '{description}'; "
-            f"$s.Save()"
+            "$ws = New-Object -ComObject WScript.Shell; "
+            f"$s = $ws.CreateShortcut('{_ps_escape(shortcut_path)}'); "
+            f"$s.TargetPath = '{_ps_escape(target_exe)}'; "
+            f"$s.WorkingDirectory = '{_ps_escape(working_dir)}'; "
+            f"$s.IconLocation = '{_ps_escape(icon_path)}'; "
+            f"$s.Description = '{_ps_escape(description)}'; "
+            "$s.Save()"
         )
         subprocess.run(
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
@@ -48,16 +84,32 @@ def _create_windows_shortcut(
         return False
 
 
+def _resolve_icon_source(source_root: Path) -> Path | None:
+    candidates: list[Path] = [source_root / "desktop" / "assets" / "app_icon.ico"]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.insert(0, Path(meipass) / "desktop" / "assets" / "app_icon.ico")
+    for cand in candidates:
+        if cand.exists():
+            return cand
+    return None
+
+
 def perform_installation(
     source_root: Path | None = None,
     install_dir: Path | None = None,
     create_shortcuts: bool = True,
-) -> dict[str, str | bool]:
-    """Install the Trading Intelligence Platform Windows Desktop Application and shortcuts."""
+) -> dict[str, object]:
+    """Install or upgrade the JARVIS Windows Desktop Application without overwriting user data."""
     if source_root is None:
         if getattr(sys, "frozen", False):
             exe_parent = Path(sys.executable).resolve().parent
-            source_root = exe_parent.parent if (exe_parent.parent / "desktop").exists() else Path(r"d:\ant")
+            if (exe_parent / "desktop" / "app.py").exists():
+                source_root = exe_parent
+            elif (exe_parent.parent / "desktop" / "app.py").exists():
+                source_root = exe_parent.parent
+            else:
+                source_root = exe_parent
         else:
             source_root = Path(__file__).resolve().parent.parent
 
@@ -66,41 +118,80 @@ def perform_installation(
         install_dir = local_appdata / "Programs" / "TradingIntelligencePlatform"
 
     install_dir.mkdir(parents=True, exist_ok=True)
+    for rel in _REQUIRED_RUNTIME_DIRS:
+        (install_dir / rel).mkdir(parents=True, exist_ok=True)
 
-    # 1. Copy TradingIntelligencePlatform.exe
+    # 1. Copy TradingIntelligencePlatform.exe (preserving all user data directories)
     built_exe_candidates = [
         source_root / "dist" / "TradingIntelligencePlatform.exe",
         source_root / "dist" / "TradingIntelligencePlatform" / "TradingIntelligencePlatform.exe",
         source_root / "TradingIntelligencePlatform.exe",
     ]
     target_exe = install_dir / "TradingIntelligencePlatform.exe"
+    exe_copied = False
     for cand in built_exe_candidates:
-        if cand.exists():
+        if cand.exists() and cand.resolve() != target_exe.resolve():
             shutil.copy2(cand, target_exe)
+            exe_copied = True
             break
 
-    # 2. Copy Icon & Runtime configuration
-    icon_src = source_root / "desktop" / "assets" / "app_icon.ico"
+    # 2. Copy Icon & seed universe reference files only if absent (never overwrite user data)
+    icon_src = _resolve_icon_source(source_root)
     icon_dst = install_dir / "app_icon.ico"
-    if icon_src.exists():
+    if icon_src is not None and icon_src.resolve() != icon_dst.resolve():
         shutil.copy2(icon_src, icon_dst)
 
-    (install_dir / "tip_runtime_path.txt").write_text(str(source_root.resolve()), encoding="utf-8")
-    if (source_root / "tip_runtime_path.txt").parent.exists():
-        (source_root / "tip_runtime_path.txt").write_text(str(source_root.resolve()), encoding="utf-8")
+    seeded_files: list[str] = []
+    if source_root.resolve() != install_dir.resolve():
+        for fname in _SEED_UNIVERSE_FILES:
+            src_f = source_root / "data" / "universe" / fname
+            dst_f = install_dir / "data" / "universe" / fname
+            if src_f.exists() and not dst_f.exists():
+                dst_f.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_f, dst_f)
+                seeded_files.append(fname)
 
-    # 3. Write application configuration manifest
-    config_manifest = {
-        "application_name": "Trading Intelligence Platform",
+    # Only record runtime source path inside install_dir (never mutate the source checkout)
+    has_dev_backend = (source_root / "desktop" / "app.py").exists()
+    if has_dev_backend:
+        (install_dir / "tip_runtime_path.txt").write_text(str(source_root.resolve()), encoding="utf-8")
+
+    # 3. Merge & write versioned application configuration manifest (preserve custom user keys)
+    cfg_path = install_dir / "desktop_config.json"
+    existing_cfg: dict[str, object] = {}
+    if cfg_path.exists():
+        try:
+            loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                existing_cfg = loaded
+        except Exception:
+            existing_cfg = {}
+
+    config_manifest: dict[str, object] = {
+        **existing_cfg,
+        "application_name": "JARVIS — Trading Intelligence Platform",
         "edition": "Windows Desktop Edition",
-        "version": "2.0.0",
-        "backend_root": str(source_root.resolve()),
+        "version": APP_VERSION,
+        "backend_root": str(source_root.resolve()) if has_dev_backend else str(install_dir.resolve()),
         "install_dir": str(install_dir.resolve()),
         "executable": str(target_exe.resolve()),
-        "auto_start_services": True,
+        "auto_start_services": bool(existing_cfg.get("auto_start_services", True)),
         "markets_enabled": ["NSE", "BSE", "QUOTEX", "FOREX", "CRYPTO"],
+        "quotex_mode": "IMPORT_AND_RESEARCH_ONLY",
+        "features": [
+            "desktop_ui",
+            "quotex_subtab9",
+            "external_market_intelligence",
+            "orthogonal_expert_fusion",
+            "three_pillar_integration",
+            "realized_outcome_calibration",
+            "directional_integrity",
+            "unified_decision_governance",
+            "risk_governance",
+        ],
+        "safety_defaults": dict(_ENFORCED_SAFETY_DEFAULTS),
     }
-    (install_dir / "desktop_config.json").write_text(json.dumps(config_manifest, indent=2), encoding="utf-8")
+    cfg_path.write_text(json.dumps(config_manifest, indent=2), encoding="utf-8")
 
     # 4. Create Desktop Shortcut & Start Menu Shortcut
     desktop_dir = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop"
@@ -112,6 +203,7 @@ def perform_installation(
 
     exe_for_shortcut = target_exe if target_exe.exists() else (source_root / "TradingIntelligencePlatform.exe")
     ico_for_shortcut = icon_dst if icon_dst.exists() else exe_for_shortcut
+    shortcut_workdir = source_root if has_dev_backend else install_dir
 
     desktop_ok = False
     start_menu_ok = False
@@ -119,22 +211,27 @@ def perform_installation(
         desktop_ok = _create_windows_shortcut(
             shortcut_path=desktop_lnk,
             target_exe=exe_for_shortcut,
-            working_dir=source_root,
+            working_dir=shortcut_workdir,
             icon_path=ico_for_shortcut,
-            description="Trading Intelligence Platform — Windows Desktop Application",
+            description=f"JARVIS Trading Intelligence Platform v{APP_VERSION} — Windows Desktop Application",
         )
         start_menu_ok = _create_windows_shortcut(
             shortcut_path=start_menu_lnk,
             target_exe=exe_for_shortcut,
-            working_dir=source_root,
+            working_dir=shortcut_workdir,
             icon_path=ico_for_shortcut,
-            description="Trading Intelligence Platform — Windows Desktop Application",
+            description=f"JARVIS Trading Intelligence Platform v{APP_VERSION} — Windows Desktop Application",
         )
 
     return {
         "installed": True,
+        "version": APP_VERSION,
+        "exe_copied": exe_copied,
         "install_dir": str(install_dir),
         "executable": str(exe_for_shortcut),
+        "config_path": str(cfg_path),
+        "seeded_reference_files": seeded_files,
+        "safety_defaults": dict(_ENFORCED_SAFETY_DEFAULTS),
         "desktop_shortcut": str(desktop_lnk),
         "desktop_shortcut_created": desktop_ok,
         "start_menu_shortcut": str(start_menu_lnk),
@@ -143,21 +240,32 @@ def perform_installation(
 
 
 def main() -> int:
-    silent = "--silent" in sys.argv
-    result = perform_installation(create_shortcuts=True)
+    parser = argparse.ArgumentParser(description=f"JARVIS Trading Intelligence Platform Setup v{APP_VERSION}")
+    parser.add_argument("--silent", action="store_true", help="Run silently without message boxes or auto-launch.")
+    parser.add_argument("--no-shortcuts", action="store_true", help="Skip creating Desktop/Start Menu shortcuts.")
+    parser.add_argument("--install-dir", type=Path, default=None, help="Target installation directory.")
+    parser.add_argument("--source-root", type=Path, default=None, help="Override source root containing binaries/assets.")
+    args, _ = parser.parse_known_args()
 
-    if not silent and sys.platform == "win32":
+    result = perform_installation(
+        source_root=args.source_root,
+        install_dir=args.install_dir,
+        create_shortcuts=not args.no_shortcuts,
+    )
+
+    if not args.silent and sys.platform == "win32":
         msg = (
-            "Trading Intelligence Platform has been installed on your computer.\n\n"
+            f"JARVIS Trading Intelligence Platform v{APP_VERSION} has been installed.\n\n"
             f"Executable:\n{result['executable']}\n\n"
             f"Desktop Shortcut:\n{result['desktop_shortcut']}\n\n"
             f"Start Menu Shortcut:\n{result['start_menu_shortcut']}\n\n"
-            "Click OK to launch Trading Intelligence Platform."
+            "Safety Mode: Paper/Research Only (Live Trading Disabled).\n\n"
+            "Click OK to launch JARVIS."
         )
         ctypes.windll.user32.MessageBoxW(
             0,
             msg,
-            "Trading Intelligence Platform Setup",
+            f"JARVIS Trading Intelligence Platform Setup v{APP_VERSION}",
             0x00000040,  # MB_ICONINFORMATION
         )
         exe_path = Path(str(result["executable"]))

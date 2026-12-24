@@ -38,13 +38,13 @@ from sklearn.mixture import GaussianMixture
 from sklearn.preprocessing import RobustScaler
 
 from core.logging import get_logger
-from core.storage_paths import assert_isolated_storage_write, get_storage_root
+from core.storage_paths import assert_isolated_storage_write, get_storage_root, resolve_default_research_root
 from intelligence.quotex.quotex_instruments import QuotexOTCClassification
 from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
 
 logger = get_logger("quotex_unsupervised")
 
-DEFAULT_QUOTEX_RESEARCH_ROOT = Path(r"D:\ant_neural_research\quotex")
+DEFAULT_QUOTEX_RESEARCH_ROOT = resolve_default_research_root() / "quotex"
 
 MIN_TRAIN_ROWS = 60
 CLUSTER_K_CANDIDATES: tuple[int, ...] = (3, 4, 5, 6)

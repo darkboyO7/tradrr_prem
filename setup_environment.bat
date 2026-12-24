@@ -28,7 +28,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [3/3] Installing editable project package...
+echo [3/4] Installing editable project package...
 .venv\Scripts\python.exe -m pip install -e . --no-deps
 if errorlevel 1 (
     echo [ERROR] Failed to install package in editable mode.
@@ -36,7 +36,13 @@ if errorlevel 1 (
     exit /b 1
 )
 
+echo [4/4] Ensuring writable runtime directories exist (preserving existing data)...
+for %%D in ("data\ledger" "data\paper_trading" "data\learning\datasets" "data\learning\reports" "data\universe\quotex\candles" "logs" "models_store") do (
+    if not exist "%%~D" mkdir "%%~D"
+)
+
 echo ==============================================================================
-echo Setup Complete! You can now run launch_app.bat or run_tests.bat
+echo Setup Complete (v2.1.0)! Paper/Research Only safety defaults preserved.
+echo Run launch_app.bat or run_tests.bat
 echo ==============================================================================
 endlocal
