@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -32,7 +33,11 @@ _APP_HIDDEN_IMPORTS = (
     "learning.evolution_engine",
     "learning.evolution_features",
     "learning.evolution_models",
+    "risk",
     "risk.limits",
+    "risk.operator_recovery",
+    "intelligence.market_experts",
+    "intelligence.data_sources",
     "signals.fusion",
     "signals.prediction_engine",
     "market_data.providers.quotex.provider",
@@ -63,6 +68,33 @@ def generate_windows_ico(target_ico: Path) -> None:
         format="ICO",
         sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
     )
+
+
+def _sha256_file(path: Path) -> str:
+    """Compute SHA-256 hex digest of a file using streaming reads."""
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def write_sha256sums(dist_dir: Path, ico_path: Path) -> Path:
+    """Write dist/SHA256SUMS.txt covering built executables and app_icon.ico."""
+    entries: list[tuple[str, Path]] = [
+        ("TradingIntelligencePlatform.exe", dist_dir / "TradingIntelligencePlatform.exe"),
+        ("Trading Intelligence Platform Setup.exe", dist_dir / "Trading Intelligence Platform Setup.exe"),
+        ("desktop/assets/app_icon.ico", ico_path),
+    ]
+    lines: list[str] = []
+    for label, path in entries:
+        if path.exists():
+            lines.append(f"{_sha256_file(path)}  {label}")
+        else:
+            raise FileNotFoundError(f"Expected build artifact missing for SHA256SUMS.txt: {path}")
+    checksum_path = dist_dir / "SHA256SUMS.txt"
+    checksum_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return checksum_path
 
 
 def build_executables(*, install: bool = True) -> None:
@@ -150,7 +182,11 @@ def build_executables(*, install: bool = True) -> None:
         shutil.copy2(setup_exe, root / "Trading Intelligence Platform Setup.exe")
         print(f"      -> Built: {setup_exe} and {root / 'Trading Intelligence Platform Setup.exe'}")
 
-    # 3. Execute silent installation when requested
+    # 3. Write dist/SHA256SUMS.txt for all packaged release artifacts
+    checksum_path = write_sha256sums(dist_dir, ico_path)
+    print(f"      -> Wrote SHA-256 manifest: {checksum_path}")
+
+    # 4. Execute silent installation when requested
     if install:
         print("[4/4] Installing Desktop Application and creating Windows Shortcuts...")
         subprocess.run([str(setup_exe), "--silent"], cwd=str(root), check=True)

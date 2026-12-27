@@ -16,7 +16,7 @@ import time
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
-from core.config import settings
+from core.config import APP_VERSION, settings
 from core.events import FeedState
 from core.instrument import Instrument, MarketType
 from core.logging import get_logger
@@ -133,7 +133,10 @@ class DesktopServiceController:
         self._scanner = MarketScannerService()
         self._latest_scan_report: dict[str, Any] | None = None
         self._recent_logs: list[str] = []
-        self._bridge_manager: Any = None
+        self._micro_collector_thread: Any = None
+        self._micro_collector_stop: Any = None
+        self._micro_collector_last_result: dict[str, Any] = {}
+        self._micro_collector_interval_sec: float = 300.0
         self._latest_latencies: dict[str, float] = {
             "market_data_latency_ms": 0.0,
             "processing_latency_ms": 0.0,
@@ -1688,10 +1691,33 @@ class DesktopServiceController:
             if symbol
             else {}
         )
+        from intelligence.market_experts import _build_centralized_risk_governance_snapshot
+
+        try:
+            ext_tel = self.get_external_public_research_telemetry() or {}
+            ug_sum = ext_tel.get("unified_governance_summary") or {}
+        except Exception:
+            ug_sum = {}
+        try:
+            r_snap = _build_centralized_risk_governance_snapshot()
+        except Exception:
+            r_snap = {"risk_gate_status": "BLOCKED_RISK_ENGINE_UNAVAILABLE", "external_research_execution_permitted": False}
+
         return {
             "capabilities": caps,
             "context": ctx,
             "mapped_instruments_count": len(list_all_external_mappings()),
+            "unified_governance": {
+                "governance_version": ug_sum.get("governance_version", "STAGE29-UNIFIED-v1.1"),
+                "quotex_otc_isolated": True,
+                "proxy_price_substitution_blocked": True,
+                "execution_permitted": False,
+                "risk_gate_status": r_snap.get("risk_gate_status"),
+                "risk_gate_reason": r_snap.get("risk_gate_reason"),
+                "external_decision_counts": ug_sum.get("decision_counts") or {},
+                "regime_collapse_warning_units": ug_sum.get("regime_collapse_warning_units") or [],
+                "decision_ledger_total": (ug_sum.get("decision_ledger_summary") or {}).get("total_records", 0),
+            },
         }
 
     def refresh_quotex_external_intelligence(
@@ -2454,7 +2480,7 @@ class DesktopServiceController:
         cancel_check: Any = None,
     ) -> dict[str, Any]:
         """Coordinate Supervised + Unsupervised + RL + ResourceManager cleanly in research store."""
-        from core.config import settings
+        from core.config import APP_VERSION, settings
         from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
         from intelligence.quotex.quotex_unified_orchestrator import QuotexUnifiedLearningOrchestrator
 
@@ -2493,7 +2519,7 @@ class DesktopServiceController:
         cancel_check: Any = None,
     ) -> dict[str, Any]:
         """Run one resumable Stage 16 continuous Quotex intelligence lifecycle cycle safely."""
-        from core.config import settings
+        from core.config import APP_VERSION, settings
         from intelligence.quotex.quotex_provider import QuotexIntelligenceProvider
         from intelligence.quotex.quotex_unified_orchestrator import QuotexUnifiedLearningOrchestrator
 
@@ -2527,7 +2553,7 @@ class DesktopServiceController:
         cancel_check: Any = None,
     ) -> dict[str, Any]:
         """Acquire legitimate public FX/Crypto data and advance isolated external intelligence research."""
-        from core.config import settings
+        from core.config import APP_VERSION, settings
         from intelligence.market_experts import run_external_continuous_research_cycle
 
         eff_neural = bool(use_neural) and bool(getattr(settings, "ENABLE_NEURAL_SHADOW", False))
@@ -2547,10 +2573,150 @@ class DesktopServiceController:
         return res
 
     def get_external_public_research_telemetry(self) -> dict[str, Any]:
-        """Return persisted public-acquisition & isolated external-research status."""
+        """Return persisted public-acquisition, outcome-intelligence & collector lifecycle status."""
         from intelligence.market_experts import get_external_research_telemetry
 
-        return get_external_research_telemetry()
+        tel = get_external_research_telemetry()
+        tel["microstructure_collector"] = self.get_microstructure_collector_status()
+        return tel
+
+    def evaluate_external_outcome_intelligence(
+        self,
+        *,
+        progress_cb: Any = None,
+        cancel_check: Any = None,
+    ) -> dict[str, Any]:
+        """Link unified governance decisions to resolved observations & refresh 3-pillar feedback."""
+        from intelligence.market_experts import evaluate_decision_to_outcome_intelligence
+
+        if callable(progress_cb):
+            progress_cb(20, "Linking governed decisions to resolved outcomes...")
+        res = evaluate_decision_to_outcome_intelligence(persist=True)
+        lc = res.get("link_status_counts") or {}
+        self.log_event(
+            f"Stage-30 outcome linkage completed: resolved={lc.get('RESOLVED', 0)}, "
+            f"pending={lc.get('PENDING_HORIZON', 0)}, unresolved={lc.get('UNRESOLVED_MISSING_OUTCOME', 0)}, "
+            f"new_links={res.get('new_links_appended', 0)}"
+        )
+        if callable(progress_cb):
+            progress_cb(100, f"Outcome linkage complete (resolved={lc.get('RESOLVED', 0)}).")
+        return res
+
+    def run_microstructure_tick_now(
+        self,
+        *,
+        min_interval_sec: float = 60.0,
+        include_positioning: bool = True,
+        include_trades: bool = True,
+        progress_cb: Any = None,
+        cancel_check: Any = None,
+    ) -> dict[str, Any]:
+        """Execute one single-flight cooldown/backoff-guarded microstructure collection tick."""
+        from intelligence.data_sources import collect_scheduled_microstructure_tick
+
+        if callable(progress_cb):
+            progress_cb(15, "Collecting single-flight microstructure snapshot tick...")
+        res = collect_scheduled_microstructure_tick(
+            min_interval_sec=min_interval_sec,
+            include_positioning=include_positioning,
+            include_trades=include_trades,
+        )
+        self._micro_collector_last_result = {
+            "status": res.get("status"),
+            "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+            "detail": {k: v for k, v in res.items() if k != "state"},
+        }
+        self.log_event(f"Microstructure collector tick: status={res.get('status')}")
+        if callable(progress_cb):
+            progress_cb(100, f"Microstructure tick: {res.get('status')}")
+        return res
+
+    def start_microstructure_collector(self, *, interval_sec: float = 300.0) -> tuple[bool, str]:
+        """Start the single-flight background microstructure scheduler daemon thread."""
+        import threading
+        from intelligence.data_sources import set_microstructure_collector_paused
+
+        cur = self._micro_collector_thread
+        if cur is not None and cur.is_alive():
+            return False, "Microstructure collector loop is already running."
+
+        interval = max(60.0, float(interval_sec))
+        self._micro_collector_interval_sec = interval
+        set_microstructure_collector_paused(False)
+        stop_ev = threading.Event()
+        self._micro_collector_stop = stop_ev
+
+        def _loop() -> None:
+            while not stop_ev.is_set():
+                try:
+                    self.run_microstructure_tick_now(min_interval_sec=interval)
+                except Exception as exc:
+                    self._micro_collector_last_result = {
+                        "status": "TICK_ERROR",
+                        "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                    self.log_event(f"Microstructure collector error: {exc}")
+                stop_ev.wait(timeout=min(60.0, interval))
+
+        t = threading.Thread(target=_loop, name="JarvisMicrostructureCollector", daemon=True)
+        self._micro_collector_thread = t
+        t.start()
+        self.log_event(f"Started background microstructure collector (interval={interval:.0f}s).")
+        return True, f"Started background collector (interval={interval:.0f}s)."
+
+    def stop_microstructure_collector(self, *, timeout_sec: float = 3.0) -> tuple[bool, str]:
+        """Stop the background microstructure scheduler thread cleanly."""
+        stop_ev = self._micro_collector_stop
+        t = self._micro_collector_thread
+        if stop_ev is not None:
+            stop_ev.set()
+        if t is not None and t.is_alive():
+            t.join(timeout=timeout_sec)
+        self._micro_collector_thread = None
+        self.log_event("Stopped background microstructure collector.")
+        return True, "Stopped background collector."
+
+    def pause_microstructure_collector(self) -> tuple[bool, str]:
+        """Persist paused flag so collector pauses immediately and stays paused across restarts."""
+        from intelligence.data_sources import set_microstructure_collector_paused
+
+        set_microstructure_collector_paused(True)
+        self.log_event("Paused background microstructure collector (persisted).")
+        return True, "Microstructure collector paused (persisted)."
+
+    def resume_microstructure_collector(self) -> tuple[bool, str]:
+        """Clear persisted paused flag so collector resumes cleanly on next cycle."""
+        from intelligence.data_sources import set_microstructure_collector_paused
+
+        set_microstructure_collector_paused(False)
+        self.log_event("Resumed background microstructure collector.")
+        return True, "Microstructure collector resumed."
+
+    def get_microstructure_collector_status(self) -> dict[str, Any]:
+        """Return live thread state + persisted freshness, pause, gap, and provider-health metadata."""
+        t = self._micro_collector_thread
+        running = bool(t is not None and t.is_alive())
+        try:
+            from intelligence.data_sources import get_microstructure_availability_summary
+
+            avail = get_microstructure_availability_summary()
+        except Exception as exc:
+            avail = {"freshness_state": "UNAVAILABLE", "provider_health": {}, "accumulation": {}, "error": str(exc)}
+        acc = avail.get("accumulation") or {}
+        return {
+            "running": running,
+            "interval_sec": self._micro_collector_interval_sec,
+            "paused": bool(acc.get("paused", False)),
+            "freshness_state": avail.get("freshness_state", "UNAVAILABLE"),
+            "last_successful_collection_utc": acc.get("last_successful_collection_utc") or acc.get("last_run_utc"),
+            "backoff_until_utc": acc.get("backoff_until_utc"),
+            "missing_intervals": int(acc.get("missing_intervals", 0) or 0),
+            "consecutive_failures": int(acc.get("consecutive_failures", 0) or 0),
+            "provider_health": avail.get("provider_health") or {},
+            "quotex_l2_status": avail.get("quotex_l2_status", "UNAVAILABLE_NO_OFFICIAL_INTERFACE"),
+            "last_tick_result": self._micro_collector_last_result,
+        }
 
     def get_quotex_continuous_lifecycle_status(self) -> dict[str, Any]:
         """Return persistent continuous lifecycle checkpoint, recovery count, and health."""
@@ -2804,11 +2970,11 @@ class DesktopServiceController:
                 fx_inst.stop()
         except Exception as exc:
             self.log_event(f"Forex background worker shutdown warning: {exc}")
-        if getattr(self, "_bridge_manager", None) is not None and getattr(self._bridge_manager, "is_running", False):
+        if getattr(self, "_micro_collector_thread", None) is not None or getattr(self, "_micro_collector_stop", None) is not None:
             try:
-                self._bridge_manager.stop()
+                self.stop_microstructure_collector()
             except Exception as exc:
-                self.log_event(f"DualMind local bridge shutdown warning: {exc}")
+                self.log_event(f"Microstructure collector shutdown warning: {exc}")
 
     def start_learning_controller(self) -> bool:
         """Explicitly start background learning controller loop."""
@@ -2855,6 +3021,404 @@ class DesktopServiceController:
         except Exception:
             pass
         return statuses
+
+    # -------------------------------------------------------------------------
+    # Stage 31 Unified Command Center & Explicit Paper-Risk Recovery
+    # -------------------------------------------------------------------------
+    def get_paper_risk_diagnostics(self) -> dict[str, Any]:
+        """Return strictly read-only centralized paper-risk halt diagnostics."""
+        try:
+            from risk.operator_recovery import get_paper_risk_halt_diagnostics
+
+            return get_paper_risk_halt_diagnostics()
+        except Exception as exc:
+            self.log_event(f"Paper-risk diagnostics error: {exc}")
+            return {
+                "available": False,
+                "is_halted": True,
+                "is_portfolio_risk_exceeded": True,
+                "halted_currencies": {},
+                "halted_currency_list": [],
+                "status_by_currency": {},
+                "risk_by_currency": {},
+                "equity_by_currency": {},
+                "limits_by_currency": {},
+                "updated_at": None,
+                "limits_readonly": {},
+                "limits_error": str(exc),
+                "recovery_requirements": [f"Diagnostics unavailable: {exc}"],
+                "live_trading_enabled": bool(getattr(settings, "ENABLE_LIVE_TRADING", False)),
+                "risk_tokens_enforced": bool(getattr(settings, "ENFORCE_RISK_TOKENS", True)),
+                "audit_records_count": 0,
+                "confirmation_phrase_required": "ACKNOWLEDGE_PAPER_RISK_RECOVERY",
+                "active_breaches": {},
+                "halt_reasons": [str(exc)],
+                "last_operator_recovery": None,
+                "risk_state_path": str(resolve_paper_file("paper_risk_state.json")),
+                "audit_path": str(resolve_paper_file("paper_risk_recovery_audit.jsonl")),
+                "error": str(exc),
+            }
+
+    def authorize_paper_risk_recovery(
+        self,
+        operator_name: str,
+        confirmation_phrase: str,
+        reason: str,
+        currencies: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Explicitly authorize audited paper-risk recovery (never auto-clears or enables live trading)."""
+        from risk.operator_recovery import authorize_paper_risk_recovery as _authorize_recovery
+
+        try:
+            result = _authorize_recovery(
+                operator_name=operator_name,
+                confirmation_phrase=confirmation_phrase,
+                reason=reason,
+                currencies=currencies,
+            )
+        except PermissionError as exc:
+            self.log_event(
+                f"Operator paper-risk recovery blocked by storage guard: operator={operator_name!r}, error={exc}"
+            )
+            raise
+        self.log_event(
+            f"Operator paper-risk recovery attempt: operator={operator_name!r}, "
+            f"currencies={currencies}, ok={bool(result.get('ok'))}, "
+            f"status={result.get('result_status')}"
+        )
+        return result
+
+    def get_command_center_snapshot(self) -> dict[str, Any]:
+        """Return strictly read-only unified Command Center snapshot reusing existing services."""
+        def _norm_freshness(raw_val: Any) -> str:
+            text = str(raw_val or "").strip().upper()
+            if not text or text == "NONE":
+                return "UNAVAILABLE"
+            if "UNAVAIL" in text or "ERROR" in text or "OFFLINE" in text or "EMPTY" in text or "DISCONNECTED" in text:
+                return "UNAVAILABLE"
+            if "STALE" in text:
+                return "STALE"
+            if "DELAY" in text:
+                return "DELAYED"
+            if "LIVE" in text and "NON-LIVE" not in text and "NON_LIVE" not in text:
+                return "LIVE"
+            return "CACHED"
+
+        safety_flags = {
+            "ENABLE_LIVE_TRADING": bool(getattr(settings, "ENABLE_LIVE_TRADING", False)),
+            "ENABLE_AUTONOMOUS_PAPER_TRADING": bool(getattr(settings, "ENABLE_AUTONOMOUS_PAPER_TRADING", False)),
+            "ENABLE_LOCAL_BRIDGE": bool(getattr(settings, "ENABLE_LOCAL_BRIDGE", False)),
+            "ENABLE_NEURAL_SHADOW": bool(getattr(settings, "ENABLE_NEURAL_SHADOW", False)),
+            "ENABLE_MODEL_AUTO_PROMOTION": bool(getattr(settings, "ENABLE_MODEL_AUTO_PROMOTION", False)),
+            "ENFORCE_RISK_TOKENS": bool(getattr(settings, "ENFORCE_RISK_TOKENS", True)),
+        }
+
+        risk = self.get_paper_risk_diagnostics()
+        halted_list = list(risk.get("halted_currency_list") or [])
+        risk_gate_label = (
+            f"HALTED ({', '.join(halted_list)})"
+            if halted_list
+            else ("HALTED" if risk.get("is_halted") else "ACTIVE_GUARDED")
+        )
+
+        # Read-only external Stage 29/30 intelligence digest
+        ext_digest: dict[str, Any] = {}
+        ext_error: str | None = None
+        try:
+            from intelligence.market_experts import build_external_command_center_digest
+
+            ext_digest = build_external_command_center_digest() or {}
+        except Exception as exc:
+            ext_error = f"{type(exc).__name__}: {exc}"
+            self.log_event(f"Command Center external digest unavailable: {ext_error}")
+
+        collector = self.get_microstructure_collector_status()
+        tracks = ext_digest.get("tracks") or {}
+        fx_track = tracks.get("EXTERNAL_FOREX") or {}
+        crypto_track = tracks.get("EXTERNAL_CRYPTO") or {}
+
+        # Native NSE/BSE universe + already-cached MarketStateService state (no network fetch)
+        nse_count = 0
+        bse_count = 0
+        try:
+            u_sum = UniverseService.summary()
+            by_mkt = u_sum.get("by_market") or {}
+            nse_count = int(by_mkt.get("NSE", 0) or 0)
+            bse_count = int(by_mkt.get("BSE", 0) or 0)
+        except Exception:
+            pass
+
+        eq_states: list[Any] = []
+        try:
+            ms_inst = getattr(MarketStateService, "_instance", None)
+            if ms_inst is not None and hasattr(ms_inst, "get_all_states"):
+                raw_states = ms_inst.get_all_states()
+                vals = raw_states.values() if isinstance(raw_states, dict) else raw_states
+                for st in vals or []:
+                    m_raw = getattr(st, "market", "")
+                    m_str = str(getattr(m_raw, "value", m_raw) or "").upper()
+                    if m_str in ("NSE", "BSE"):
+                        eq_states.append(st)
+        except Exception:
+            pass
+
+        eq_cache_file = resolve_storage_path(
+            None,
+            repo_default_path=PROD_DATA_DIR / "universe" / "equity_candles_cache.json",
+            env_dir_resolver=get_universe_dir,
+            filename="equity_candles_cache.json",
+        )
+        eq_cache_present = eq_cache_file.exists() and eq_cache_file.stat().st_size > 0
+        eq_sess = self.get_market_session_status("NSE")
+        eq_feed_states = [
+            str(getattr(s, "feed_state", "") or "").upper()
+            for s in eq_states
+            if float(getattr(s, "last_price", 0.0) or 0.0) > 0
+        ]
+        if "LIVE" in eq_feed_states and eq_sess.get("is_open"):
+            eq_freshness = "LIVE"
+        elif "DELAYED" in eq_feed_states:
+            eq_freshness = "DELAYED"
+        elif "STALE" in eq_feed_states:
+            eq_freshness = "STALE"
+        elif eq_feed_states or eq_cache_present:
+            eq_freshness = "CACHED"
+        else:
+            eq_freshness = "UNAVAILABLE"
+
+        nse_bse_row = {
+            "market": "NSE/BSE",
+            "availability": f"AVAILABLE ({nse_count:,} NSE / {bse_count:,} BSE)" if (nse_count or bse_count) else "UNAVAILABLE",
+            "freshness": eq_freshness,
+            "regime": str(eq_sess.get("badge") or "UNKNOWN"),
+            "governed_decision": "NO_EXECUTION_READ_ONLY",
+            "risk_gate": risk_gate_label,
+            "provenance": (
+                f"UniverseService + cached states ({len(eq_states)} loaded, cache={'YES' if eq_cache_present else 'NO'})"
+            ),
+            "execution_permitted": False,
+            "details": {
+                "nse_instruments": nse_count,
+                "bse_instruments": bse_count,
+                "cached_states_loaded": len(eq_states),
+                "equity_cache_present": eq_cache_present,
+                "session_open": bool(eq_sess.get("is_open", False)),
+            },
+        }
+
+        # Forex row: already-initialized ForexProviderManager health + external FX research track
+        fx_provider_health: dict[str, Any] = {}
+        try:
+            from forex.providers.manager import ForexProviderManager
+
+            fx_mgr = getattr(ForexProviderManager, "_instance", None)
+            if fx_mgr is not None and hasattr(fx_mgr, "get_all_provider_health"):
+                fx_provider_health = fx_mgr.get_all_provider_health() or {}
+        except Exception:
+            pass
+        fx_online = 0
+        for h_val in fx_provider_health.values():
+            h_status = str(h_val.get("status", "") if isinstance(h_val, dict) else getattr(h_val, "status", "")).upper()
+            if h_status in ("HEALTHY", "CONNECTED", "ONLINE"):
+                fx_online += 1
+        fx_avail = bool(fx_track.get("available")) or bool(fx_provider_health)
+        fx_fresh_raw = fx_track.get("freshness") or ("ONLINE" if fx_online > 0 else "UNAVAILABLE")
+        fx_row = {
+            "market": "FOREX",
+            "availability": (
+                f"AVAILABLE ({fx_track.get('unit_count', 0)} ext units)"
+                if fx_track.get("available")
+                else ("PROVIDER_READY" if fx_provider_health else "UNAVAILABLE")
+            ),
+            "freshness": _norm_freshness(fx_fresh_raw) if fx_avail else "UNAVAILABLE",
+            "regime": str(fx_track.get("latest_regime") or "UNKNOWN"),
+            "governed_decision": str(fx_track.get("governed_decision") or "NO_TRADE"),
+            "risk_gate": risk_gate_label,
+            "provenance": (
+                f"External FX track (data_class={fx_track.get('data_class', 'EXTERNAL_PUBLIC')}, "
+                f"watermark={fx_track.get('data_watermark') or 'N/A'}, providers_online={fx_online})"
+                + (f"; note={ext_error}" if ext_error else "")
+            ),
+            "execution_permitted": False,
+            "details": {
+                "track": fx_track,
+                "provider_health": fx_provider_health,
+                "providers_online": fx_online,
+            },
+        }
+
+        # Crypto row: external crypto track + collector freshness
+        crypto_avail = bool(crypto_track.get("available"))
+        crypto_fresh_raw = crypto_track.get("freshness") or collector.get("freshness_state")
+        crypto_row = {
+            "market": "CRYPTO",
+            "availability": (
+                f"AVAILABLE ({crypto_track.get('unit_count', 0)} ext units)"
+                if crypto_avail
+                else "UNAVAILABLE"
+            ),
+            "freshness": _norm_freshness(crypto_fresh_raw),
+            "regime": str(crypto_track.get("latest_regime") or "UNKNOWN"),
+            "governed_decision": str(crypto_track.get("governed_decision") or "NO_TRADE"),
+            "risk_gate": risk_gate_label,
+            "provenance": (
+                f"External crypto track (data_class={crypto_track.get('data_class', 'EXTERNAL_PUBLIC')}, "
+                f"collector={collector.get('freshness_state', 'UNAVAILABLE')}, "
+                f"watermark={crypto_track.get('data_watermark') or 'N/A'})"
+                + (f"; note={ext_error}" if ext_error else "")
+            ),
+            "execution_permitted": False,
+            "details": {
+                "track": crypto_track,
+                "collector_freshness": collector.get("freshness_state", "UNAVAILABLE"),
+            },
+        }
+
+        # Quotex row: strictly isolated import-only history; NEVER FX/crypto proxies
+        qx_series: list[dict[str, Any]] = []
+        qx_health: dict[str, Any] = {}
+        qx_live_mode: dict[str, Any] = {}
+        try:
+            from market_data.providers.quotex.provider import QuotexMarketDataProvider
+
+            qx_prov = QuotexMarketDataProvider.get_instance()
+            qx_series = qx_prov.get_imported_series_summary() or []
+            qx_health = qx_prov.get_health_status() or {}
+            qx_live_mode = qx_prov.get_authorized_live_mode_status() or {}
+        except Exception:
+            pass
+        qx_l2_status = "UNAVAILABLE_NO_OFFICIAL_INTERFACE"
+        qx_row = {
+            "market": "QUOTEX",
+            "availability": f"IMPORT_ONLY ({len(qx_series)} series)" if qx_series else "UNAVAILABLE",
+            "freshness": "CACHED" if qx_series else "UNAVAILABLE",
+            "regime": "IMPORT_ONLY_NON_LIVE" if qx_series else "UNAVAILABLE",
+            "governed_decision": "QUARANTINED_NO_EXECUTION",
+            "risk_gate": "QUARANTINED_ISOLATED",
+            "provenance": (
+                f"Isolated CSV/JSON import-only history ({len(qx_series)} series); "
+                f"NO FX/crypto proxies; QUOTEX_L2={qx_l2_status}"
+            ),
+            "quotex_l2_status": qx_l2_status,
+            "execution_permitted": False,
+            "details": {
+                "imported_series_count": len(qx_series),
+                "imported_series": qx_series,
+                "health": qx_health,
+                "live_mode_status": qx_live_mode.get("live_mode_status", "UNAVAILABLE"),
+                "official_api_documented": bool(qx_live_mode.get("official_api_documented", False)),
+                "quotex_l2_status": qx_l2_status,
+                "proxies_used": False,
+            },
+        }
+
+        # Stage 29 decision governance summary
+        governance = {
+            "governance_version": ext_digest.get("governance_version"),
+            "cycle_count": int(ext_digest.get("cycle_count", 0) or 0),
+            "research_status": ext_digest.get("research_status", "UNAVAILABLE" if ext_error else "READY"),
+            "execution_permitted": False,
+            "auto_promotion_enabled": False,
+            "auto_retrain_enabled": False,
+            "quotex_isolated": True,
+            "quotex_l2_status": qx_l2_status,
+            "unified_governance_summary": ext_digest.get("unified_governance_summary") or {},
+            "decision_ledger_summary": ext_digest.get("decision_ledger_summary") or {},
+            "risk_governance_snapshot": ext_digest.get("risk_governance_snapshot") or {},
+            "error": ext_error,
+        }
+
+        # Stage 30 outcome intelligence (hypothetical counterfactuals strictly isolated from execution P&L)
+        raw_outcomes = ext_digest.get("outcome_intelligence") or {}
+        raw_hyp = dict(raw_outcomes.get("hypothetical_abstention") or {})
+        raw_hyp.setdefault("counterfactual_is_hypothetical", True)
+        raw_hyp.setdefault("mixed_with_execution_pnl", False)
+        raw_hyp.setdefault("label", "HYPOTHETICAL — NOT EXECUTION P&L")
+        raw_3p = dict(raw_outcomes.get("three_pillar_feedback") or {})
+        raw_3p["auto_retrain"] = False
+        raw_3p["auto_retrain_enabled"] = False
+        raw_3p["auto_promotion"] = False
+        raw_3p["auto_promotion_enabled"] = False
+        outcomes = {
+            "available": bool(raw_outcomes.get("available", False)),
+            "source": raw_outcomes.get("source", "UNAVAILABLE"),
+            "outcome_intelligence_version": raw_outcomes.get("outcome_intelligence_version"),
+            "evaluated_at_utc": raw_outcomes.get("evaluated_at_utc"),
+            "decisions_total": int(raw_outcomes.get("decisions_total", 0) or 0),
+            "resolved": int(raw_outcomes.get("resolved", 0) or 0),
+            "pending": int(raw_outcomes.get("pending", 0) or 0),
+            "unresolved": int(raw_outcomes.get("unresolved", 0) or 0),
+            "counterfactual_is_hypothetical": True,
+            "mixed_with_execution_pnl": False,
+            "execution_permitted": False,
+            "hypothetical_abstention": raw_hyp,
+            "prediction_quality": raw_outcomes.get("prediction_quality") or {},
+            "unit_outcomes": raw_outcomes.get("unit_outcomes") or {},
+            "regime_outcomes": raw_outcomes.get("regime_outcomes") or {},
+            "symbol_outcomes": raw_outcomes.get("symbol_outcomes") or {},
+            "data_quality_impact": raw_outcomes.get("data_quality_impact") or {},
+            "three_pillar_feedback": raw_3p,
+            "auto_retrain": False,
+            "auto_promotion": False,
+        }
+
+        # Read-only native service statuses (never lazily spawns singletons)
+        services = {
+            "paper_trading_worker": "STOPPED",
+            "continuous_learning": "STOPPED",
+            "outcome_resolver": "STOPPED",
+            "forex_background_worker": "STOPPED",
+            "microstructure_collector": (
+                "RUNNING" if collector.get("running") else ("PAUSED" if collector.get("paused") else "STOPPED")
+            ),
+        }
+        try:
+            from paper_trading.worker import PaperTradingWorker
+
+            services["paper_trading_worker"] = str(
+                PaperTradingWorker.get_operational_status().get("worker_state", "STOPPED")
+            )
+        except Exception:
+            pass
+        try:
+            from learning.controller import ContinuousLearningController
+
+            ctrl_inst = getattr(ContinuousLearningController, "_instance", None)
+            if ctrl_inst is not None and getattr(ctrl_inst, "_worker_thread", None) and ctrl_inst._worker_thread.is_alive():
+                services["continuous_learning"] = "RUNNING"
+        except Exception:
+            pass
+        try:
+            from learning.ledger import PredictionLedgerService
+
+            led_inst = getattr(PredictionLedgerService, "_instance", None)
+            if led_inst is not None and getattr(led_inst, "_resolver_thread", None) and led_inst._resolver_thread.is_alive():
+                services["outcome_resolver"] = "RUNNING"
+        except Exception:
+            pass
+        try:
+            from forex.services.background_worker import ForexBackgroundWorker
+
+            fx_inst = getattr(ForexBackgroundWorker, "_instance", None)
+            fx_thread = getattr(fx_inst, "_thread", None) if fx_inst is not None else None
+            if fx_thread is not None and fx_thread.is_alive():
+                services["forex_background_worker"] = "RUNNING"
+        except Exception:
+            pass
+
+        return {
+            "schema_version": "JARVIS-COMMAND-CENTER-v1.0",
+            "app_version": str(APP_VERSION),
+            "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+            "read_only": True,
+            "markets": [nse_bse_row, fx_row, crypto_row, qx_row],
+            "governance": governance,
+            "risk": risk,
+            "outcomes": outcomes,
+            "collector": collector,
+            "services": services,
+            "safety_flags": safety_flags,
+        }
 
     # -------------------------------------------------------------------------
     # Paper Trading Interface Methods (Controlled Simulated Execution)
@@ -3302,7 +3866,7 @@ class DesktopServiceController:
         return orch.execute_rollback(approver_name="DesktopOperator", reason=reason)
 
     def enable_paper_simulation(self) -> tuple[bool, str]:
-        from core.config import settings
+        from core.config import APP_VERSION, settings
         from paper_trading.engine import PaperTradingEngine
         settings.ENABLE_SIMULATED_EXECUTION = True
         engine = PaperTradingEngine.get_instance()
@@ -3886,61 +4450,6 @@ class DesktopServiceController:
         state_svc = MarketStateService.get_instance()
         return state_svc.get_provenance_audit(symbol)
 
-    # -------------------------------------------------------------------------
-    # DualMind Local Read-Only Bridge Management (Phase 1)
-    # -------------------------------------------------------------------------
-    def get_bridge_manager(self) -> Any:
-        if self._bridge_manager is None:
-            from bridge.server import BridgeServerManager
-
-            self._bridge_manager = BridgeServerManager()
-        return self._bridge_manager
-
-    def get_bridge_status(self) -> dict[str, Any]:
-        mgr = self.get_bridge_manager()
-        return mgr.status()
-
-    def set_bridge_enabled(self, enabled: bool) -> dict[str, Any]:
-        settings.ENABLE_LOCAL_BRIDGE = bool(enabled)
-        mgr = self.get_bridge_manager()
-        if enabled:
-            mgr.token_manager.ensure_default_token()
-            if not mgr.is_running:
-                mgr.start()
-            self.log_event(f"DualMind read-only bridge enabled & listening at {mgr.base_url}")
-        else:
-            if mgr.is_running:
-                mgr.stop()
-            self.log_event("DualMind read-only bridge disabled and stopped")
-        return mgr.status()
-
-    def start_local_bridge(self) -> dict[str, Any]:
-        return self.set_bridge_enabled(True)
-
-    def stop_local_bridge(self) -> dict[str, Any]:
-        return self.set_bridge_enabled(False)
-
-    def generate_or_rotate_bridge_token(self) -> dict[str, Any]:
-        mgr = self.get_bridge_manager()
-        rec, _raw_token = mgr.token_manager.rotate_token()
-        self.log_event(f"Rotated DualMind read-only bridge token (token_id={rec.token_id})")
-        return {
-            "token_id": rec.token_id,
-            "label": rec.label,
-            "scopes": list(rec.scopes),
-            "created_at_utc": rec.created_at_utc,
-        }
-
-    def revoke_bridge_token(self) -> int:
-        mgr = self.get_bridge_manager()
-        count = mgr.token_manager.revoke_token()
-        self.log_event(f"Revoked DualMind read-only bridge token(s): {count}")
-        return count
-
-    def reveal_bridge_token_once(self) -> str | None:
-        mgr = self.get_bridge_manager()
-        return mgr.token_manager.reveal_active_token()
-
     def get_market_analysis_details(self, symbol: str, timeframe: str = "5m") -> dict[str, Any]:
         """Compute institutional multi-timeframe indicators, market structure, and volatility."""
         inst = UniverseService.resolve_arbitrary_stock(symbol)
@@ -4073,428 +4582,9 @@ class DesktopServiceController:
                 "error": str(exc),
             }
 
-    def get_dualmind_critique(self, symbol: str, timeframe: str = "5m", horizon: str = "1h") -> dict[str, Any]:
-        """Obtain authoritative quantitative proposal and independent qualitative DualMind critique."""
-        import socket
-        import time
-        import uuid
-        from bridge.schemas import (
-            AssetClassEnum,
-            AlternativeHypothesisV1,
-            AttributedEvidenceItemV1,
-            CritiqueRecommendationEnum,
-            DataFreshnessStatusEnum,
-            DualMindCritiqueResponseV1,
-            EvidenceAttributionEnum,
-            FragileAssumptionCheckV1,
-            IdentifiedRiskFactorV1,
-            InstrumentIdentityV1,
-            JarvisIntelligenceRequestV1,
-            MarketProvenanceV1,
-            MarketSessionPhaseEnum,
-            MarketTypeEnum,
-            ModelDebateTelemetryV1,
-            ObjectionSeverityEnum,
-            QuantitativeMarketStateV1,
-            QuantPredictionProposalV1,
-            SignalActionEnum,
-            TemporalContextV1,
-        )
-        from learning.controller import ContinuousLearningController
-        from signals.critique_evaluator import JarvisCritiqueEvaluator
-
-        t0 = time.perf_counter()
-        eval_dict = self.evaluate_instrument(symbol, timeframe=timeframe, horizon=horizon)
-        canon = eval_dict.get("canonical_symbol", symbol)
-        mkt_str = str(eval_dict.get("market", "NSE") or "NSE").upper()
-
-        raw_sig = eval_dict.get("signal", "NO-TRADE")
-        last_p = float(eval_dict.get("last_price", 0.0) or 0.0)
-        ep = float(eval_dict.get("entry_price", last_p) or last_p)
-        sl = float(eval_dict.get("stop_loss", 0.0) or 0.0)
-        tp = float(eval_dict.get("take_profit", 0.0) or 0.0)
-        rr = float(eval_dict.get("risk_reward_ratio", 0.0) or 0.0)
-        conf = max(0.0, min(1.0, float(eval_dict.get("confidence_pct", 50) or 50) / 100.0))
-
-        uncert = eval_dict.get("uncertainty", {}) or {}
-        probs = uncert.get("probabilities", {}) or {}
-        p_buy = max(0.0, min(1.0, float(probs.get("buy_pct", 33) or 33) / 100.0))
-        p_neutral = max(0.0, min(1.0, float(probs.get("neutral_pct", 34) or 34) / 100.0))
-        p_sell = max(0.0, min(1.0, float(probs.get("sell_pct", 33) or 33) / 100.0))
-
-        # Inspect real ML model readiness (never hardcode "v2.4.0 (Production)" or "AVAILABLE")
-        ctrl = ContinuousLearningController.get_instance()
-        try:
-            ctrl._ensure_champion_loaded()
-        except Exception:
-            pass
-        champ_model = getattr(ctrl, "active_champion_model", None)
-        champ_meta = getattr(champ_model, "metadata", None) if champ_model else None
-        is_ml_ready = bool(
-            champ_model is not None
-            and getattr(champ_model, "is_fitted", False)
-            and getattr(champ_meta, "is_production_ready", False)
-        )
-        model_version_str = (
-            str(getattr(champ_meta, "model_id", None) or ctrl.active_champion_id)
-            if is_ml_ready
-            else "NONE (Statistical Fallback)"
-        )
-        model_avail_str = "AVAILABLE" if is_ml_ready else "UNAVAILABLE (Statistical Fallback Only)"
-
-        bridge_mgr = self.get_bridge_manager()
-        bridge_active = bool(bridge_mgr.is_running)
-        token_info = bridge_mgr.token_manager.get_active_metadata()
-        token_id = token_info.token_id if token_info else "NO_ACTIVE_TOKEN"
-
-        st_obj = MarketStateService.get_instance().get_state(canon)
-        candles = eval_dict.get("candles") or []
-        atr_val = 0.0
-        if len(candles) >= 2:
-            trs = [abs(float(c.get("high", 0.0) or 0.0) - float(c.get("low", 0.0) or 0.0)) for c in candles[-14:]]
-            trs = [v for v in trs if v > 0]
-            if trs:
-                atr_val = sum(trs) / len(trs)
-        if atr_val <= 0 and last_p > 0:
-            atr_val = round(last_p * 0.005, 6)
-
-        prov_info = eval_dict.get("data_provenance") or {}
-        is_live_verified = bool(prov_info.get("is_live_verified", False))
-        data_age = float(prov_info.get("data_age_seconds", 0.0) or 0.0)
-        provider_src = str(prov_info.get("provider", "local_cache") or "local_cache")
-        dev_day = eval_dict.get("developing_day") or {}
-        rel_vol = max(0.0, float(dev_day.get("relative_volume", 1.0) or 1.0))
-        vwap_diff = float(dev_day.get("price_vs_vwap_pct", 0.0) or 0.0)
-        trend_reg = str(dev_day.get("trend", "RANGING") or "RANGING").upper()
-        ep_unc = max(0.0, min(1.0, float(uncert.get("score", 0.25) or 0.25)))
-
-        req_dto: JarvisIntelligenceRequestV1 | None = None
-        if last_p > 0 and ep > 0:
-            try:
-                mkt_enum = MarketTypeEnum(mkt_str) if mkt_str in MarketTypeEnum._value2member_map_ else MarketTypeEnum.NSE
-                asset_enum = (
-                    AssetClassEnum.CURRENCY if mkt_enum in (MarketTypeEnum.FOREX, MarketTypeEnum.QUOTEX)
-                    else (AssetClassEnum.CRYPTO if mkt_enum == MarketTypeEnum.CRYPTO else AssetClassEnum.EQUITY)
-                )
-                act_enum = (
-                    SignalActionEnum.BUY if raw_sig == "BUY"
-                    else (SignalActionEnum.SELL if raw_sig == "SELL" else SignalActionEnum.NO_TRADE)
-                )
-                fresh_enum = (
-                    DataFreshnessStatusEnum.LIVE_VERIFIED if is_live_verified
-                    else (DataFreshnessStatusEnum.STALE if getattr(st_obj, "is_stale", False) else DataFreshnessStatusEnum.DELAYED)
-                )
-                sess_enum = MarketSessionPhaseEnum.REGULAR if eval_dict.get("is_market_open") else MarketSessionPhaseEnum.CLOSED
-                sl_safe = sl if sl > 0 else (ep * 0.99 if raw_sig != "SELL" else ep * 1.01)
-                tp_safe = tp if tp > 0 else (ep * 1.01 if raw_sig != "SELL" else ep * 0.99)
-                rr_safe = rr if rr > 0 else 1.0
-                atr_safe = max(atr_val, 1e-6)
-                vol_24h = sum(float(c.get("volume", 0.0) or 0.0) for c in candles[-24:])
-                now_utc = datetime.now(timezone.utc)
-
-                req_dto = JarvisIntelligenceRequestV1(
-                    request_id=str(uuid.uuid4()),
-                    instrument=InstrumentIdentityV1(
-                        symbol=str(eval_dict.get("symbol", canon.split(":")[-1])),
-                        canonical_symbol=canon,
-                        market=mkt_enum,
-                        asset_class=asset_enum,
-                        quote_currency=str(eval_dict.get("currency", "INR") or "INR"),
-                    ),
-                    temporal_context=TemporalContextV1(
-                        timestamp_utc=now_utc,
-                        exchange_local_time=now_utc.isoformat(),
-                        session_phase=sess_enum,
-                        source_candle_interval=timeframe,
-                        prediction_horizon=horizon,
-                    ),
-                    provenance=MarketProvenanceV1(
-                        source_provider=provider_src,
-                        data_freshness_status=fresh_enum,
-                        data_age_seconds=max(0.0, data_age),
-                        is_live_verified=is_live_verified,
-                        feed_state=str(eval_dict.get("feed_state", "CACHED") or "CACHED"),
-                    ),
-                    market_state=QuantitativeMarketStateV1(
-                        last_price=last_p,
-                        volume_24h=max(0.0, vol_24h),
-                        atr_14=atr_safe,
-                        volatility_pct=round((atr_safe / last_p) * 100.0, 4),
-                        trend_regime=trend_reg,
-                        volatility_regime="NORMAL",
-                        vwap_distance_pct=vwap_diff,
-                        relative_volume_20=rel_vol,
-                    ),
-                    quantitative_proposal=QuantPredictionProposalV1(
-                        model_version=model_version_str,
-                        feature_pipeline_version="v1.2",
-                        action=act_enum,
-                        buy_probability=p_buy,
-                        sell_probability=p_sell,
-                        no_trade_probability=p_neutral,
-                        composite_confidence=conf,
-                        epistemic_uncertainty=ep_unc,
-                        entry_price=ep,
-                        stop_loss_price=sl_safe,
-                        take_profit_price=tp_safe,
-                        risk_reward_ratio=rr_safe,
-                        expected_friction_bps=12.0,
-                        break_even_win_rate_pct=round(100.0 / (1.0 + rr_safe), 2),
-                    ),
-                )
-            except Exception as req_err:
-                logger.warning(f"DualMind request assembly skipped for {canon}: {req_err}")
-                req_dto = None
-
-        # Check whether live DualMind HTTP critique service is reachable on local loopback (port 8521)
-        critique_dto: DualMindCritiqueResponseV1 | None = None
-        cb_status = "DISCONNECTED"
-        if req_dto is not None:
-            dm_reachable = False
-            try:
-                with socket.create_connection(("127.0.0.1", 8521), timeout=0.08):
-                    dm_reachable = True
-            except OSError:
-                dm_reachable = False
-
-            if dm_reachable:
-                try:
-                    from bridge.critique_client import DualMindCritiqueClient
-                    client = DualMindCritiqueClient(
-                        base_url="http://127.0.0.1:8521",
-                        api_token=token_id if token_id != "NO_ACTIVE_TOKEN" else None,
-                        max_retries=0,
-                        default_timeout_seconds=1.5,
-                    )
-                    critique_dto = client.evaluate_critique_sync(req_dto, timeout_seconds=1.5)
-                    cb_status = "CLOSED (NORMAL)"
-                except Exception as dm_err:
-                    cb_status = f"DEGRADED ({type(dm_err).__name__})"
-            elif bridge_active:
-                cb_status = "BRIDGE_ONLY (DualMind Critique Port 8521 Offline)"
-
-        # Grounded in-process fallback critique (honest HEURISTIC_CRITIQUE provenance; validated via JarvisCritiqueEvaluator)
-        if critique_dto is None:
-            if last_p <= 0 or req_dto is None:
-                recommendation = "INSUFFICIENT_EVIDENCE"
-                verdict = "ADVISORY_UNAVAILABLE"
-                sizing_multiplier = 0.0
-                supporting_args = ["No verified price or historical series available for critique."]
-                objections = [
-                    {"severity": "CRITICAL", "code": "MISSING_MARKET_DATA", "description": "Valid last_price and candle context are absent; critique abstains.", "attribution": "DATA_PROVENANCE"}
-                ]
-                alt_hypotheses = ["Wait for verified market quote or CSV/JSON import before evaluation."]
-                synthesis = f"DualMind critique unavailable for {canon}: valid market price context is missing."
-                factual_passed = False
-                eval_notes: list[str] = ["Insufficient market context"]
-                prov_str = "CRITIQUE_UNAVAILABLE"
-                is_llm = False
-                telem = {
-                    "tokens_consumed": 0,
-                    "rounds_executed": 0,
-                    "primary_model_id": "none",
-                    "critic_model_id": "none",
-                    "provenance": "CRITIQUE_UNAVAILABLE",
-                    "is_llm_execution": False,
-                }
-            else:
-                if raw_sig in ("BUY", "SELL"):
-                    rec_enum = (
-                        CritiqueRecommendationEnum.SUPPORT
-                        if conf >= 0.65 and rr >= 1.50
-                        else CritiqueRecommendationEnum.CHALLENGE
-                    )
-                else:
-                    rec_enum = CritiqueRecommendationEnum.INSUFFICIENT_EVIDENCE
-
-                support_items = [
-                    AttributedEvidenceItemV1(
-                        attribution=EvidenceAttributionEnum.SUPPLIED_QUANT_FACT,
-                        statement=f"Proposed {raw_sig} around last price {last_p:.4f} with atr_14 {atr_val:.4f} and R:R {rr:.2f}.",
-                        source_metric="market_state.last_price",
-                    )
-                ]
-                if rel_vol >= 1.0:
-                    support_items.append(
-                        AttributedEvidenceItemV1(
-                            attribution=EvidenceAttributionEnum.INFERRED_REASONING_CLAIM,
-                            statement=f"Relative volume ({rel_vol:.2f}x) aligns with {trend_reg} regime context on {timeframe}.",
-                        )
-                    )
-
-                contradict_items: list[AttributedEvidenceItemV1] = []
-                fragile_items: list[FragileAssumptionCheckV1] = []
-                risk_items: list[IdentifiedRiskFactorV1] = []
-                if raw_sig == "NO-TRADE" or rec_enum == CritiqueRecommendationEnum.INSUFFICIENT_EVIDENCE:
-                    contradict_items.append(
-                        AttributedEvidenceItemV1(
-                            attribution=EvidenceAttributionEnum.SUPPLIED_QUANT_FACT,
-                            statement=f"Composite action is {raw_sig} with confidence {conf * 100:.1f}% and entropy {ep_unc:.2f}.",
-                            source_metric="quantitative_proposal.action",
-                        )
-                    )
-                    risk_items.append(
-                        IdentifiedRiskFactorV1(
-                            risk_category="ZERO_DIRECTIONAL_EDGE",
-                            severity=ObjectionSeverityEnum.HIGH,
-                            mitigation_suggestion="Preserve capital and await clearer directional edge.",
-                        )
-                    )
-                    synth = f"DualMind concurs with JARVIS {raw_sig} stance for {canon} at {last_p:.4f} (heuristic fallback)."
-                elif rec_enum == CritiqueRecommendationEnum.CHALLENGE:
-                    contradict_items.append(
-                        AttributedEvidenceItemV1(
-                            attribution=EvidenceAttributionEnum.SUPPLIED_QUANT_FACT,
-                            statement=f"Signal confidence ({conf * 100:.1f}%) or risk-reward ({rr:.2f}) falls below 65% / 1.50 support threshold.",
-                            source_metric="quantitative_proposal.risk_reward_ratio",
-                        )
-                    )
-                    fragile_items.append(
-                        FragileAssumptionCheckV1(
-                            underlying_assumption="Favorable fill with low intrabar reversal",
-                            vulnerability_rationale=f"R:R {rr:.2f} offers tight cushion relative to atr_14={atr_val:.4f}.",
-                            failure_impact=ObjectionSeverityEnum.MEDIUM,
-                        )
-                    )
-                    synth = f"DualMind heuristic critique challenges {raw_sig} on {canon} at {last_p:.4f}; recommends cautious sizing."
-                else:
-                    risk_items.append(
-                        IdentifiedRiskFactorV1(
-                            risk_category="INTRA_SESSION_VOLATILITY",
-                            severity=ObjectionSeverityEnum.MEDIUM,
-                            mitigation_suggestion="Verify portfolio concentration and enforce hard stop-loss bounds.",
-                        )
-                    )
-                    synth = f"DualMind heuristic critique supports quantitative {raw_sig} for {canon} around {last_p:.4f} under advisory limits."
-
-                critique_dto = DualMindCritiqueResponseV1(
-                    response_id=str(uuid.uuid4()),
-                    request_id_ref=req_dto.request_id,
-                    evaluated_at_utc=datetime.now(timezone.utc),
-                    recommendation=rec_enum,
-                    critique_confidence=conf,
-                    epistemic_uncertainty=ep_unc,
-                    supporting_evidence=support_items,
-                    contradictory_evidence=contradict_items,
-                    alternative_hypotheses=[
-                        AlternativeHypothesisV1(
-                            hypothesis_name="Mean Reversion / False Break",
-                            scenario_description=f"Price reverts from {last_p:.4f} toward short-term equilibrium before trend continuation.",
-                            probability_assessment=max(0.15, min(0.85, ep_unc)),
-                            invalidation_level=sl if sl > 0 else None,
-                        )
-                    ],
-                    fragile_assumptions=fragile_items,
-                    identified_risks=risk_items,
-                    synthesis_summary=synth,
-                    recommended_sizing_multiplier=1.0 if rec_enum == CritiqueRecommendationEnum.SUPPORT else (0.5 if rec_enum == CritiqueRecommendationEnum.CHALLENGE else 0.0),
-                    telemetry=ModelDebateTelemetryV1(
-                        rounds_executed=0,
-                        primary_model_id="rule_based_analytical_engine",
-                        critic_model_id="none",
-                        tokens_consumed=0,
-                        reasoning_latency_ms=int((time.perf_counter() - t0) * 1000.0),
-                        provenance="HEURISTIC_CRITIQUE",
-                        is_llm_execution=False,
-                    ),
-                    provenance="HEURISTIC_CRITIQUE",
-                    is_llm_execution=False,
-                )
-
-        if critique_dto is not None and req_dto is not None:
-            evaluated = JarvisCritiqueEvaluator(advisory_mode=True).evaluate(req_dto, critique_dto)
-            recommendation = critique_dto.recommendation.value
-            verdict = evaluated.advisory_verdict
-            sizing_multiplier = float(evaluated.advisory_sizing_multiplier)
-            factual_passed = bool(evaluated.factual_integrity_passed)
-            eval_notes = list(getattr(evaluated, "notes", None) or [])
-            supporting_args = [item.statement for item in critique_dto.supporting_evidence]
-            objections = [
-                {
-                    "severity": r.severity.value,
-                    "code": r.risk_category,
-                    "description": r.mitigation_suggestion,
-                    "attribution": "RISK_FACTOR",
-                }
-                for r in critique_dto.identified_risks
-            ] + [
-                {
-                    "severity": f.failure_impact.value,
-                    "code": "FRAGILE_ASSUMPTION",
-                    "description": f.vulnerability_rationale,
-                    "attribution": "ASSUMPTION",
-                }
-                for f in critique_dto.fragile_assumptions
-            ] + [
-                {
-                    "severity": "MEDIUM",
-                    "code": "COUNTER_EVIDENCE",
-                    "description": c.statement,
-                    "attribution": c.attribution.value,
-                }
-                for c in critique_dto.contradictory_evidence
-            ]
-            alt_hypotheses = [
-                f"{h.hypothesis_name}: {h.scenario_description}"
-                for h in critique_dto.alternative_hypotheses
-            ]
-            synthesis = critique_dto.synthesis_summary
-            prov_str = critique_dto.provenance
-            is_llm = bool(critique_dto.is_llm_execution)
-            telem = critique_dto.telemetry.model_dump()
-
-        elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-
-        return {
-            "canonical_symbol": canon,
-            "symbol": eval_dict.get("symbol", canon.split(":")[-1]),
-            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-            "timeframe": timeframe,
-            "horizon": horizon,
-            "provenance": prov_str,
-            "is_llm_execution": is_llm,
-            "telemetry": telem,
-            "quantitative_proposal": {
-                "action": raw_sig,
-                "confidence_pct": int(conf * 100),
-                "probabilities": {"buy": p_buy, "hold": p_neutral, "sell": p_sell},
-                "entry_price": ep,
-                "stop_loss": sl,
-                "take_profit": tp,
-                "risk_reward_ratio": rr,
-                "market_regime": "BULLISH_EXPANSION" if raw_sig == "BUY" else ("BEARISH_TREND" if raw_sig == "SELL" else "CONSOLIDATION"),
-                "model_version": model_version_str,
-                "model_availability": model_avail_str,
-            },
-            "critique": {
-                "provenance": prov_str,
-                "is_llm_execution": is_llm,
-                "telemetry": telem,
-                "recommendation": recommendation,
-                "advisory_verdict": verdict,
-                "advisory_sizing_multiplier": sizing_multiplier,
-                "factual_integrity_passed": factual_passed,
-                "evaluation_notes": eval_notes,
-                "synthesis_summary": synthesis,
-                "epistemic_uncertainty": ep_unc,
-                "supporting_arguments": supporting_args,
-                "objections": objections,
-                "alternative_hypotheses": alt_hypotheses,
-                "advisory_mode_active": True,
-                "trade_authorized": False,
-            },
-            "integration_status": {
-                "bridge_active": bridge_active,
-                "loopback_endpoint": f"http://{settings.BRIDGE_HOST}:{settings.BRIDGE_PORT}",
-                "token_id": token_id,
-                "circuit_breaker_status": cb_status,
-                "latency_ms": elapsed_ms,
-                "critique_source": prov_str,
-            },
-        }
-
     def get_system_monitoring_telemetry(self) -> dict[str, Any]:
         """Gather holistic institutional monitoring telemetry across providers, APIs, ledgers, and host resources."""
+        import json
         import os
         import platform
         import threading
@@ -4528,7 +4618,6 @@ class DesktopServiceController:
             rss_mb = 0.0
 
         paper_engine = self.get_paper_engine()
-        bridge_mgr = self.get_bridge_manager()
 
         order_ledger_count = 0
         p_ord = getattr(getattr(paper_engine, "_ledger", None), "ledger_path", None) or resolve_paper_file("paper_order_ledger.jsonl")
@@ -4677,14 +4766,12 @@ class DesktopServiceController:
             "api_websocket": {
                 "rest_status": "CONFIGURED (:8000)",
                 "websocket_stream": "TICKET_AUTH",
-                "bridge_status": "ONLINE" if bridge_mgr.is_running else "STANDBY",
             },
             "api_health": {
                 "rest_api_status": "CONFIGURED",
                 "rest_port": 8000,
                 "auth_policy": "DEFAULT-DENY (Bearer Token Scopes)",
                 "websocket_stream": "/ws/stream (Ticket Auth Enabled)",
-                "bridge_status": "ONLINE" if bridge_mgr.is_running else "STANDBY",
             },
             "database_pool": {
                 "mode": "WAL",

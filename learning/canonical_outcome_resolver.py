@@ -100,10 +100,6 @@ class ResolvedOutcomeRecord:
     brier_score: float | None
     log_loss: float | None
 
-    # Advisory Provenance
-    dualmind_veto_recommended: bool
-    dualmind_objection_summary: str | None
-
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
@@ -199,8 +195,6 @@ class CanonicalOutcomeResolver:
                 confidence=conf,
                 brier_score=0.0,
                 log_loss=0.0,
-                dualmind_veto_recommended=prediction.dualmind_veto_recommended,
-                dualmind_objection_summary=prediction.dualmind_objection_summary,
             )
 
         # Case 2: Missing or insufficient future candle data -> fail closed
@@ -241,8 +235,6 @@ class CanonicalOutcomeResolver:
                 confidence=conf,
                 brier_score=None,
                 log_loss=None,
-                dualmind_veto_recommended=prediction.dualmind_veto_recommended,
-                dualmind_objection_summary=prediction.dualmind_objection_summary,
             )
 
         # Limit candle window to prediction horizon bars
@@ -376,6 +368,4 @@ class CanonicalOutcomeResolver:
             confidence=round(conf, 4),
             brier_score=round(brier, 4),
             log_loss=round(log_loss_val, 4),
-            dualmind_veto_recommended=prediction.dualmind_veto_recommended,
-            dualmind_objection_summary=prediction.dualmind_objection_summary,
         )

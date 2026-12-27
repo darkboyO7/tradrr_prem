@@ -166,10 +166,6 @@ def isolate_test_environment(monkeypatch, tmp_path):
 
     iso_sqlite_db = iso_root / "trading_test.db"
 
-    iso_bridge_dir = iso_root / "bridge"
-    iso_bridge_dir.mkdir(parents=True, exist_ok=True)
-    iso_bridge_registry = iso_bridge_dir / "token_registry.json"
-
     # 2. Copy read-only champion model if present so model evaluation tests work seamlessly
     prod_root = Path(__file__).resolve().parent.parent
     prod_champ = prod_root / "models_store" / "lgbm_champion_v1.0"
@@ -233,9 +229,7 @@ def isolate_test_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(c_config.settings, "LEARNING_AUDIT_LEDGER_PATH", str(iso_audit_file))
     monkeypatch.setattr(c_config.settings, "LEARNING_STATE_PATH", str(iso_state_file))
     monkeypatch.setattr(c_config.settings, "LEARNING_RESOLVED_OUTCOMES_PATH", str(iso_resolved_outcomes))
-    monkeypatch.setattr(c_config.settings, "BRIDGE_REGISTRY_PATH", iso_bridge_registry)
     monkeypatch.setattr(c_config.settings, "ENABLE_LOCAL_BRIDGE", False)
-    monkeypatch.setattr(c_config.settings, "BRIDGE_HOST", "127.0.0.1")
     monkeypatch.setenv("JARVIS_STORAGE_ROOT", str(tmp_path / "test_sandbox_root"))
     monkeypatch.setenv("MODEL_STORAGE_DIR", str(iso_models_dir))
     monkeypatch.setenv("SNAPSHOT_DIR", str(iso_snapshots_dir))
@@ -452,12 +446,9 @@ def isolate_test_environment(monkeypatch, tmp_path):
     except Exception:
         pass
     try:
-        from bridge.security import InMemorySecretBackend, reset_bridge_security_state, set_default_secret_backend
         from core.logging import clear_registered_secrets
 
         clear_registered_secrets()
-        reset_bridge_security_state()
-        set_default_secret_backend(InMemorySecretBackend())
     except Exception:
         pass
 
@@ -555,11 +546,8 @@ def isolate_test_environment(monkeypatch, tmp_path):
     except Exception:
         pass
     try:
-        from bridge.security import reset_bridge_security_state, set_default_secret_backend
         from core.logging import clear_registered_secrets
 
-        reset_bridge_security_state()
-        set_default_secret_backend(None)
         clear_registered_secrets()
     except Exception:
         pass

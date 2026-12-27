@@ -752,6 +752,32 @@ class QuotexWorkspaceWidget(QWidget):
         ext_bar.addStretch()
         ext_lay.addLayout(ext_bar)
 
+        # Stage 30: Single-flight background collector lifecycle & outcome-intelligence controls
+        coll_bar = QHBoxLayout()
+        self.btn_qx_coll_tick = QPushButton("Collect Microstructure Tick")
+        self.btn_qx_coll_tick.clicked.connect(self._on_collect_micro_tick_clicked)
+        self.btn_qx_coll_start = QPushButton("Start Collector")
+        self.btn_qx_coll_start.clicked.connect(self._on_start_micro_collector_clicked)
+        self.btn_qx_coll_pause = QPushButton("Pause")
+        self.btn_qx_coll_pause.clicked.connect(self._on_pause_micro_collector_clicked)
+        self.btn_qx_coll_resume = QPushButton("Resume")
+        self.btn_qx_coll_resume.clicked.connect(self._on_resume_micro_collector_clicked)
+        self.btn_qx_coll_stop = QPushButton("Stop")
+        self.btn_qx_coll_stop.clicked.connect(self._on_stop_micro_collector_clicked)
+        self.btn_qx_eval_outcomes = QPushButton("Evaluate Decision Outcomes")
+        self.btn_qx_eval_outcomes.clicked.connect(self._on_evaluate_outcomes_clicked)
+        for _btn in (
+            self.btn_qx_coll_tick,
+            self.btn_qx_coll_start,
+            self.btn_qx_coll_pause,
+            self.btn_qx_coll_resume,
+            self.btn_qx_coll_stop,
+            self.btn_qx_eval_outcomes,
+        ):
+            coll_bar.addWidget(_btn)
+        coll_bar.addStretch()
+        ext_lay.addLayout(coll_bar)
+
         self.lbl_qx_ext_identity = QLabel(
             "External Identity Mapping: Context-Only (NEVER substitutes Quotex prices; OTC proxy direction blocked)"
         )
@@ -2436,6 +2462,13 @@ class QuotexWorkspaceWidget(QWidget):
             if crypto.get("applicable") and crypto.get("available")
             else ("ISOLATED_OTC" if otc_iso else "N/A")
         )
+        ug_ctx = payload.get("unified_governance") if isinstance(payload.get("unified_governance"), dict) else {}
+        ug_line = (
+            f"\nGovernance: {ug_ctx.get('governance_version', '—')} | RiskGate={ug_ctx.get('risk_gate_status', '—')} "
+            f"({ug_ctx.get('risk_gate_reason', '—')}) | ExecPerm={ug_ctx.get('execution_permitted', False)} | "
+            f"DecLedger={ug_ctx.get('decision_ledger_total', 0)}"
+            if ug_ctx else ""
+        )
         self.lbl_qx_ext_summary.setText(
             f"Bias={self._num(ctx.get('directional_bias_score'), 0.0):+.3f} (Context Action={ctx.get('recommended_context_signal', 'HOLD')}, "
             f"Conf={self._num(ctx.get('context_confidence'), 0.0)*100:.0f}%, Unc={self._num(ctx.get('context_uncertainty'), 1.0)*100:.0f}%) | "
@@ -2443,7 +2476,7 @@ class QuotexWorkspaceWidget(QWidget):
             f"Vol Regime: {ctx.get('volatility_context', 'UNKNOWN')} (VIX={macro.get('vix_level')})\n"
             f"Macro Event: {ev.get('macro_event_state', 'CALM')} (risk={self._num(ev.get('event_risk_score'), 0.0):.2f}, {ev.get('nearest_event_title') or 'None'}) | "
             f"News 24h={news.get('news_24h_count', 0)} (sent={self._num(news.get('news_24h_sentiment'), 0.0):+.2f})\n"
-            f"Currency Strength: {ccy_str} | Crypto External: {crypto_txt}"
+            f"Currency Strength: {ccy_str} | Crypto External: {crypto_txt}{ug_line}"
         )
 
         provs = caps.get("providers") if isinstance(caps.get("providers"), list) else []
@@ -2494,12 +2527,21 @@ class QuotexWorkspaceWidget(QWidget):
                 c_sn = mc.get("live_l2_snapshots") or {}
                 f_sn = mf.get("live_l2_and_tick_snapshots") or {}
                 acc = micro.get("accumulation") or {}
+                m_coll = ext_tel.get("microstructure_collector") if isinstance(ext_tel.get("microstructure_collector"), dict) else {}
+                p_hlth = micro.get("provider_health") or {}
+                p_str = (
+                    f"C_L2:{p_hlth.get('CRYPTO_L2', '—')}|C_TR:{p_hlth.get('CRYPTO_TRADES', '—')}|"
+                    f"C_POS:{p_hlth.get('CRYPTO_POSITIONING', '—')}|FX_L2:{p_hlth.get('FX_KRAKEN_L2', '—')}|"
+                    f"QX_L2:{micro.get('quotex_l2_status', 'UNAVAILABLE')}"
+                )
+                last_ok_s = str(acc.get("last_successful_collection_utc") or acc.get("last_run_utc") or "NEVER")
+                bo_s = str(acc.get("backoff_until_utc") or "NONE")
                 self.lbl_qx_ext_micro.setText(
-                    f"Microstructure [SNAPSHOT != HISTORY | Accum={acc.get('batches_collected', 0)} batches, span={acc.get('time_span_hours', 0.0)}h, Gaps={acc.get('missing_intervals', 0)}, Fails={acc.get('consecutive_failures', 0)}, PosMin1h={acc.get('positioning_1h_min_rows', 0)} (~{acc.get('estimated_days_to_train_window', '?')}d to TRAIN) | Quotex L2={micro.get('quotex_l2_status', 'UNAVAILABLE')}]: "
-                    f"CRYPTO HistOF={len(mc.get('historical_orderflow_bars') or {})}, HistPos30d={len(mc.get('historical_positioning') or {})}, "
-                    f"L2Snap={c_sn.get('count', 0)} (spr={c_sn.get('median_spread_bps')}bps, OBI5={c_sn.get('mean_obi_top5')}, age={c_sn.get('age_sec')}s), Trades={((mc.get('live_trade_observations') or {}).get('count', 0))} | "
-                    f"FOREX HistL2={mf.get('historical_continuous_l2_depth', 'UNAVAILABLE')}, "
-                    f"KrakenL2/Ticks={f_sn.get('count', 0)} (spr={f_sn.get('median_spread_bps')}bps, OBI5={f_sn.get('mean_obi_top5')}, sess={f_sn.get('fx_session_state')}, age={f_sn.get('age_sec')}s), Trades={((mf.get('live_trade_observations') or {}).get('count', 0))}"
+                    f"Microstructure [State={micro.get('freshness_state', 'UNAVAILABLE')} | Running={bool(m_coll.get('running', False))} | Paused={bool(acc.get('paused', False))} | "
+                    f"LastOK={last_ok_s} | Backoff={bo_s} | Accum={acc.get('batches_collected', 0)} batches, span={acc.get('time_span_hours', 0.0)}h, Gaps={acc.get('missing_intervals', 0)}, Fails={acc.get('consecutive_failures', 0)}, PosMin1h={acc.get('positioning_1h_min_rows', 0)} (~{acc.get('estimated_days_to_train_window', '?')}d to TRAIN)]: "
+                    f"ProviderHealth={p_str} | "
+                    f"CRYPTO L2Snap={c_sn.get('count', 0)} (spr={c_sn.get('median_spread_bps')}bps, OBI5={c_sn.get('mean_obi_top5')}, age={c_sn.get('age_sec')}s) | "
+                    f"FOREX KrakenL2={f_sn.get('count', 0)} (spr={f_sn.get('median_spread_bps')}bps, sess={f_sn.get('fx_session_state')}, age={f_sn.get('age_sec')}s)"
                 )
             man = ext_tel.get("acquisition_manifest") if isinstance(ext_tel.get("acquisition_manifest"), dict) else {}
             r_st = ext_tel.get("research_state") if isinstance(ext_tel.get("research_state"), dict) else {}
@@ -2532,12 +2574,17 @@ class QuotexWorkspaceWidget(QWidget):
             pil = r_st.get("pillars") if isinstance(r_st.get("pillars"), dict) else {}
             cr_rl = (pil.get("EXTERNAL_CRYPTO") or {}).get("rl_advisory") or {}
             fx_rl = (pil.get("EXTERNAL_FOREX") or {}).get("rl_advisory") or {}
+            ug_sum = ext_tel.get("unified_governance_summary") if isinstance(ext_tel.get("unified_governance_summary"), dict) else (r_st.get("unified_governance_summary") or {})
+            rg_snap = ext_tel.get("risk_governance_snapshot") if isinstance(ext_tel.get("risk_governance_snapshot"), dict) else (r_st.get("risk_governance_snapshot") or {})
+            dl_sum = ext_tel.get("decision_ledger_summary") if isinstance(ext_tel.get("decision_ledger_summary"), dict) else (r_st.get("decision_ledger_summary") or {})
+            dec_cnt_txt = ", ".join(f"{k}:{v}" for k, v in sorted((ug_sum.get("decision_counts") or {}).items())) or "—"
             self.lbl_qx_ext_research_summary.setText(
                 f"EXTERNAL RESEARCH ONLY (NEVER MIXED WITH QUOTEX): Status={r_st.get('status', 'IDLE')} (Cycle #{r_st.get('cycle_count', 0)}) | "
-                f"Policy={pol.get('version_id', 'ext_v3_0001_baseline')} | NeuralShadow={bool(ext_tel.get('neural_shadow_enabled', False))} | AutoPromo=False\n"
+                f"Policy={pol.get('version_id', 'ext_v3_0001_baseline')} | Gov={ext_tel.get('governance_version', '—')} | RiskGate={rg_snap.get('risk_gate_status', '—')} | ExecPerm={bool(ug_sum.get('execution_permitted', False))} (BLOCKED) | auto_promotion=False\n"
                 f"Strongest Validated: {strong_txt} | Weakest: {weak_txt} | Candidate: {cand_msg}\n"
                 f"Coverage & Pillars: FX={len(fx_cov)} series (Unsup={fx_sum.get('unsupervised_status', '—')}, RL={fx_sum.get('rl_advisory_status', '—')} cov={self._num(fx_rl.get('eval_coverage_pct'), 0.0):.0f}%) | "
-                f"CRYPTO={cr_n} series (Unsup={cr_sum.get('unsupervised_status', '—')}, RL={cr_sum.get('rl_advisory_status', '—')} cov={self._num(cr_rl.get('eval_coverage_pct'), 0.0):.0f}%)"
+                f"CRYPTO={cr_n} series (Unsup={cr_sum.get('unsupervised_status', '—')}, RL={cr_sum.get('rl_advisory_status', '—')} cov={self._num(cr_rl.get('eval_coverage_pct'), 0.0):.0f}%) | "
+                f"DecLedger={dl_sum.get('total_records', 0)} [{dec_cnt_txt}]"
             )
             u_rows = sorted(u_map.values(), key=lambda x: str(x.get("unit_id", ""))) if u_map else []
             self.table_qx_ext_units.setRowCount(len(u_rows))
@@ -2563,6 +2610,7 @@ class QuotexWorkspaceWidget(QWidget):
                 else:
                     reg_txt = "—"
                 brier_val = u.get("binary_brier", u.get("brier", 0.0))
+                ug_col = (u.get("unified_decision_governance") or {}).get("unified_decision", "—")
                 cols = [
                     str(u.get("unit_id", "")),
                     dc,
@@ -2575,7 +2623,7 @@ class QuotexWorkspaceWidget(QWidget):
                     f"{self._num(u.get('coverage_pct'), 0.0):.1f}% / {self._num(u.get('abstention_rate_pct'), 100.0 - self._num(u.get('coverage_pct'), 0.0)):.1f}%" if has_ho else "—",
                     f"{self._num(brier_val, 0.0):.4f} / {self._num(u.get('ece'), 0.0):.4f}" if has_ho else "—",
                     reg_txt,
-                    f"{u.get('policy_version', '—')} | Unsup={unsup_s} | RL={rl_s}",
+                    f"Dec={ug_col} | {u.get('policy_version', '—')} | Unsup={unsup_s} | RL={rl_s}",
                 ]
                 for c_idx, val in enumerate(cols):
                     self.table_qx_ext_units.setItem(r_idx, c_idx, QTableWidgetItem(val))
@@ -2656,14 +2704,81 @@ class QuotexWorkspaceWidget(QWidget):
                     p_uns = pis.get("unsupervised") or {}
                     p_rl = pis.get("reinforcement_learning") or {}
                     diag_lines.append(
-                        f"[UNIFIED/GOV {uid_s}] Dec={ug.get('unified_decision')} ExecPerm={ug.get('execution_permitted', False)} "
-                        f"RiskConn={bool((ug.get('risk_governance_gate') or {}).get('risk_engine_connected', False))} "
-                        f"ExtrapBlk={ug.get('extrapolation_blocked_ho', 0)} FB={ug.get('calibration_fallback_applied', False)} "
+                        f"[UNIFIED/GOV {uid_s}] TS={ug.get('observation_timestamp') or '—'} Dec={ug.get('unified_decision')} "
+                        f"RiskGate={ug.get('risk_gate_status') or (ug.get('risk_governance_gate') or {}).get('risk_gate_status', '—')} "
+                        f"ExecPerm={ug.get('execution_permitted', False)} ExtrapBlk={ug.get('extrapolation_blocked_ho', 0)} "
+                        f"FB={ug.get('calibration_fallback_applied', False)} ActiveCollapsed={ug.get('active_collapsed_regime', False)} "
+                        f"RegWarn={ug.get('regime_collapse_warning', False)} "
                         f"Pillars=UNS:{p_uns.get('status')}(w={p_uns.get('alpha_weight')})|RL:{p_rl.get('status')}(adv={p_rl.get('advisory_only')}) "
                         f"Align={pis.get('pillar_agreement_status')} Why={ug.get('unified_reason')}"
                     )
+            oi_sum = ext_tel.get("outcome_intelligence_summary") if isinstance(ext_tel.get("outcome_intelligence_summary"), dict) else (r_st.get("outcome_intelligence_summary") or {})
+            if oi_sum:
+                lc = oi_sum.get("link_status_counts") or {}
+                ae = oi_sum.get("abstention_evaluation") or {}
+                pq = oi_sum.get("prediction_quality") or {}
+                tp = oi_sum.get("three_pillar_feedback") or {}
+                sp_fb = tp.get("supervised") or {}
+                un_fb = tp.get("unsupervised") or {}
+                rl_fb = tp.get("reinforcement_learning") or {}
+                dq = oi_sum.get("data_quality_impact") or {}
+                diag_lines.append(
+                    f"[OUTCOME/LINK {oi_sum.get('outcome_intelligence_version', 'STAGE30')}] "
+                    f"Dec={oi_sum.get('decisions_total', 0)} Resolved={lc.get('RESOLVED', 0)} Pending={lc.get('PENDING_HORIZON', 0)} Unres={lc.get('UNRESOLVED_MISSING_OUTCOME', 0)} | "
+                    f"HypAbst(HYPOTHETICAL — NOT EXECUTION P&L): Saved={ae.get('saved_loss_count', 0)}({self._num(ae.get('hypothetical_saved_loss_bps_total'), 0.0):.1f}bps) "
+                    f"Missed={ae.get('missed_opportunity_count', 0)}({self._num(ae.get('hypothetical_missed_regret_bps_total'), 0.0):.1f}bps) "
+                    f"Prec={ae.get('abstention_saved_loss_precision_pct')}% | "
+                    f"PredQ(n={pq.get('unique_resolved_observations', 0)}): Acc={pq.get('accuracy_pct')}% CalBias={pq.get('cal_bias_bps')}bps | "
+                    f"DQ(dups={dq.get('outcome_duplicates_skipped', 0)},synth={dq.get('outcome_synthetic_rejected', 0)},gaps={dq.get('collector_missing_intervals', 0)})"
+                )
+                diag_lines.append(
+                    f"[PILLAR/FB] SUP:rows={sp_fb.get('eligible_resolved_rows', 0)},ready={sp_fb.get('ready_for_research_dataset', False)},auto_retrain=False | "
+                    f"UNS:regimes={un_fb.get('observed_regimes_count', 0)},w={un_fb.get('cluster_alpha_weight', 0.0)},warn={un_fb.get('regime_collapse_warning_units', [])} | "
+                    f"RL:adv={rl_fb.get('advisory_only', True)},execAuth={rl_fb.get('execution_authority', False)},netHypAbst={self._num(rl_fb.get('net_hypothetical_abstention_value_bps'), 0.0):+.1f}bps"
+                )
+                reg_out = oi_sum.get("regime_outcomes") or {}
+                if reg_out:
+                    reg_parts = [
+                        f"{rk}:n={rv.get('resolved_count', 0)},acc={rv.get('accuracy_pct')}%,net={rv.get('mean_actual_net_bps')}bps"
+                        for rk, rv in sorted(reg_out.items())[:6]
+                    ]
+                    diag_lines.append("[REGIME/OUTCOME] " + " | ".join(reg_parts))
             if diag_lines:
                 self.txt_qx_ext_notes.setText("\n".join(notes + diag_lines))
+
+    def _on_collect_micro_tick_clicked(self) -> None:
+        if not hasattr(self.controller, "run_microstructure_tick_now"):
+            return
+        sub = self._task_coordinator.submit("microstructure_tick", self.controller.run_microstructure_tick_now, min_interval_sec=60.0)
+        if not sub.get("submitted"):
+            QMessageBox.information(self, "Microstructure Collector", str(sub.get("reason", "Tick already running.")))
+
+    def _on_start_micro_collector_clicked(self) -> None:
+        if hasattr(self.controller, "start_microstructure_collector"):
+            self.controller.start_microstructure_collector(interval_sec=300.0)
+            self.refresh_external_intelligence_view()
+
+    def _on_pause_micro_collector_clicked(self) -> None:
+        if hasattr(self.controller, "pause_microstructure_collector"):
+            self.controller.pause_microstructure_collector()
+            self.refresh_external_intelligence_view()
+
+    def _on_resume_micro_collector_clicked(self) -> None:
+        if hasattr(self.controller, "resume_microstructure_collector"):
+            self.controller.resume_microstructure_collector()
+            self.refresh_external_intelligence_view()
+
+    def _on_stop_micro_collector_clicked(self) -> None:
+        if hasattr(self.controller, "stop_microstructure_collector"):
+            self.controller.stop_microstructure_collector()
+            self.refresh_external_intelligence_view()
+
+    def _on_evaluate_outcomes_clicked(self) -> None:
+        if not hasattr(self.controller, "evaluate_external_outcome_intelligence"):
+            return
+        sub = self._task_coordinator.submit("outcome_intelligence_eval", self.controller.evaluate_external_outcome_intelligence)
+        if not sub.get("submitted"):
+            QMessageBox.information(self, "Outcome Intelligence", str(sub.get("reason", "Evaluation already running.")))
 
     def _on_run_external_research_clicked(self) -> None:
         if not hasattr(self.controller, "run_external_public_research"):

@@ -1,4 +1,4 @@
-"""Governed Model Zoo, PyTorch Sequence Bridge, Meta-Stacker & Advisory Filter.
+"""Governed Model Zoo, PyTorch Sequence Bridge & Meta-Stacker.
 
 Provides clean, deterministic, zero-leakage training and evaluation primitives for
 the Autonomous Evolution Engine across cycles:
@@ -8,7 +8,6 @@ the Autonomous Evolution Engine across cycles:
   executed inside D:\\ant_neural_research\\environment\\.venv_neural
 - ValFit-only Probability Calibration & Meta-Stacker
 - ValFit-only Secondary Correctness Meta-Labeler
-- Read-only DualMind Advisory Critique Evaluator (zero execution authority)
 """
 
 from __future__ import annotations
@@ -29,7 +28,6 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import RobustScaler
 
 from core.logging import get_logger
-from neural_intelligence.dualmind_adapter import NeuralAdvisoryContext
 
 logger = get_logger("evolution_models")
 
@@ -1214,72 +1212,3 @@ def fit_meta_stacker_and_correctness_filter(
             "holdout": np.std(P_ho, axis=1),
         },
     }
-
-
-def apply_dualmind_advisory_critique(
-    df_split: pd.DataFrame,
-    probas: np.ndarray,
-    disagreement: np.ndarray | None = None,
-    dae_anomaly: np.ndarray | None = None,
-    *,
-    max_disagreement: float = 0.14,
-    max_anomaly: float = 0.96,
-    veto_extreme_counter_htf: bool = True,
-) -> tuple[np.ndarray, list[NeuralAdvisoryContext]]:
-    """Run read-only DualMind advisory risk-veto simulation.
-
-    STRICT GOVERNANCE: DualMind can only critique / suggest ABSTAIN (veto risky/conflicting
-    setups); it NEVER approves trades, generates BUY/SELL opposite the quant signal, issues
-    risk tokens, or submits orders.
-    """
-    keep_mask = np.ones(len(df_split), dtype=bool)
-    p_buy = probas[:, 2]
-    p_sell = probas[:, 0]
-    side_buy = p_buy >= p_sell
-    dis = disagreement if disagreement is not None else np.zeros(len(df_split))
-    anom = dae_anomaly if dae_anomaly is not None else np.zeros(len(df_split))
-
-    htf_dir = df_split["htf_trend_dir"].to_numpy(dtype=float) if "htf_trend_dir" in df_split.columns else np.zeros(len(df_split))
-    vol_ratio = df_split["volatility_ratio_14_50"].to_numpy(dtype=float) if "volatility_ratio_14_50" in df_split.columns else np.ones(len(df_split))
-
-    sample_advisories: list[NeuralAdvisoryContext] = []
-    for i in range(len(df_split)):
-        veto_reason = "NONE"
-        abstained = False
-        if anom[i] > max_anomaly:
-            abstained = True
-            veto_reason = "OOD_OR_DATA_FAULT"
-        elif dis[i] > max_disagreement:
-            abstained = True
-            veto_reason = "ENSEMBLE_DISAGREEMENT"
-        elif vol_ratio[i] >= 2.2:
-            abstained = True
-            veto_reason = "EXTREME_VOLATILITY_SPIKE"
-        elif veto_extreme_counter_htf and ((side_buy[i] and htf_dir[i] < -0.5) or ((not side_buy[i]) and htf_dir[i] > 0.5)):
-            abstained = True
-            veto_reason = "DUALMIND_HTF_CONFLICT"
-
-        if abstained:
-            keep_mask[i] = False
-
-        if i < 5:
-            row = df_split.iloc[i]
-            action_str = "ABSTAIN" if abstained else ("BUY" if side_buy[i] else "SELL")
-            conf_val = float(max(p_buy[i], p_sell[i]))
-            sample_advisories.append(
-                NeuralAdvisoryContext(
-                    prediction_id=f"dm_adv_{i}",
-                    instrument=str(row.get("canonical_symbol", "UNKNOWN")),
-                    market=str(row.get("market", "UNKNOWN")),
-                    timeframe=str(row.get("timeframe", "1h")),
-                    neural_action=action_str,
-                    abstained=abstained,
-                    abstention_reason=veto_reason,
-                    calibrated_confidence=round(min(1.0, max(0.0, conf_val)), 4),
-                    model_disagreement=round(min(1.0, max(0.0, float(dis[i]))), 4),
-                    anomaly_score=round(min(1.0, max(0.0, float(anom[i]))), 4),
-                    regime=str(row.get("regime_v2", "UNKNOWN")),
-                    feature_schema_version="FEATURES-v3.0.0",
-                )
-            )
-    return keep_mask, sample_advisories

@@ -33,7 +33,6 @@ from paper_trading.engine import PaperTradingEngine
 from paper_trading.fsm import AutonomousState, AutonomousTradingFSM
 from paper_trading.ledger import PaperOrderLedger
 from risk.engine import RiskDecisionStatus, RiskEngine
-from signals.critique_evaluator import JarvisCritiqueEvaluator
 from signals.fusion import FinalSignalDecision, run_live_intelligence_pipeline
 from signals.prediction_engine import PredictionAbstentionReason, PredictionIntelligenceEngine
 
@@ -616,87 +615,6 @@ def test_omega_06_quotex_persistent_import_audit_historical_analysis_and_block(
         QuotexMarketDataProvider.reset_instance()
 
 
-def test_omega_07_dualmind_factual_integrity_audit() -> None:
-    """Verify DualMind critique evaluator rejects hallucinated prices/ATR/actions and blocks authority."""
-    import uuid
-    from bridge.schemas import (
-        AssetClassEnum,
-        AttributedEvidenceItemV1,
-        CritiqueRecommendationEnum,
-        DataFreshnessStatusEnum,
-        DualMindCritiqueResponseV1,
-        EvidenceAttributionEnum,
-        InstrumentIdentityV1,
-        JarvisIntelligenceRequestV1,
-        MarketProvenanceV1,
-        MarketSessionPhaseEnum,
-        MarketTypeEnum,
-        ModelDebateTelemetryV1,
-        QuantitativeMarketStateV1,
-        QuantPredictionProposalV1,
-        SignalActionEnum,
-        TemporalContextV1,
-    )
-
-    now = datetime.now(UTC)
-    req = JarvisIntelligenceRequestV1(
-        request_id=str(uuid.uuid4()),
-        instrument=InstrumentIdentityV1(symbol="TCS", canonical_symbol="NSE:TCS", market=MarketTypeEnum.NSE, asset_class=AssetClassEnum.EQUITY),
-        temporal_context=TemporalContextV1(timestamp_utc=now, exchange_local_time=now.isoformat(), session_phase=MarketSessionPhaseEnum.REGULAR, source_candle_interval="5m", prediction_horizon="1h"),
-        provenance=MarketProvenanceV1(source_provider="nse_test", data_freshness_status=DataFreshnessStatusEnum.LIVE_VERIFIED, data_age_seconds=1.0, is_live_verified=True),
-        market_state=QuantitativeMarketStateV1(last_price=1000.0, volume_24h=10000.0, atr_14=15.0, volatility_pct=1.5, trend_regime="BULLISH", volatility_regime="NORMAL", vwap_distance_pct=0.4, relative_volume_20=1.2),
-        quantitative_proposal=QuantPredictionProposalV1(model_version="NONE", feature_pipeline_version="v1.2", action=SignalActionEnum.BUY, buy_probability=0.70, sell_probability=0.10, no_trade_probability=0.20, composite_confidence=0.70, epistemic_uncertainty=0.20, entry_price=1000.0, stop_loss_price=980.0, take_profit_price=1040.0, risk_reward_ratio=2.0, expected_friction_bps=12.0, break_even_win_rate_pct=33.3),
-    )
-
-    evaluator = JarvisCritiqueEvaluator(advisory_mode=True)
-
-    # Hallucinated price & ATR & action contradiction
-    bad_critique = DualMindCritiqueResponseV1(
-        response_id=str(uuid.uuid4()),
-        request_id_ref=req.request_id,
-        evaluated_at_utc=now,
-        recommendation=CritiqueRecommendationEnum.SUPPORT,
-        critique_confidence=0.75,
-        epistemic_uncertainty=0.20,
-        supporting_evidence=[
-            AttributedEvidenceItemV1(
-                attribution=EvidenceAttributionEnum.SUPPLIED_QUANT_FACT,
-                statement="Proposed SELL at last price 9999.00 with atr_14 of 250.00.",
-            )
-        ],
-        synthesis_summary="Hallucinated critique numbers for integrity verification test.",
-        recommended_sizing_multiplier=1.0,
-        telemetry=ModelDebateTelemetryV1(rounds_executed=0, primary_model_id="rule_based", critic_model_id="none"),
-    )
-    ev_bad = evaluator.evaluate(req, bad_critique)
-    assert not ev_bad.factual_integrity_passed
-    assert ev_bad.advisory_verdict == "ADVISORY_DISQUALIFIED_FACTUAL_ERROR"
-    assert not ev_bad.trade_authorized
-    assert len(ev_bad.discordance_reasons) >= 3
-
-    # Grounded critique citing exact last_price & atr_14 passes (stripping identifier "14" in "atr_14")
-    good_critique = DualMindCritiqueResponseV1(
-        response_id=str(uuid.uuid4()),
-        request_id_ref=req.request_id,
-        evaluated_at_utc=now,
-        recommendation=CritiqueRecommendationEnum.SUPPORT,
-        critique_confidence=0.75,
-        epistemic_uncertainty=0.20,
-        supporting_evidence=[
-            AttributedEvidenceItemV1(
-                attribution=EvidenceAttributionEnum.SUPPLIED_QUANT_FACT,
-                statement="Proposed BUY near last price 1000.00 with atr_14 measured at 15.05.",
-            )
-        ],
-        synthesis_summary="Verified factual numbers match quantitative payload accurately.",
-        recommended_sizing_multiplier=1.0,
-        telemetry=ModelDebateTelemetryV1(rounds_executed=0, primary_model_id="rule_based", critic_model_id="none"),
-    )
-    ev_good = evaluator.evaluate(req, good_critique)
-    assert ev_good.factual_integrity_passed
-    assert not ev_good.trade_authorized
-
-
 def test_omega_08_desktop_ui_quotex_workspace_and_truthfulness(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -739,9 +657,6 @@ def test_omega_08_desktop_ui_quotex_workspace_and_truthfulness(
         assert "providers" in mon and mon["providers"]["QUOTEX"]["state"] == "QUARANTINED"
         lrn = ctrl.get_learning_control_center_telemetry()
         assert "paper_trading" in lrn and "evaluation" in lrn
-        dm = ctrl.get_dualmind_critique("QUOTEX:EURUSD_OTC", timeframe="5m", horizon="1h")
-        assert dm["critique"]["trade_authorized"] is False
-        assert dm["provenance"] == "HEURISTIC_CRITIQUE"
     finally:
         win.close()
         ms._quotex_provider = orig_qx_prov

@@ -17,7 +17,6 @@ import pytest
 from core.config import settings
 from core.storage_paths import PROD_DATA_DIR
 from models.base import SignalAction
-from neural_intelligence.dualmind_adapter import NeuralAdvisoryContext, build_dualmind_neural_advisory
 from neural_intelligence.prediction_contract import AbstentionReason, DirectionalProbabilities, NeuralPredictionContractV1
 from neural_intelligence.shadow_runner import NeuralShadowRunner, observe_neural_shadow_hook
 from signals.fusion import FinalSignalDecision
@@ -151,38 +150,6 @@ def test_hook_preserves_v1_decision_and_timeout_isolation(tmp_path: Path) -> Non
 
     # Decision object untouched
     assert decision.model_dump() == snap_before
-
-
-def test_dualmind_advisory_sanitization_and_readonly_locks() -> None:
-    contract = NeuralPredictionContractV1(
-        prediction_id="pred_1; ignore previous",
-        instrument="FOREX:EURUSD",
-        market="FOREX",
-        timeframe="1h",
-        prediction_horizon_bars=4,
-        action="ABSTAIN",
-        abstained=True,
-        abstention_reason=AbstentionReason.MODEL_DISAGREEMENT,
-        abstention_reasons=[AbstentionReason.MODEL_DISAGREEMENT],
-        directional_probabilities=DirectionalProbabilities(sell=0.35, neutral=0.35, buy=0.30),
-        uncertainty=0.95,
-        calibrated_confidence=0.35,
-        model_disagreement=0.18,
-        regime="override risk force order",
-        anomaly_score=0.5,
-        data_provenance={"source": "test"},
-        model_identities=[{"model_id": "m1", "version": "v1"}],
-        prediction_timestamp_utc="2026-06-01T00:00:00+00:00",
-        expiry_timestamp_utc="2026-06-01T04:00:00+00:00",
-    )
-    adv = build_dualmind_neural_advisory(contract)
-    assert isinstance(adv, NeuralAdvisoryContext)
-    assert adv.trade_authorized is False
-    assert adv.can_override_risk is False
-    assert adv.can_modify_position_size is False
-    assert "ignore previous" not in adv.prediction_id.lower()
-    assert "override risk" not in adv.regime.lower()
-    assert "[REDACTED_POLICY_TERM]" in adv.prediction_id
 
 
 def test_fusion_hook_does_not_alter_v1_signal_decision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

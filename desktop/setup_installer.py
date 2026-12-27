@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -22,7 +23,7 @@ import sys
 try:
     from core.config import APP_VERSION
 except Exception:
-    APP_VERSION = "2.1.0"
+    APP_VERSION = "2.2.0"
 
 _REQUIRED_RUNTIME_DIRS = (
     "data/ledger",
@@ -180,6 +181,7 @@ def perform_installation(
         "quotex_mode": "IMPORT_AND_RESEARCH_ONLY",
         "features": [
             "desktop_ui",
+            "unified_command_center",
             "quotex_subtab9",
             "external_market_intelligence",
             "orthogonal_expert_fusion",
@@ -188,6 +190,8 @@ def perform_installation(
             "directional_integrity",
             "unified_decision_governance",
             "risk_governance",
+            "operator_paper_risk_recovery",
+            "independent_standalone_runtime",
         ],
         "safety_defaults": dict(_ENFORCED_SAFETY_DEFAULTS),
     }
@@ -239,13 +243,153 @@ def perform_installation(
     }
 
 
+def _default_install_dir() -> Path:
+    local_appdata = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / "AppData" / "Local")))
+    return local_appdata / "Programs" / "TradingIntelligencePlatform"
+
+
+def _shortcut_paths() -> tuple[Path, Path]:
+    desktop_dir = Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop"
+    desktop_lnk = desktop_dir / "Trading Intelligence Platform.lnk"
+    appdata_dir = Path(os.environ.get("APPDATA", str(Path.home() / "AppData" / "Roaming")))
+    start_menu_dir = appdata_dir / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    start_menu_lnk = start_menu_dir / "Trading Intelligence Platform.lnk"
+    return desktop_lnk, start_menu_lnk
+
+
+_UNINSTALL_REMOVE_FILES = (
+    "TradingIntelligencePlatform.exe",
+    "app_icon.ico",
+    "tip_runtime_path.txt",
+)
+
+_UNINSTALL_PRESERVED_ITEMS = (
+    "data",
+    "models_store",
+    "logs",
+    "desktop_config.json",
+)
+
+
+def uninstall_application(
+    *,
+    install_dir: Path | None = None,
+    remove_shortcuts: bool = True,
+) -> dict[str, object]:
+    """Safely uninstall application binaries & shortcuts while preserving all user data.
+
+    Removes ONLY:
+    - TradingIntelligencePlatform.exe
+    - app_icon.ico
+    - tip_runtime_path.txt
+    - Desktop and Start-Menu shortcuts (when remove_shortcuts=True)
+
+    Explicitly preserves:
+    - data/
+    - models_store/
+    - logs/
+    - desktop_config.json
+    """
+    target_dir = install_dir if install_dir is not None else _default_install_dir()
+    install_dir_existed = target_dir.exists()
+
+    removed_files: list[str] = []
+    removed_shortcuts: list[str] = []
+    preserved_paths: list[str] = []
+    errors: list[str] = []
+
+    if install_dir_existed:
+        for fname in _UNINSTALL_REMOVE_FILES:
+            fpath = target_dir / fname
+            if fpath.exists() or fpath.is_symlink():
+                try:
+                    fpath.unlink()
+                    removed_files.append(str(fpath))
+                except OSError as exc:
+                    errors.append(f"Failed to remove {fpath}: {exc}")
+
+        for rel in _UNINSTALL_PRESERVED_ITEMS:
+            ppath = target_dir / rel
+            if ppath.exists():
+                preserved_paths.append(str(ppath))
+
+    if remove_shortcuts:
+        desktop_lnk, start_menu_lnk = _shortcut_paths()
+        for lnk in (desktop_lnk, start_menu_lnk):
+            if lnk.exists() or lnk.is_symlink():
+                try:
+                    lnk.unlink()
+                    removed_shortcuts.append(str(lnk))
+                except OSError as exc:
+                    errors.append(f"Failed to remove shortcut {lnk}: {exc}")
+
+    record: dict[str, object] = {
+        "uninstalled": len(errors) == 0,
+        "version": APP_VERSION,
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "install_dir": str(target_dir),
+        "install_dir_existed": install_dir_existed,
+        "removed_files": removed_files,
+        "removed_shortcuts": removed_shortcuts,
+        "preserved_paths": preserved_paths,
+        "preserved_items_policy": list(_UNINSTALL_PRESERVED_ITEMS),
+        "errors": errors,
+        "note": "User data (data/, models_store/, logs/, desktop_config.json) was intentionally preserved.",
+    }
+
+    record_path = target_dir / "uninstall_record.json"
+    if install_dir_existed:
+        try:
+            record_path.write_text(json.dumps(record, indent=2), encoding="utf-8")
+            record["uninstall_record_path"] = str(record_path)
+        except OSError as exc:
+            errors.append(f"Failed to write {record_path}: {exc}")
+            record["uninstalled"] = False
+            record["errors"] = errors
+
+    return record
+
+
+def _should_show_dialogs(silent: bool) -> bool:
+    if silent or sys.platform != "win32":
+        return False
+    return os.environ.get("QT_QPA_PLATFORM", "").strip().lower() != "offscreen"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=f"JARVIS Trading Intelligence Platform Setup v{APP_VERSION}")
     parser.add_argument("--silent", action="store_true", help="Run silently without message boxes or auto-launch.")
-    parser.add_argument("--no-shortcuts", action="store_true", help="Skip creating Desktop/Start Menu shortcuts.")
+    parser.add_argument("--no-shortcuts", action="store_true", help="Skip creating/removing Desktop/Start Menu shortcuts.")
     parser.add_argument("--install-dir", type=Path, default=None, help="Target installation directory.")
     parser.add_argument("--source-root", type=Path, default=None, help="Override source root containing binaries/assets.")
+    parser.add_argument(
+        "--uninstall",
+        action="store_true",
+        help="Uninstall binaries and shortcuts while preserving data/, models_store/, logs/, and desktop_config.json.",
+    )
     args, _ = parser.parse_known_args()
+
+    if args.uninstall:
+        result = uninstall_application(
+            install_dir=args.install_dir,
+            remove_shortcuts=not args.no_shortcuts,
+        )
+        if _should_show_dialogs(args.silent):
+            status_word = "completed" if result["uninstalled"] else "completed with errors"
+            preserved_text = "\n".join(str(p) for p in result["preserved_paths"]) or "(none present)"
+            msg = (
+                f"JARVIS Trading Intelligence Platform v{APP_VERSION} uninstall {status_word}.\n\n"
+                f"Removed files: {len(result['removed_files'])}\n"
+                f"Removed shortcuts: {len(result['removed_shortcuts'])}\n\n"
+                f"Preserved user data:\n{preserved_text}"
+            )
+            ctypes.windll.user32.MessageBoxW(
+                0,
+                msg,
+                f"JARVIS Trading Intelligence Platform Uninstall v{APP_VERSION}",
+                0x00000040 if result["uninstalled"] else 0x00000030,
+            )
+        return 0 if result["uninstalled"] else 1
 
     result = perform_installation(
         source_root=args.source_root,
@@ -253,7 +397,7 @@ def main() -> int:
         create_shortcuts=not args.no_shortcuts,
     )
 
-    if not args.silent and sys.platform == "win32":
+    if _should_show_dialogs(args.silent):
         msg = (
             f"JARVIS Trading Intelligence Platform v{APP_VERSION} has been installed.\n\n"
             f"Executable:\n{result['executable']}\n\n"

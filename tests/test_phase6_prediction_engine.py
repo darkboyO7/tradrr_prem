@@ -1,12 +1,11 @@
 """Trading Intelligence Platform - Phase 6 Prediction Intelligence Engine Test Suite.
 
 Verifies:
-1. 8-Tier Prediction Architecture & Separation of Concerns.
+1. 7-Tier Prediction Architecture & Separation of Concerns.
 2. Multiclass Probability Simplex (BUY/SELL/HOLD summing to 1.0; P(SELL) != 1 - P(BUY)).
 3. Complete, Auditable Prediction Record Schema.
 4. Empirical Probability Calibration (Brier score, Log loss, ECE, MCE, Reliability diagrams).
-5. DualMind Qualitative Critique Integration (Veto gating, critique value, anti-double-counting).
-6. Fail-closed behavior on data quality rejection and MODEL_UNAVAILABLE.
+5. Fail-closed behavior on data quality rejection and MODEL_UNAVAILABLE.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -36,7 +35,7 @@ from tests.test_phase5_quantitative_engine import generate_synthetic_candles
 # ============================================================================
 
 class TestPredictionArchitectureAndSimplex:
-    """Tests 8-tier prediction architecture and 3-class simplex probabilities."""
+    """Tests 7-tier prediction architecture and 3-class simplex probabilities."""
 
     def test_probability_distribution_simplex_normalization(self) -> None:
         """Verify 3-class simplex: P(BUY) + P(SELL) + P(HOLD) = 1.0."""
@@ -143,72 +142,7 @@ class TestProbabilityCalibration:
 
 
 # ============================================================================
-# 3. DualMind Qualitative Critique & Anti-Double-Counting Tests
-# ============================================================================
-
-class TestDualMindQualitativeIntegration:
-    """Tests DualMind critique advisory layer and veto efficacy."""
-
-    def test_dualmind_veto_forces_hold_abstention(self) -> None:
-        """Verify DualMind critique remains strictly advisory and cannot veto JARVIS quantitative decisions."""
-        df = generate_synthetic_candles(n_bars=60, trend_type="bullish", seed=1)
-        engine = PredictionIntelligenceEngine()
-
-        # Generate without critique -> authoritative JARVIS direction
-        unfiltered = engine.generate_prediction(
-            df=df,
-            canonical_symbol="NSE:TCS",
-            symbol="TCS",
-            exchange="NSE",
-            asset_class=AssetClass.EQUITY,
-        )
-
-        # Generate with high-severity DualMind critique recommending veto
-        veto_critique = {
-            "veto": True,
-            "severity": "HIGH",
-            "reasoning": "Unsubstantiated rally ahead of macroeconomic rate announcement.",
-        }
-        filtered = engine.generate_prediction(
-            df=df,
-            canonical_symbol="NSE:TCS",
-            symbol="TCS",
-            exchange="NSE",
-            asset_class=AssetClass.EQUITY,
-            dualmind_critique=veto_critique,
-        )
-
-        # DualMind advisory flags are preserved without altering JARVIS direction or forcing HOLD
-        assert filtered.direction == unfiltered.direction
-        assert filtered.abstention_reason != PredictionAbstentionReason.DUALMIND_VETO
-        assert filtered.dualmind_veto_recommended is True
-        assert filtered.dualmind_objection_summary is not None
-        assert "Advisory warning" in filtered.human_explanation
-
-    def test_dualmind_critique_predictive_value_audit(self) -> None:
-        # Simulate 100 historical trades where DualMind vetoed 20 bad trades
-        predictions = np.array([0] * 50 + [1] * 50)
-        outcomes = np.array([0] * 35 + [1] * 15 + [1] * 35 + [0] * 15)  # Baseline 70% accuracy
-        # Veto 20 trades, of which 18 were indeed losses
-        veto_flags = np.zeros(100, dtype=bool)
-        veto_flags[35:45] = True  # Veto 10 losses in BUY
-        veto_flags[85:93] = True  # Veto 8 losses in SELL
-        veto_flags[10:12] = True  # Veto 2 winning trades (false alarm)
-
-        rep = ProbabilityCalibrationEvaluator.evaluate_dualmind_critique_value(
-            predictions=predictions,
-            outcomes=outcomes,
-            veto_flags=veto_flags,
-        )
-
-        assert rep.critique_adds_value is True
-        assert rep.critique_filtered_accuracy_pct > rep.unfiltered_accuracy_pct
-        assert rep.veto_precision_pct > 80.0
-        assert rep.drawdown_reduction_estimate_pct > 0.0
-
-
-# ============================================================================
-# 4. Fail-Closed & Abstention Behavior Tests
+# 3. Fail-Closed & Abstention Behavior Tests
 # ============================================================================
 
 class TestPredictionEngineFailClosedBehavior:

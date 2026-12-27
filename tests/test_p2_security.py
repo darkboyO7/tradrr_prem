@@ -1,11 +1,10 @@
 """P2 Comprehensive Security Regression Test Suite.
 
-Verifies all five Phase 2 security remediation components:
+Verifies all Phase 2 security remediation components:
 - Task A: REST authentication default-deny, least-privilege scopes, and public allowlist.
 - Task B: WebSocket streaming gateway security, single-use tickets, expiration, and Origin checks.
 - Task C: Disaster recovery snapshot path traversal containment and regex validation.
 - Task D: Model production readiness gate (is_production_ready enforcement).
-- Task E: DualMind prompt sanitization and XML delimiter neutralization.
 """
 
 from __future__ import annotations

@@ -3,19 +3,10 @@
 Validates the surgical operational hardening requirements of Phase 11B:
 1. Worker Lifecycle & Safe Cooperative Cancellation:
    - ScannerWorker cooperative cancellation and silent suppression of post-cancel emissions.
-   - DualMindCritiqueWorker cooperative cancellation and silent suppression of post-cancel emissions.
    - MainWindow closeEvent cancellation and bounded waiting for all background threads.
-2. DualMind Critique Provenance & Truthful UI Classification:
-   - Strict qualification of LLM_CRITIQUE requiring real execution telemetry (tokens > 0, rounds >= 1).
-   - Rejection of false LLM claims (demoted to HEURISTIC_CRITIQUE).
-   - HEURISTIC_CRITIQUE explicit badge rendering.
-   - CRITIQUE_UNAVAILABLE fail-closed handling for missing/malformed payloads.
-3. UI Truthfulness & Zero Fabricated Values on Launch:
-   - Verification that DualMind screen initializes in an honest IDLE state with no fake signals/levels/verdicts.
-   - Bridge status badge dynamically reflects real connectivity.
-4. Model Governance Status Truthfulness:
+2. Model Governance Status Truthfulness:
    - Candidate/shadow models with is_production_ready=False reported truthfully as "Shadow / Validation Only".
-5. SQLite Concurrency & WAL Pragma Configuration:
+3. SQLite Concurrency & WAL Pragma Configuration:
    - Connection listeners safely configure WAL mode, synchronous=NORMAL, and busy_timeout=5000 on file DBs.
    - Concurrent reader/writer isolation and transactional rollback integrity.
 """
@@ -40,7 +31,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from core.config import settings
 from core.database import close_db, get_engine
 from desktop.main_window import (
-    DualMindCritiqueWorker,
     EvaluationWorker,
     ScannerWorker,
     TradingIntelligenceDesktopWindow,
@@ -103,48 +93,8 @@ class TestWorkerLifecycleAndSafeShutdown:
         assert worker._cancelled is True
         assert len(emitted_signals) == 0  # Emitted signal must be safely suppressed
 
-    def test_dualmind_worker_cooperative_cancellation(self, qapp: QApplication) -> None:
-        """Verify DualMindCritiqueWorker responds to cancel() and suppresses emissions."""
-        mock_controller = MagicMock()
-        mock_controller.get_dualmind_critique.return_value = {
-            "canonical_symbol": "NSE:RELIANCE",
-            "provenance": "HEURISTIC_CRITIQUE",
-            "critique": {"advisory_verdict": "CONCUR"},
-        }
-
-        worker = DualMindCritiqueWorker(mock_controller, symbol="NSE:RELIANCE")
-        assert worker._cancelled is False
-
-        emitted_payloads: list[Any] = []
-        worker.critique_ready.connect(lambda p: emitted_payloads.append(p))
-
-        # Cancel before run
-        worker.cancel()
-        worker.run()
-
-        assert len(emitted_payloads) == 0
-        mock_controller.get_dualmind_critique.assert_not_called()
-
-    def test_dualmind_worker_cancellation_during_execution(self, qapp: QApplication) -> None:
-        """Verify DualMindCritiqueWorker suppresses signal when cancelled mid-flight."""
-        mock_controller = MagicMock()
-
-        def slow_critique(sym, **kwargs):
-            worker.cancel()
-            return {"canonical_symbol": sym, "provenance": "HEURISTIC_CRITIQUE"}
-
-        mock_controller.get_dualmind_critique.side_effect = slow_critique
-
-        worker = DualMindCritiqueWorker(mock_controller, symbol="NSE:TCS")
-        emitted: list[Any] = []
-        worker.critique_ready.connect(lambda p: emitted.append(p))
-
-        worker.run()
-        assert worker._cancelled is True
-        assert len(emitted) == 0
-
     def test_window_close_event_cancels_and_waits_all_workers(self, qapp: QApplication) -> None:
-        """Verify closeEvent calls cancel() and wait() on all active worker threads including _dm_worker."""
+        """Verify closeEvent calls cancel() and wait() on all active worker threads."""
         mock_controller = MagicMock(spec=DesktopServiceController)
         mock_controller.stop_background_services = MagicMock()
 
@@ -155,166 +105,26 @@ class TestWorkerLifecycleAndSafeShutdown:
         mock_eval.isRunning.return_value = True
         mock_scanner = MagicMock(spec=ScannerWorker)
         mock_scanner.isRunning.return_value = True
-        mock_dm = MagicMock(spec=DualMindCritiqueWorker)
-        mock_dm.isRunning.return_value = True
 
         win._eval_worker = mock_eval
         win._scanner_worker = mock_scanner
-        win._dm_worker = mock_dm
 
         # Trigger closeEvent
         close_evt = QCloseEvent()
         win.closeEvent(close_evt)
 
-        # Verify all three workers received cancel() and wait()
+        # Verify active workers received cancel() and wait()
         mock_eval.cancel.assert_called_once()
         mock_eval.wait.assert_called_once_with(10000)
         mock_scanner.cancel.assert_called_once()
         mock_scanner.wait.assert_called_once_with(10000)
-        mock_dm.cancel.assert_called_once()
-        mock_dm.wait.assert_called_once_with(10000)
 
         assert close_evt.isAccepted() is True
         mock_controller.stop_background_services.assert_called_once()
 
 
 # =============================================================================
-# 2. DUALMIND CRITIQUE PROVENANCE & UI CLASSIFICATION
-# =============================================================================
-
-class TestDualMindProvenanceAndTruthfulClassification:
-    """Verifies that critique provenance is classified strictly and without ambiguity."""
-
-    def test_genuine_llm_provenance_classification(self, qapp: QApplication) -> None:
-        """Verified LLM critique with token and round telemetry is classified as LLM_CRITIQUE."""
-        mock_controller = MagicMock(spec=DesktopServiceController)
-        win = TradingIntelligenceDesktopWindow(controller=mock_controller, auto_start_workers=False)
-
-        payload = {
-            "symbol": "TCS",
-            "provenance": "LLM_CRITIQUE",
-            "is_llm_execution": True,
-            "telemetry": {
-                "tokens_consumed": 1420,
-                "rounds_executed": 2,
-                "primary_model_id": "deepseek-r1:14b",
-                "critic_model_id": "qwen2.5:14b",
-            },
-            "quantitative_proposal": {"action": "BUY", "confidence_pct": 74, "entry_price": 4120.0},
-            "critique": {
-                "verdict": "CONCUR",
-                "recommendation": "SUPPORT",
-                "advisory_sizing_multiplier": 0.85,
-            },
-            "integration_status": {"bridge_active": True, "circuit_breaker_status": "CLOSED (NORMAL)"},
-        }
-
-        win._populate_dualmind_critique_screen(payload)
-
-        assert win.lbl_dm_provenance.text() == "[PROVENANCE: LLM_CRITIQUE]"
-        assert "D8B4FE" in win.lbl_dm_provenance.styleSheet() or "3B0764" in win.lbl_dm_provenance.styleSheet()
-        assert "CONNECTED" in win.lbl_dm_bridge_status.text()
-
-    def test_false_llm_claim_demoted_to_heuristic(self, qapp: QApplication) -> None:
-        """A payload claiming LLM_CRITIQUE without execution evidence is demoted to HEURISTIC_CRITIQUE."""
-        mock_controller = MagicMock(spec=DesktopServiceController)
-        win = TradingIntelligenceDesktopWindow(controller=mock_controller, auto_start_workers=False)
-
-        # Claims LLM_CRITIQUE, but tokens_consumed is 0 and is_llm_execution is False
-        fake_llm_payload = {
-            "symbol": "INFY",
-            "provenance": "LLM_CRITIQUE",
-            "is_llm_execution": False,
-            "telemetry": {"tokens_consumed": 0, "rounds_executed": 0},
-            "quantitative_proposal": {"action": "SELL", "confidence_pct": 65},
-            "critique": {"verdict": "CHALLENGE", "advisory_sizing_multiplier": 0.50},
-            "integration_status": {"bridge_active": False},
-        }
-
-        win._populate_dualmind_critique_screen(fake_llm_payload)
-
-        # Must NOT be classified as LLM_CRITIQUE
-        assert win.lbl_dm_provenance.text() != "[PROVENANCE: LLM_CRITIQUE]"
-        assert win.lbl_dm_provenance.text() == "[PROVENANCE: HEURISTIC_CRITIQUE]"
-        assert "DISCONNECTED" in win.lbl_dm_bridge_status.text()
-
-    def test_heuristic_critique_classification(self, qapp: QApplication) -> None:
-        """In-process rule-based critique is classified as HEURISTIC_CRITIQUE."""
-        mock_controller = MagicMock(spec=DesktopServiceController)
-        win = TradingIntelligenceDesktopWindow(controller=mock_controller, auto_start_workers=False)
-
-        heuristic_payload = {
-            "symbol": "RELIANCE",
-            "provenance": "HEURISTIC_CRITIQUE",
-            "quantitative_proposal": {"action": "BUY", "confidence_pct": 70},
-            "critique": {
-                "provenance": "HEURISTIC_CRITIQUE",
-                "verdict": "ADVISORY_CONFIRMED",
-                "advisory_sizing_multiplier": 1.10,
-            },
-            "integration_status": {"bridge_active": True, "circuit_breaker_status": "CLOSED (NORMAL)"},
-        }
-
-        win._populate_dualmind_critique_screen(heuristic_payload)
-
-        assert win.lbl_dm_provenance.text() == "[PROVENANCE: HEURISTIC_CRITIQUE]"
-        assert "0C4A6E" in win.lbl_dm_provenance.styleSheet() or "38BDF8" in win.lbl_dm_provenance.styleSheet()
-
-    def test_unavailable_and_error_critique_classification(self, qapp: QApplication) -> None:
-        """Error status or absent critique payload fails closed to CRITIQUE_UNAVAILABLE."""
-        mock_controller = MagicMock(spec=DesktopServiceController)
-        win = TradingIntelligenceDesktopWindow(controller=mock_controller, auto_start_workers=False)
-
-        error_payload = {
-            "symbol": "SBIN",
-            "status": "ERROR",
-            "error_details": "Bridge connection refused",
-            "provenance": "CRITIQUE_UNAVAILABLE",
-        }
-
-        win._populate_dualmind_critique_screen(error_payload)
-
-        assert win.lbl_dm_provenance.text() == "[PROVENANCE: CRITIQUE_UNAVAILABLE]"
-        assert "334155" in win.lbl_dm_provenance.styleSheet() or "94A3B8" in win.lbl_dm_provenance.styleSheet()
-
-
-# =============================================================================
-# 3. UI INITIALIZATION TRUTHFULNESS
-# =============================================================================
-
-class TestUIInitializationTruthfulness:
-    """Verifies that the DualMind screen initializes in an honest idle state without fabricated values."""
-
-    def test_dualmind_screen_initializes_in_honest_idle_state(self, qapp: QApplication) -> None:
-        """Initial state must show clear 'NO CRITIQUE REQUESTED' and zero fabricated trade levels."""
-        mock_controller = MagicMock(spec=DesktopServiceController)
-        win = TradingIntelligenceDesktopWindow(controller=mock_controller, auto_start_workers=False)
-
-        # 1. Left column: JARVIS proposal
-        assert win.lbl_dm_j_signal.text() == "NO PROPOSAL"
-        assert win.lbl_dm_j_regime.text() == "REGIME: UNKNOWN"
-        assert win.lbl_dm_j_levels.text() == "Price: —  |  Entry: —  |  Stop: —  |  Target: —"
-        assert "No quantitative proposal active" in win.txt_dm_j_details.toPlainText()
-
-        # 2. Right column: DualMind critique
-        assert win.lbl_dm_verdict.text() == "VERDICT: NO CRITIQUE"
-        assert win.lbl_dm_multiplier.text() == "ADVISORY SIZING: —"
-        assert "NO CRITIQUE REQUESTED" in win.lbl_dm_recom.text()
-        assert "DualMind cognitive critique engine is idle" in win.txt_dm_summary.toPlainText()
-
-        # 3. Provenance & Bridge badges
-        assert win.lbl_dm_provenance.text() == "[PROVENANCE: NONE]"
-        assert "CHECKING" in win.lbl_dm_bridge_status.text()
-
-        # 4. Deep-dive subtabs
-        assert "No critique active" in win.txt_dm_supporting.toPlainText()
-        assert win.table_dm_objections.rowCount() == 0
-        assert win.table_dm_hypotheses.rowCount() == 0
-        assert '"status": "IDLE"' in win.txt_dm_audit.toPlainText()
-
-
-# =============================================================================
-# 4. MODEL GOVERNANCE STATUS TRUTHFULNESS
+# 2. MODEL GOVERNANCE STATUS TRUTHFULNESS
 # =============================================================================
 
 class TestModelGovernanceStatusReporting:

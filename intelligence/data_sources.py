@@ -996,34 +996,146 @@ def get_microstructure_availability_summary(*, intelligence_root: Path | str | N
         }
 
     coll_state_path = intel_root / "orderbook_snapshots" / "collection_state.json"
-    coll_meta: dict[str, Any] = {"batches_collected": 0, "time_span_hours": 0.0, "last_run_utc": None, "missing_intervals": 0, "consecutive_failures": 0}
+    coll_meta: dict[str, Any] = {
+        "batches_collected": 0,
+        "time_span_hours": 0.0,
+        "last_run_utc": None,
+        "last_successful_collection_utc": None,
+        "missing_intervals": 0,
+        "consecutive_failures": 0,
+        "rate_limit_hits": 0,
+        "paused": False,
+        "backoff_until_utc": None,
+    }
     if coll_state_path.exists():
         try:
-            coll_meta = json.loads(coll_state_path.read_text(encoding="utf-8"))
+            loaded_meta = json.loads(coll_state_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_meta, dict):
+                coll_meta = {**coll_meta, **loaded_meta}
         except Exception:
             pass
     coll_meta = dict(coll_meta)
     coll_meta["positioning_1h_min_rows"] = pos_min_rows
     coll_meta["estimated_days_to_train_window"] = round(max(0.0, (3000 - pos_min_rows) / 24.0), 1) if pos_min_rows > 0 else None
 
+    # Explicit freshness state & provider health (never masks stale/unavailable feeds as live).
+    last_ok_str = coll_meta.get("last_successful_collection_utc") or coll_meta.get("last_run_utc")
+    last_ok_age_sec: float | None = None
+    freshness_state = "UNAVAILABLE"
+    if last_ok_str:
+        try:
+            last_ok_dt = pd.to_datetime(last_ok_str, utc=True)
+            last_ok_age_sec = round(max(0.0, (now_dt - last_ok_dt).total_seconds()), 1)
+            if last_ok_age_sec <= 600.0:
+                freshness_state = "LIVE"
+            elif last_ok_age_sec <= 1800.0:
+                freshness_state = "CACHED"
+            elif last_ok_age_sec <= 7200.0:
+                freshness_state = "DELAYED"
+            else:
+                freshness_state = "STALE"
+        except Exception:
+            freshness_state = "UNAVAILABLE"
+
+    def _prov_state(ok_cnt: int, age_s: float | None) -> str:
+        if ok_cnt <= 0 or age_s is None:
+            return "UNAVAILABLE"
+        if age_s <= 600.0:
+            return "LIVE"
+        if age_s <= 1800.0:
+            return "CACHED"
+        if age_s <= 7200.0:
+            return "DELAYED"
+        return "STALE"
+
+    c_snap_m = _snap_meta(crypto_snaps)
+    c_tr_m = _trade_meta(crypto_tr)
+    f_snap_m = _snap_meta(fx_snaps)
+    f_tr_m = _trade_meta(fx_tr)
+    provider_health = {
+        "CRYPTO_L2": _prov_state(int(c_snap_m.get("count", 0)), c_snap_m.get("age_sec")),
+        "CRYPTO_TRADES": _prov_state(int(c_tr_m.get("count", 0)), c_tr_m.get("age_sec")),
+        "CRYPTO_POSITIONING": "CACHED" if pos_min_rows > 0 else "UNAVAILABLE",
+        "FX_KRAKEN_L2": _prov_state(int(f_snap_m.get("count", 0)), f_snap_m.get("age_sec")),
+        "FX_KRAKEN_TRADES": _prov_state(int(f_tr_m.get("count", 0)), f_tr_m.get("age_sec")),
+        "QUOTEX_L2": "UNAVAILABLE_NO_OFFICIAL_INTERFACE",
+    }
+    coll_meta["freshness_state"] = freshness_state
+    coll_meta["last_successful_age_sec"] = last_ok_age_sec
+    coll_meta["provider_health"] = provider_health
+
     return {
         "snapshot_is_continuous_history": False,
         "quotex_l2_status": "UNAVAILABLE_NO_OFFICIAL_INTERFACE",
+        "freshness_state": freshness_state,
+        "provider_health": provider_health,
         "accumulation": coll_meta,
         "EXTERNAL_CRYPTO": {
             "historical_orderflow_bars": of_hist,
             "historical_positioning": pos_hist,
             "historical_continuous_l2_depth": "UNAVAILABLE_FREE_PUBLIC_API",
-            "live_l2_snapshots": _snap_meta(crypto_snaps),
-            "live_trade_observations": _trade_meta(crypto_tr),
+            "live_l2_snapshots": c_snap_m,
+            "live_trade_observations": c_tr_m,
         },
         "EXTERNAL_FOREX": {
             "historical_orderflow_bars": "UNAVAILABLE_FREE_SPOT_FX",
             "historical_continuous_l2_depth": "UNAVAILABLE_FREE_SPOT_FX",
-            "live_l2_and_tick_snapshots": _snap_meta(fx_snaps),
-            "live_trade_observations": _trade_meta(fx_tr),
+            "live_l2_and_tick_snapshots": f_snap_m,
+            "live_trade_observations": f_tr_m,
         },
     }
+
+
+def _default_collection_state() -> dict[str, Any]:
+    return {
+        "batches_collected": 0,
+        "first_run_utc": None,
+        "last_run_utc": None,
+        "last_successful_collection_utc": None,
+        "time_span_hours": 0.0,
+        "missing_intervals": 0,
+        "consecutive_failures": 0,
+        "rate_limit_hits": 0,
+        "paused": False,
+        "backoff_until_utc": None,
+    }
+
+
+def _pid_is_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def set_microstructure_collector_paused(
+    paused: bool,
+    *,
+    intelligence_root: Path | str | None = None,
+) -> dict[str, Any]:
+    """Persist collector pause/resume flag cleanly across application restarts."""
+    intel_root = _ensure_dirs(intelligence_root)
+    snap_dir = intel_root / "orderbook_snapshots"
+    assert_isolated_storage_write(snap_dir)
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    state_path = snap_dir / "collection_state.json"
+    state = _default_collection_state()
+    if state_path.exists():
+        try:
+            loaded = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                state = {**state, **loaded}
+        except Exception:
+            pass
+    state["paused"] = bool(paused)
+    state["pause_updated_utc"] = datetime.now(UTC).isoformat()
+    _atomic_write_json(state_path, state)
+    return state
 
 
 def collect_scheduled_microstructure_tick(
@@ -1031,11 +1143,10 @@ def collect_scheduled_microstructure_tick(
     min_interval_sec: float = 300.0,
     include_positioning: bool = True,
     include_trades: bool = True,
+    ignore_pause: bool = False,
     intelligence_root: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Single-flight cooldown-guarded collector accumulating genuine L2/tick/trade/positioning time series."""
-    import os
-
+    """Single-flight cooldown/backoff-guarded collector with crash-safe lock recovery & pause persistence."""
     intel_root = _ensure_dirs(intelligence_root)
     snap_dir = intel_root / "orderbook_snapshots"
     assert_isolated_storage_write(snap_dir)
@@ -1044,18 +1155,25 @@ def collect_scheduled_microstructure_tick(
     state_path = snap_dir / "collection_state.json"
     now_dt = datetime.now(UTC)
 
-    state: dict[str, Any] = {
-        "batches_collected": 0,
-        "first_run_utc": None,
-        "last_run_utc": None,
-        "time_span_hours": 0.0,
-        "missing_intervals": 0,
-        "consecutive_failures": 0,
-        "rate_limit_hits": 0,
-    }
+    state = _default_collection_state()
     if state_path.exists():
         try:
-            state = {**state, **json.loads(state_path.read_text(encoding="utf-8"))}
+            loaded = json.loads(state_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                state = {**state, **loaded}
+        except Exception:
+            pass
+
+    if bool(state.get("paused", False)) and not ignore_pause:
+        return {"status": "SKIPPED_PAUSED", "state": state}
+
+    backoff_until_s = state.get("backoff_until_utc")
+    if backoff_until_s:
+        try:
+            bo_dt = pd.to_datetime(backoff_until_s, utc=True)
+            if now_dt < bo_dt:
+                rem = round((bo_dt - now_dt).total_seconds(), 1)
+                return {"status": "SKIPPED_BACKOFF", "remaining_sec": rem, "backoff_until_utc": backoff_until_s, "state": state}
         except Exception:
             pass
 
@@ -1068,11 +1186,36 @@ def collect_scheduled_microstructure_tick(
         except Exception:
             pass
 
-    try:
-        fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.close(fd)
-    except FileExistsError:
-        return {"status": "SKIPPED_ALREADY_RUNNING", "state": state}
+    # Crash-safe single-flight lock (reclaim stale locks from crashed/terminated processes).
+    def _acquire_lock() -> bool:
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            try:
+                os.write(fd, json.dumps({"pid": os.getpid(), "ts_utc": now_dt.isoformat()}).encode("utf-8"))
+            finally:
+                os.close(fd)
+            return True
+        except FileExistsError:
+            return False
+
+    if not _acquire_lock():
+        reclaimed = False
+        try:
+            meta = json.loads(lock_path.read_text(encoding="utf-8"))
+            lk_pid = int(meta.get("pid", -1))
+            lk_age = (now_dt - pd.to_datetime(meta.get("ts_utc"), utc=True)).total_seconds()
+            if lk_age > 900.0 or not _pid_is_alive(lk_pid):
+                lock_path.unlink(missing_ok=True)
+                reclaimed = _acquire_lock()
+        except Exception:
+            try:
+                if (now_dt.timestamp() - lock_path.stat().st_mtime) > 900.0:
+                    lock_path.unlink(missing_ok=True)
+                    reclaimed = _acquire_lock()
+            except Exception:
+                pass
+        if not reclaimed:
+            return {"status": "SKIPPED_ALREADY_RUNNING", "state": state}
 
     try:
         snaps = acquire_live_l2_orderbook_snapshots(intelligence_root=intel_root)
@@ -1089,19 +1232,29 @@ def collect_scheduled_microstructure_tick(
         if elapsed_since_last is not None and elapsed_since_last > max(900.0, float(min_interval_sec) * 2.5):
             gap_inc = int(elapsed_since_last // max(300.0, float(min_interval_sec))) - 1
 
+        consec_fail = 0 if batch_ok else int(state.get("consecutive_failures", 0)) + 1
+        backoff_until_out: str | None = None
+        if rate_hits > 0 or consec_fail > 0:
+            exp_step = min(4, max(1, consec_fail + (1 if rate_hits > 0 else 0)))
+            bo_sec = min(3600.0, max(60.0, float(min_interval_sec)) * (2 ** exp_step))
+            backoff_until_out = (now_dt + pd.Timedelta(seconds=bo_sec)).isoformat()
+
         first_iso = state.get("first_run_utc") or now_dt.isoformat()
         span_h = round(max(0.0, (now_dt - pd.to_datetime(first_iso, utc=True)).total_seconds() / 3600.0), 3)
         pos_rows = {k: int(v.get("rows", 0)) for k, v in pos_res.items() if isinstance(v, dict) and v.get("status") == "ACQUIRED"}
 
         state = {
+            **state,
             "batches_collected": int(state.get("batches_collected", 0)) + 1,
             "first_run_utc": first_iso,
             "last_run_utc": now_dt.isoformat(),
+            "last_successful_collection_utc": now_dt.isoformat() if batch_ok else state.get("last_successful_collection_utc"),
             "time_span_hours": span_h,
             "expected_interval_sec": float(min_interval_sec),
             "missing_intervals": int(state.get("missing_intervals", 0)) + max(0, gap_inc),
-            "consecutive_failures": 0 if batch_ok else int(state.get("consecutive_failures", 0)) + 1,
+            "consecutive_failures": consec_fail,
             "rate_limit_hits": int(state.get("rate_limit_hits", 0)) + int(rate_hits),
+            "backoff_until_utc": backoff_until_out,
             "last_snapshots_ok": snaps_ok,
             "last_trades_ok": trades_ok,
             "last_positioning_ok": pos_ok,

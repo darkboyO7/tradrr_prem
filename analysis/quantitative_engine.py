@@ -1,7 +1,7 @@
 """Trading Intelligence Platform - Unified Quantitative Intelligence Engine (Phase 5).
 
 Provides a single, authoritative, and trustworthy market state analysis for scanning,
-predictions, risk management, and DualMind intelligence critique.
+predictions, and risk management.
 
 Core Capabilities:
 1. Standardized, deterministic technical indicators with explicit warm-up tracking:

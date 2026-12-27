@@ -13,7 +13,6 @@ from PySide6.QtWidgets import QApplication
 
 from desktop.main_window import (
     TradingIntelligenceDesktopWindow,
-    DualMindCritiqueWorker,
     EvaluationWorker,
     ScannerWorker,
 )
@@ -51,7 +50,7 @@ def test_screen_tab_count_and_titles(window: TradingIntelligenceDesktopWindow) -
         "Market Scanner",
         "Market Analysis",
         "Predictions",
-        "DualMind",
+        "Command Center",
         "Paper Trading",
         "Portfolio",
         "Learning Centre",
@@ -233,40 +232,12 @@ def test_screen_4_predictions_inspector(window: TradingIntelligenceDesktopWindow
     assert "MODEL:" in badge_txt and ("AVAILABLE" in badge_txt or "STATISTICAL FALLBACK" in badge_txt)
 
 
-def test_screen_5_dualmind_critique(window: TradingIntelligenceDesktopWindow) -> None:
-    """Verify Screen 5 (DualMind) provides comparison cards and 4 deep-dive subtabs."""
-    assert hasattr(window, "lbl_dm_active_sym")
-    assert hasattr(window, "lbl_dm_bridge_status")
-    assert hasattr(window, "lbl_dm_uncertainty")
-    assert hasattr(window, "btn_dm_request")
-
-    # Left & Right Comparison Cards
-    assert hasattr(window, "lbl_dm_j_signal")
-    assert hasattr(window, "lbl_dm_j_regime")
-    assert hasattr(window, "lbl_dm_j_levels")
-    assert hasattr(window, "txt_dm_j_details")
-    assert hasattr(window, "lbl_dm_verdict")
-    assert hasattr(window, "lbl_dm_multiplier")
-    assert hasattr(window, "lbl_dm_recom")
-    assert hasattr(window, "txt_dm_summary")
-
-    # 4 Deep-Dive Subtabs
-    assert hasattr(window, "dm_deepdive_tabs")
-    assert window.dm_deepdive_tabs.count() == 4
-    assert hasattr(window, "txt_dm_supporting")
-    assert hasattr(window, "table_dm_objections")
-    assert hasattr(window, "table_dm_hypotheses")
-    assert hasattr(window, "txt_dm_audit")
-
-    # Test populate DualMind screen with critique data
-    critique_data = window.controller.get_dualmind_critique("NSE:TCS", timeframe="5m", horizon="1h")
-    window._populate_dualmind_critique_screen(critique_data)
-
-    assert "VERDICT:" in window.lbl_dm_verdict.text()
-    assert "ADVISORY SIZING:" in window.lbl_dm_multiplier.text()
-    assert window.table_dm_objections.rowCount() >= 1
-    assert window.table_dm_hypotheses.rowCount() >= 1
-    assert "verified_read_only" in window.txt_dm_audit.toPlainText()
+def test_screen_5_command_center(window: TradingIntelligenceDesktopWindow) -> None:
+    """Verify Screen 5 (Command Center) replaces removed DualMind tab in-place."""
+    assert window.tabs.tabText(4).strip() == "Command Center"
+    assert hasattr(window, "command_center_tab")
+    assert not hasattr(window, "lbl_dm_bridge_status")
+    assert not hasattr(window, "btn_dm_request")
 
 
 def test_screen_7_portfolio_sector_concentration(window: TradingIntelligenceDesktopWindow) -> None:
@@ -313,24 +284,12 @@ def test_screen_9_monitoring_observability_deck(window: TradingIntelligenceDeskt
     assert "Snap:" in window.lbl_mon_recovery.text()
 
 
-def test_screen_11_settings_security_and_bridge(window: TradingIntelligenceDesktopWindow) -> None:
-    """Verify Screen 11 (Settings) has masked API keys, bridge configuration, and token controls."""
-    assert hasattr(window, "chk_bridge_enabled")
-    assert hasattr(window, "lbl_bridge_status")
-    assert hasattr(window, "btn_bridge_generate_token")
-    assert hasattr(window, "btn_bridge_revoke_token")
-
-
 def test_background_thread_workers(window: TradingIntelligenceDesktopWindow) -> None:
     """Verify that heavy operations use background workers without blocking the Qt event loop."""
-    # 1. DualMind critique worker
-    dm_worker = DualMindCritiqueWorker(window.controller, "NSE:TCS", "5m", "1h")
-    assert not dm_worker.isRunning()
-
-    # 2. Scanner worker
+    # 1. Scanner worker
     sc_worker = ScannerWorker(window.controller, market="NSE", horizon="1h")
     assert not sc_worker.isRunning()
 
-    # 3. Evaluation worker
+    # 2. Evaluation worker
     ev_worker = EvaluationWorker(window.controller, "NSE:TCS", timeframe="5m", horizon="1h")
     assert not ev_worker.isRunning()

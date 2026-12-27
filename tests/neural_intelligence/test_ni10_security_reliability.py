@@ -22,7 +22,6 @@ import pytest
 from core.config import settings
 from core.events import TradeSide
 from core.storage_paths import PROD_DATA_DIR, PROD_LOGS_DIR, PROD_MODELS_DIR
-from neural_intelligence.dualmind_adapter import NeuralAdvisoryContext
 from neural_intelligence.features_v2 import FeaturePipelineV2
 from neural_intelligence.prediction_contract import AbstentionReason, DirectionalProbabilities, NeuralPredictionContractV1
 from neural_intelligence.registry import NeuralModelLifecycleState, NeuralModelRegistry
@@ -67,23 +66,6 @@ def test_contract_and_advisory_invariants_cannot_grant_trade_authority() -> None
             prediction_timestamp_utc="2026-07-01T00:00:00+00:00",
             expiry_timestamp_utc="2026-07-01T04:00:00+00:00",
             execution_authorized=True,  # type: ignore[arg-type]
-        )
-
-    with pytest.raises(ValidationError):
-        NeuralAdvisoryContext(
-            prediction_id="p_adv",
-            instrument="CRYPTO:BTCUSDT",
-            market="CRYPTO",
-            timeframe="1h",
-            neural_action="BUY",
-            abstained=False,
-            abstention_reason="NONE",
-            calibrated_confidence=0.7,
-            model_disagreement=0.01,
-            anomaly_score=0.1,
-            regime="TRENDING_BULL",
-            feature_schema_version="FEATURES-v2.0.0",
-            trade_authorized=True,  # type: ignore[arg-type]
         )
 
 

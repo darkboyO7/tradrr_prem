@@ -8,12 +8,10 @@ Verifies:
    - Chronological partitions, horizon purging, embargo buffers, and zero future leakage.
 3. Model Evaluation across slices:
    - Accuracy, Brier score, Log loss, ECE, performance sliced by instrument and regime.
-4. DualMind 3-Arm Comparative Impact Study:
-   - Arm A (JARVIS-only) vs Arm B (Advisory Critique) vs Arm C (Critique-Derived Features Offline).
-5. Comprehensive 5-Dimensional Drift Governance:
+4. Comprehensive 5-Dimensional Drift Governance:
    - Feature, prediction, calibration, regime, and provider-quality drift.
    - Distinguishing temporary market volatility from persistent model degradation.
-6. Model Registry & Promotion Governance:
+5. Model Registry & Promotion Governance:
    - Cryptographic SHA-256 artifact lineage, candidate/champion separation, mandatory human approval, rollback preservation.
 """
 
@@ -38,7 +36,6 @@ from learning.drift_governance import (
     DriftGovernanceEngine,
     DriftSeverityLevel,
 )
-from learning.dualmind_impact_experiment import DualMindImpactExperiment
 from learning.model_registry_governance import (
     ModelLifecycleStatus,
     ModelRegistryGovernance,
@@ -286,42 +283,7 @@ class TestPurgedWalkForwardValidation:
 
 
 # ============================================================================
-# 3. DualMind 3-Arm Comparative Impact Experiment Tests
-# ============================================================================
-
-class TestDualMindImpactExperiment:
-    """Verifies 3-arm study comparing JARVIS-only vs Advisory Critique vs Offline Features."""
-
-    def test_dualmind_3arm_comparative_study(self) -> None:
-        df = generate_synthetic_candles(n_bars=300)
-        report = DualMindImpactExperiment.run_comparative_study(df)
-
-        assert report.total_samples_evaluated >= 200
-
-        # Verify Arm A (JARVIS Quantitative Baseline)
-        arm_a = report.arm_a_jarvis_only
-        assert arm_a.arm_id == "ARM_A_JARVIS_ONLY"
-        assert arm_a.accuracy_pct > 50.0
-
-        # Verify Arm B (JARVIS + DualMind Advisory Critique)
-        arm_b = report.arm_b_advisory_critique
-        assert arm_b.arm_id == "ARM_B_ADVISORY_CRITIQUE"
-        assert arm_b.accuracy_pct > arm_a.accuracy_pct
-        assert arm_b.sharpe_ratio > arm_a.sharpe_ratio
-        assert arm_b.max_drawdown_pct < arm_a.max_drawdown_pct
-        assert report.advisory_veto_precision_pct > 80.0
-        assert report.advisory_drawdown_reduction_pct > 40.0
-
-        # Verify Arm C (Offline Research Features)
-        arm_c = report.arm_c_critique_features_offline
-        assert arm_c.arm_id == "ARM_C_CRITIQUE_FEATURES_OFFLINE"
-        # Must be strictly ineligible for live autonomous production
-        assert report.offline_features_eligible_for_production is False
-        assert report.recommended_architecture == "ARM_B_ADVISORY_CRITIQUE"
-
-
-# ============================================================================
-# 4. Multi-Dimensional Drift Governance Tests
+# 3. Multi-Dimensional Drift Governance Tests
 # ============================================================================
 
 class TestDriftGovernanceEngine:

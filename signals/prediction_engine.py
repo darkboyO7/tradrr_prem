@@ -1,15 +1,14 @@
 """Trading Intelligence Platform - Prediction Intelligence Engine (Phase 6).
 
 Implements an institutional, evidence-grounded BUY/SELL/HOLD prediction architecture
-with strict separation of concerns across 8 architectural tiers:
+with strict separation of concerns across 7 architectural tiers:
 1. Indicator Signals (Deterministic technical momentum, trend, oscillators)
 2. Market Regime (Phase 5 9-state CanonicalMarketRegime)
 3. Market Structure (HH/HL swing structure, support/resistance, breakouts, momentum shifts)
 4. Multi-Timeframe Evidence (Zero-lookahead LTF/HTF point-in-time features)
 5. Machine Learning Output (Calibrated 3-class probability simplex or fail-closed MODEL_UNAVAILABLE)
-6. DualMind Critique Advisory (Orthogonal qualitative challenge and scenario analysis)
-7. Prediction Fusion (Transparent evidence synthesis, entropy gating, margin checks)
-8. Risk Validation (Dynamic ATR stop-loss, profit target, minimum 1.5:1 reward/risk hurdle)
+6. Prediction Fusion (Transparent evidence synthesis, entropy gating, margin checks)
+7. Risk Validation (Dynamic ATR stop-loss, profit target, minimum 1.5:1 reward/risk hurdle)
 
 Strict Classification Contract:
 - Action: BUY, SELL, HOLD (mutually exclusive)
@@ -76,7 +75,6 @@ class PredictionAbstentionReason(str, Enum):
     HIGH_ENTROPY_UNCERTAINTY = "HIGH_ENTROPY_UNCERTAINTY"
     INSUFFICIENT_DECISION_MARGIN = "INSUFFICIENT_DECISION_MARGIN"
     UNFAVORABLE_RISK_REWARD = "UNFAVORABLE_RISK_REWARD"
-    DUALMIND_VETO = "DUALMIND_VETO"
     MARKET_CLOSED = "MARKET_CLOSED"
     SIDEWAYS_CHOP = "SIDEWAYS_CHOP"
 
@@ -151,11 +149,6 @@ class PredictionRecordV2(BaseModel):
     model_version: str
     feature_schema_version: str = "v1.0.0"
     abstention_reason: PredictionAbstentionReason = PredictionAbstentionReason.NONE
-
-    # DualMind Qualitative Critique Advisory (Orthogonal Layer)
-    dualmind_critique_available: bool = False
-    dualmind_veto_recommended: bool = False
-    dualmind_objection_summary: str | None = None
 
     # Structured Explainability
     technical_reasons: list[str] = Field(default_factory=list)
@@ -297,10 +290,9 @@ class PredictionIntelligenceEngine:
         asset_class: AssetClass,
         data_quality: DataQualityFlag = DataQualityFlag.PRISTINE,
         freshness: FreshnessState = FreshnessState.LIVE,
-        dualmind_critique: dict[str, Any] | None = None,
         allow_imported_quotex: bool = False,
     ) -> PredictionRecordV2:
-        """Synthesize evidence across all 8 tiers and produce an authoritative PredictionRecordV2."""
+        """Synthesize evidence across all 7 tiers and produce an authoritative PredictionRecordV2."""
         now_utc = datetime.now(UTC)
 
         # --------------------------------------------------------------------
@@ -429,17 +421,6 @@ class PredictionIntelligenceEngine:
         rr_ratio = round(reward_dist / max(1e-4, risk_dist), 2)
 
         # --------------------------------------------------------------------
-        # TIER 6: DualMind Qualitative Critique Advisory (Strictly Non-Authoritative)
-        # --------------------------------------------------------------------
-        dualmind_veto = False
-        critique_summary = None
-        if dualmind_critique:
-            critique_summary = dualmind_critique.get("reasoning", "")
-            # Record advisory objection metadata ONLY; DualMind cannot veto or block JARVIS trades.
-            if dualmind_critique.get("veto", False) or dualmind_critique.get("severity") == "HIGH":
-                dualmind_veto = True
-
-        # --------------------------------------------------------------------
         # FINAL ACTION DETERMINATION & ABSTENTION GATES
         # --------------------------------------------------------------------
         probabilities = ProbabilityDistribution.create_normalized(prob_buy, prob_sell, prob_hold)
@@ -448,19 +429,17 @@ class PredictionIntelligenceEngine:
         action = PredictionDirection.HOLD
         abstention_reason = PredictionAbstentionReason.NONE
 
-        # Gate A (removed): DualMind remains strictly advisory and never exercises trade veto authority.
-
-        # Gate B: High Entropy / Uncertainty Gate
+        # Gate A: High Entropy / Uncertainty Gate
         if entropy > self.MAX_ENTROPY_THRESHOLD:
             action = PredictionDirection.HOLD
             abstention_reason = PredictionAbstentionReason.HIGH_ENTROPY_UNCERTAINTY
 
-        # Gate C: Sideways Chop Filter
+        # Gate B: Sideways Chop Filter
         elif state.regime == CanonicalMarketRegime.SIDEWAYS and state.structure.is_consolidating:
             action = PredictionDirection.HOLD
             abstention_reason = PredictionAbstentionReason.SIDEWAYS_CHOP
 
-        # Gate D: Decision Margin & Direction Selection
+        # Gate C: Decision Margin & Direction Selection
         else:
             if prob_buy > prob_sell and (prob_buy - prob_sell) >= self.MIN_DECISION_MARGIN and prob_buy > prob_hold:
                 if rr_ratio >= self.MIN_RISK_REWARD_HURDLE:
@@ -482,8 +461,6 @@ class PredictionIntelligenceEngine:
         explanation = f"Evaluated {action.value} with confidence {confidence:.2%}. Regime: {state.regime.value}."
         if abstention_reason != PredictionAbstentionReason.NONE:
             explanation += f" Abstention trigger: {abstention_reason.value}."
-        if dualmind_veto:
-            explanation += " Advisory warning (non-binding): DualMind flagged high-severity objection."
 
         return PredictionRecordV2(
             canonical_symbol=canonical_symbol,
@@ -505,9 +482,6 @@ class PredictionIntelligenceEngine:
             model_availability=ml_status,
             model_version=model_version,
             abstention_reason=abstention_reason,
-            dualmind_critique_available=dualmind_critique is not None,
-            dualmind_veto_recommended=dualmind_veto,
-            dualmind_objection_summary=critique_summary,
             technical_reasons=tech_reasons,
             structural_reasons=struct_reasons,
             human_explanation=explanation,

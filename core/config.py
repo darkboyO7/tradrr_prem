@@ -13,7 +13,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 APP_NAME = "JARVIS — Trading Intelligence Platform"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 
 
 def _default_base_dir() -> Path:
@@ -51,18 +51,8 @@ class Settings(BaseSettings):
     DEFAULT_TENANT_ID: str = "default_tenant"
     ENFORCE_LOOPBACK_BINDING: bool = True
 
-    # Local Read-Only Bridge (DualMind Integration Phase 1 - Disabled by default)
+    # Local Bridge Permanently Removed — Fail-Closed Invariant Guard
     ENABLE_LOCAL_BRIDGE: bool = False
-    BRIDGE_HOST: str = "127.0.0.1"
-    BRIDGE_PORT: int = 8765
-    BRIDGE_REQUIRE_AUTH: bool = True
-    BRIDGE_REQUEST_TIMEOUT_SECONDS: float = 8.0
-    BRIDGE_MAX_RESPONSE_BYTES: int = 1_048_576
-    BRIDGE_RATE_LIMIT_RPM: int = 60
-    BRIDGE_ALLOWED_HOSTS: list[str] | str = ["127.0.0.1", "localhost", "[::1]"]
-    BRIDGE_REGISTRY_PATH: Path = Field(
-        default_factory=lambda: _default_base_dir() / "data" / "bridge" / "token_registry.json"
-    )
 
     # TimescaleDB / PostgreSQL
     POSTGRES_HOST: str = "localhost"
@@ -171,53 +161,23 @@ class Settings(BaseSettings):
     MAX_DRAWDOWN_LIMIT_PCT: float = 0.10
     CIRCUIT_BREAKER_STALE_SECS: float = 30.0
 
-    @field_validator("APP_PORT", "BRIDGE_PORT", mode="after")
+    @field_validator("APP_PORT", mode="after")
     @classmethod
     def validate_port(cls, v: int) -> int:
         if not (1 <= v <= 65535):
             raise ValueError(f"Port must be between 1 and 65535, got {v}")
         return v
 
-    @field_validator("BRIDGE_HOST", mode="after")
+    @field_validator("ENABLE_LOCAL_BRIDGE", mode="after")
     @classmethod
-    def validate_bridge_host(cls, v: str) -> str:
-        clean = (v or "").strip().lower()
-        if clean == "[::1]":
-            clean = "::1"
-        if clean not in {"127.0.0.1", "::1", "localhost"}:
-            raise ValueError(f"BRIDGE_HOST must be a loopback address (127.0.0.1, ::1, or localhost), got {v!r}")
-        return clean
-
-    @field_validator("BRIDGE_REQUEST_TIMEOUT_SECONDS", mode="after")
-    @classmethod
-    def validate_bridge_timeout(cls, v: float) -> float:
-        if math.isnan(v) or math.isinf(v) or v <= 0.0 or v > 60.0:
-            raise ValueError(f"BRIDGE_REQUEST_TIMEOUT_SECONDS must be finite and in (0, 60], got {v}")
-        return v
-
-    @field_validator("BRIDGE_MAX_RESPONSE_BYTES", mode="after")
-    @classmethod
-    def validate_bridge_max_bytes(cls, v: int) -> int:
-        if v < 1024 or v > 10_485_760:
-            raise ValueError(f"BRIDGE_MAX_RESPONSE_BYTES must be between 1024 and 10485760, got {v}")
-        return v
-
-    @field_validator("BRIDGE_RATE_LIMIT_RPM", mode="after")
-    @classmethod
-    def validate_bridge_rate_limit(cls, v: int) -> int:
-        if v < 1 or v > 6000:
-            raise ValueError(f"BRIDGE_RATE_LIMIT_RPM must be between 1 and 6000, got {v}")
-        return v
-
-    @field_validator("BRIDGE_ALLOWED_HOSTS", mode="after")
-    @classmethod
-    def parse_bridge_allowed_hosts(cls, v: list[str] | str) -> list[str]:
-        items = [s.strip().lower() for s in v.split(",") if s.strip()] if isinstance(v, str) else [str(s).strip().lower() for s in v if str(s).strip()]
-        allowed_loopback = {"127.0.0.1", "localhost", "::1", "[::1]"}
-        for item in items:
-            if item not in allowed_loopback:
-                raise ValueError(f"BRIDGE_ALLOWED_HOSTS permits only loopback hosts, got {item!r}")
-        return items or ["127.0.0.1", "localhost", "[::1]"]
+    def validate_disable_local_bridge(cls, v: bool) -> bool:
+        """Fail closed if any environment variable or config attempts to enable the removed local bridge."""
+        if v is not False:
+            raise ValueError(
+                "SECURITY VIOLATION: ENABLE_LOCAL_BRIDGE is permanently disabled (local bridge runtime removed) "
+                "and cannot be enabled via configuration or environment variables."
+            )
+        return False
 
     @field_validator(
         "MAX_RISK_PER_TRADE_PCT",

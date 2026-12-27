@@ -128,7 +128,7 @@ def launch_desktop_app(verify_and_exit: bool = False) -> int:
         pass
 
     app = QApplication.instance() or QApplication(sys.argv)
-    from core.config import APP_VERSION, settings
+    from core.config import APP_VERSION
     app.setApplicationName("JARVIS — Just A Rather Very Intelligent System")
     app.setApplicationVersion(APP_VERSION)
     app.setOrganizationName("JARVIS Intelligent Systems")
@@ -143,13 +143,6 @@ def launch_desktop_app(verify_and_exit: bool = False) -> int:
         app.processEvents()
         startup_res = splash.run_checks()
         app.processEvents()
-
-        # Start local DualMind read-only bridge ONLY when explicitly enabled in configuration
-        if getattr(settings, "ENABLE_LOCAL_BRIDGE", False):
-            try:
-                controller.start_local_bridge()
-            except Exception as bridge_exc:
-                logger.warning("Failed starting optional local read-only bridge: %s", bridge_exc)
 
         # Create and show the main Windows Desktop Application Window
         main_win = TradingIntelligenceDesktopWindow(controller, auto_start_workers=True)

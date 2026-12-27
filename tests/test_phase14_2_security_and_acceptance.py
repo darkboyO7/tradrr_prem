@@ -23,10 +23,9 @@ Tests:
    - Pre-auth worker skip
    - Independent router execution gate
    - Preservation of analytical scanning
-5. Quotex and DualMind Boundaries:
+5. Quotex Boundaries:
    - Quotex token issuance block
    - Quotex execution block across all routes
-   - DualMind advisory-only constraint & zero execution authority
 """
 
 from __future__ import annotations
@@ -61,7 +60,6 @@ from paper_trading.engine import PaperTradingEngine
 from paper_trading.ledger import PaperOrderLedger
 from paper_trading.models import OrderSide, OrderStatus, OrderType, PaperOrder
 from risk.engine import RiskDecisionStatus, RiskEngine
-from signals.critique_evaluator import EvaluatedCritiqueRecord
 from signals.fusion import FinalSignalDecision
 
 
@@ -557,8 +555,8 @@ class TestPhase142ForexWhitelistVerification:
         assert len(ForexRegistry.get_all(include_expanded=True)) == 50
 
 
-class TestPhase142QuotexAndDualMindBoundaries:
-    """Task 5 & Forensic Gaps: Verification of Quotex, DualMind, Config Overrides, and Order Routes."""
+class TestPhase142QuotexBoundaries:
+    """Task 5 & Forensic Gaps: Verification of Quotex, Config Overrides, and Order Routes."""
 
     def test_quotex_token_issuance_gap_when_rr_valid_vs_execution_block(self) -> None:
         """Verify RiskEngine blocks Quotex at entry (before R:R) AND execution routes independently block."""
@@ -843,24 +841,3 @@ class TestPhase142QuotexAndDualMindBoundaries:
             assert f"FX:{pair}" in MAX_PERMISSIBLE_GOVERNANCE_INSTRUMENTS
             assert pair in ACTIVE_GOVERNANCE_ALLOWLIST
             assert pair in VERIFIED_FX_INSTRUMENTS
-
-    def test_dualmind_advisory_mode_and_zero_execution_authority(self) -> None:
-        """Verify EvaluatedCritiqueRecord enforces advisory_mode_active=True and trade_authorized=False."""
-        critique = EvaluatedCritiqueRecord(
-            request_id="req_001",
-            response_id="res_001",
-            canonical_symbol="NSE:INFY",
-            timestamp_utc=datetime.now(UTC),
-            original_action=SignalAction.BUY,
-            original_confidence=0.85,
-            recommendation=SignalAction.BUY,
-            critique_confidence=0.90,
-            epistemic_uncertainty=0.10,
-            factual_integrity_passed=True,
-            advisory_sizing_multiplier=1.5,
-            trade_authorized=False,
-            advisory_mode_active=True,
-        )
-        assert critique.advisory_mode_active is True
-        assert critique.trade_authorized is False
-        assert hasattr(critique, "trade_authorized")

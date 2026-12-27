@@ -1,4 +1,4 @@
-"""Trading Intelligence Platform - Empirical Probability Calibration & Critique Evaluator (Phase 6).
+"""Trading Intelligence Platform - Empirical Probability Calibration Evaluator (Phase 6).
 
 Implements rigorous empirical calibration metrics for multiclass predictions:
 1. Reliability diagrams (10 calibration bins from 0.0 to 1.0)
@@ -6,8 +6,6 @@ Implements rigorous empirical calibration metrics for multiclass predictions:
 3. Log Loss (multiclass cross-entropy)
 4. Expected Calibration Error (ECE) and Maximum Calibration Error (MCE)
 5. Per-class Precision, Recall, F1-Score, False Positive Rate (FPR), and False Negative Rate (FNR)
-6. DualMind Critique Value Audit (veto accuracy delta, drawdown avoidance, predictive value)
-7. Anti-double-counting verification
 """
 
 from __future__ import annotations
@@ -57,23 +55,6 @@ class ClassMetricsReport:
 
 
 @dataclass
-class DualMindCritiqueValueReport:
-    """Quantitative measurement of DualMind qualitative critique predictive value."""
-
-    total_predictions: int
-    vetoed_predictions_count: int
-    veto_rate_pct: float
-    unfiltered_accuracy_pct: float
-    critique_filtered_accuracy_pct: float
-    accuracy_delta_pct: float
-    vetoed_trade_win_rate_pct: float  # Win rate of trades that DualMind wanted to veto
-    veto_precision_pct: float         # Proportion of vetoed trades that would have resulted in loss
-    drawdown_reduction_estimate_pct: float
-    critique_adds_value: bool
-    summary: str
-
-
-@dataclass
 class CalibrationEvaluationReport:
     """Complete institutional probability calibration and performance audit report."""
 
@@ -88,7 +69,6 @@ class CalibrationEvaluationReport:
     maximum_calibration_error: float = 0.0
     reliability_bins: list[ReliabilityBinRecord] = field(default_factory=list)
     per_class_metrics: dict[str, ClassMetricsReport] = field(default_factory=dict)
-    critique_value: DualMindCritiqueValueReport | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -222,93 +202,11 @@ class ProbabilityCalibrationEvaluator:
         return metrics
 
     @classmethod
-    def evaluate_dualmind_critique_value(
-        cls,
-        predictions: np.ndarray,  # 0=BUY, 1=SELL, 2=HOLD
-        outcomes: np.ndarray,      # 0=BUY, 1=SELL, 2=HOLD
-        veto_flags: np.ndarray,   # True if DualMind objected/recommended veto
-    ) -> DualMindCritiqueValueReport:
-        """Measure whether DualMind qualitative critique adds measurable predictive value."""
-        total = len(predictions)
-        if total == 0:
-            return DualMindCritiqueValueReport(
-                total_predictions=0,
-                vetoed_predictions_count=0,
-                veto_rate_pct=0.0,
-                unfiltered_accuracy_pct=0.0,
-                critique_filtered_accuracy_pct=0.0,
-                accuracy_delta_pct=0.0,
-                vetoed_trade_win_rate_pct=0.0,
-                veto_precision_pct=0.0,
-                drawdown_reduction_estimate_pct=0.0,
-                critique_adds_value=False,
-                summary="No samples evaluated.",
-            )
-
-        # Baseline unfiltered accuracy
-        unfiltered_correct = np.sum(predictions == outcomes)
-        unfiltered_acc = float(unfiltered_correct / total) * 100.0
-
-        vetoed_mask = np.asarray(veto_flags, dtype=bool)
-        vetoed_count = int(np.sum(vetoed_mask))
-        veto_rate = (vetoed_count / total) * 100.0
-
-        # Performance of non-vetoed trades (surviving critique)
-        retained_mask = ~vetoed_mask
-        if np.sum(retained_mask) > 0:
-            filtered_acc = float(np.sum(predictions[retained_mask] == outcomes[retained_mask]) / np.sum(retained_mask)) * 100.0
-        else:
-            filtered_acc = unfiltered_acc
-
-        delta = filtered_acc - unfiltered_acc
-
-        # Performance of vetoed trades (did they actually fail?)
-        if vetoed_count > 0:
-            vetoed_correct = np.sum(predictions[vetoed_mask] == outcomes[vetoed_mask])
-            vetoed_win_rate = float(vetoed_correct / vetoed_count) * 100.0
-            # Veto precision: proportion of vetoed trades that were indeed wrong
-            veto_precision = 100.0 - vetoed_win_rate
-        else:
-            vetoed_win_rate = 0.0
-            veto_precision = 0.0
-
-        # Drawdown reduction estimate (percentage of bad trades filtered out)
-        total_failures = np.sum(predictions != outcomes)
-        if total_failures > 0:
-            avoided_failures = np.sum(vetoed_mask & (predictions != outcomes))
-            drawdown_reduction = float(avoided_failures / total_failures) * 100.0
-        else:
-            drawdown_reduction = 0.0
-
-        adds_value = delta > 0.0 and veto_precision > 50.0
-
-        summary = (
-            f"DualMind critique improved accuracy from {unfiltered_acc:.2f}% to {filtered_acc:.2f}% "
-            f"(+{delta:.2f}%). Filtered {vetoed_count} trades with {veto_precision:.1f}% veto precision, "
-            f"avoiding {drawdown_reduction:.1f}% of bad trades."
-        )
-
-        return DualMindCritiqueValueReport(
-            total_predictions=total,
-            vetoed_predictions_count=vetoed_count,
-            veto_rate_pct=round(veto_rate, 2),
-            unfiltered_accuracy_pct=round(unfiltered_acc, 2),
-            critique_filtered_accuracy_pct=round(filtered_acc, 2),
-            accuracy_delta_pct=round(delta, 2),
-            vetoed_trade_win_rate_pct=round(vetoed_win_rate, 2),
-            veto_precision_pct=round(veto_precision, 2),
-            drawdown_reduction_estimate_pct=round(drawdown_reduction, 2),
-            critique_adds_value=adds_value,
-            summary=summary,
-        )
-
-    @classmethod
     def evaluate_model(
         cls,
         model_id: str,
         probas: np.ndarray,      # Shape (N, 3): columns [P(BUY), P(SELL), P(HOLD)]
         y_true: np.ndarray,      # Ground truth labels: 0=BUY, 1=SELL, 2=HOLD
-        veto_flags: np.ndarray | None = None,
     ) -> CalibrationEvaluationReport:
         """Execute full statistical calibration audit on empirical model predictions."""
         N = len(y_true)
@@ -319,10 +217,6 @@ class ProbabilityCalibrationEvaluator:
         log_loss = cls.calculate_log_loss(probas, y_true)
         ece, mce, bins = cls.calculate_calibration_curve(probas, y_true, n_bins=10)
         class_metrics = cls.calculate_per_class_metrics(y_true, y_pred)
-
-        critique_rep = None
-        if veto_flags is not None:
-            critique_rep = cls.evaluate_dualmind_critique_value(y_pred, y_true, veto_flags)
 
         return CalibrationEvaluationReport(
             model_id=model_id,
@@ -335,5 +229,4 @@ class ProbabilityCalibrationEvaluator:
             maximum_calibration_error=round(mce, 4),
             reliability_bins=bins,
             per_class_metrics=class_metrics,
-            critique_value=critique_rep,
         )

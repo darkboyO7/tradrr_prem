@@ -849,10 +849,6 @@ _API_RATE_BUCKET: dict[str, list[float]] = {}
 _API_RATE_LOCK = threading.Lock()
 _API_RATE_LIMIT_RPM: int = 600
 
-from bridge.router import bridge_router  # noqa: E402
-
-app.include_router(bridge_router)
-
 API_KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=False)
 API_KEY_BEARER = HTTPBearer(auto_error=False)
 
@@ -999,9 +995,6 @@ def get_required_scope_for_path(path: str, method: str) -> str | None:
     if clean_path in PUBLIC_ALLOWLIST_EXACT:
         return None
     if clean_path.startswith("/docs/") or clean_path.startswith("/redoc"):
-        return None
-    # Bridge routes handle their own scoped token auth via bridge_router
-    if clean_path.startswith("/api/v1/bridge"):
         return None
     # WebSocket route has dedicated handshake verification
     if clean_path == "/ws/stream":
@@ -1174,10 +1167,8 @@ async def enforce_api_security_middleware(request: Request, call_next):
             bucket.append(now_ts)
             _API_RATE_BUCKET[client_host] = bucket
 
-    # 1. Skip exact public paths and bridge router
+    # 1. Skip exact public paths
     if path in PUBLIC_ALLOWLIST_EXACT or path.startswith("/docs/") or path.startswith("/redoc"):
-        return await call_next(request)
-    if path.startswith("/api/v1/bridge"):
         return await call_next(request)
 
     # 2. Validate tenant ID header if present

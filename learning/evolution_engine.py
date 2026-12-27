@@ -44,7 +44,6 @@ from learning.evolution_features import (
     build_v3_market_panel,
 )
 from learning.evolution_models import (
-    apply_dualmind_advisory_critique,
     fit_meta_stacker_and_correctness_filter,
     prepare_train_fitted_matrices,
     train_gbdt_suite,
@@ -568,7 +567,6 @@ class AutonomousEvolutionEngine:
             "use_v3": False,
             "use_diverse_gbdt": False,
             "use_neural": False,
-            "use_dualmind_adv": False,
             "use_regime_experts": False,
         },
         {
@@ -579,7 +577,6 @@ class AutonomousEvolutionEngine:
             "use_v3": True,
             "use_diverse_gbdt": True,
             "use_neural": False,
-            "use_dualmind_adv": False,
             "use_regime_experts": False,
         },
         {
@@ -590,18 +587,16 @@ class AutonomousEvolutionEngine:
             "use_v3": True,
             "use_diverse_gbdt": True,
             "use_neural": True,
-            "use_dualmind_adv": False,
             "use_regime_experts": False,
         },
         {
-            "hypothesis_id": "C4_DUALMIND_AND_REGIME_EXPERTS",
-            "title": "Activate Regime-Conditioned Gating + Read-Only DualMind Conflict Critique",
+            "hypothesis_id": "C4_REGIME_EXPERTS",
+            "title": "Activate Regime-Conditioned Gating Experts",
             "tracks": ["CRYPTO_1H", "FOREX_1H", "NSE_5M"],
             "horizon": 4,
             "use_v3": True,
             "use_diverse_gbdt": True,
             "use_neural": True,
-            "use_dualmind_adv": True,
             "use_regime_experts": True,
         },
         {
@@ -613,7 +608,6 @@ class AutonomousEvolutionEngine:
             "use_v3": True,
             "use_diverse_gbdt": True,
             "use_neural": True,
-            "use_dualmind_adv": True,
             "use_regime_experts": True,
         },
         {
@@ -625,7 +619,6 @@ class AutonomousEvolutionEngine:
             "use_v3": True,
             "use_diverse_gbdt": True,
             "use_neural": True,
-            "use_dualmind_adv": True,
             "use_regime_experts": True,
         },
         {
@@ -637,7 +630,6 @@ class AutonomousEvolutionEngine:
             "use_v3": True,
             "use_diverse_gbdt": True,
             "use_neural": True,
-            "use_dualmind_adv": True,
             "use_regime_experts": True,
         },
         {
@@ -649,7 +641,6 @@ class AutonomousEvolutionEngine:
             "use_v3": True,
             "use_diverse_gbdt": True,
             "use_neural": True,
-            "use_dualmind_adv": True,
             "use_regime_experts": True,
             "per_track_threshold": True,
         },
@@ -787,15 +778,12 @@ class AutonomousEvolutionEngine:
         val_select_frames: list[pd.DataFrame] = []
         val_select_probas: list[np.ndarray] = []
         val_select_meta: list[np.ndarray] = []
-        val_select_adv: list[np.ndarray] = []
 
         hold_frames: list[pd.DataFrame] = []
         hold_probas: list[np.ndarray] = []
         hold_meta: list[np.ndarray] = []
-        hold_adv: list[np.ndarray] = []
 
         all_models_trained: set[str] = set()
-        adv_samples_log: list[dict[str, Any]] = []
 
         for t_key, panel, use_cols in track_panels:
             mats = prepare_train_fitted_matrices(panel, use_cols)
@@ -900,74 +888,55 @@ class AutonomousEvolutionEngine:
             df_vs = panel[panel["split_v3"] == "VAL_SELECT"].reset_index(drop=True)
             df_ho = panel[panel["split_v3"] == "LOCKED_HOLDOUT"].reset_index(drop=True)
 
-            if spec["use_dualmind_adv"]:
-                adv_vs, _ = apply_dualmind_advisory_critique(
-                    df_vs, vs_p, disagreement=vs_dis, dae_anomaly=dae_scores["val_select"] if dae_scores else None
-                )
-                adv_ho, ho_adv_ctx = apply_dualmind_advisory_critique(
-                    df_ho, ho_p, disagreement=ho_dis, dae_anomaly=dae_scores["holdout"] if dae_scores else None
-                )
-                adv_samples_log.extend([c.model_dump() for c in ho_adv_ctx[:2]])
-            else:
-                adv_vs = np.ones(len(df_vs), dtype=bool)
-                adv_ho = np.ones(len(df_ho), dtype=bool)
-
             val_select_frames.append(df_vs)
             val_select_probas.append(vs_p)
             val_select_meta.append(vs_m)
-            val_select_adv.append(adv_vs)
 
             hold_frames.append(df_ho)
             hold_probas.append(ho_p)
             hold_meta.append(ho_m)
-            hold_adv.append(adv_ho)
 
         full_vs_df = pd.concat(val_select_frames, ignore_index=True)
         full_vs_p = np.vstack(val_select_probas)
         full_vs_m = np.concatenate(val_select_meta)
-        full_vs_adv = np.concatenate(val_select_adv)
 
         full_ho_df = pd.concat(hold_frames, ignore_index=True)
         full_ho_p = np.vstack(hold_probas)
         full_ho_m = np.concatenate(hold_meta)
-        full_ho_adv = np.concatenate(hold_adv)
 
         if spec.get("per_track_threshold", False):
             # Fit independent per-track selectivity strictly on each track's own VAL_SELECT
             per_track_pols: dict[str, dict[str, Any]] = {}
             vs_keep_masks: list[np.ndarray] = []
             ho_keep_masks: list[np.ndarray] = []
-            for (tk_name, _p, _c), t_vs_df, t_vs_p, t_vs_m, t_vs_a, t_ho_df, t_ho_p, t_ho_m, t_ho_a in zip(
+            for (tk_name, _p, _c), t_vs_df, t_vs_p, t_vs_m, t_ho_df, t_ho_p, t_ho_m in zip(
                 track_panels,
-                val_select_frames, val_select_probas, val_select_meta, val_select_adv,
-                hold_frames, hold_probas, hold_meta, hold_adv,
+                val_select_frames, val_select_probas, val_select_meta,
+                hold_frames, hold_probas, hold_meta,
             ):
                 t_cfg, _ = optimize_thresholds_on_val_select(
                     t_vs_df,
                     t_vs_p,
                     meta_prob_vs=t_vs_m if spec["use_diverse_gbdt"] else None,
-                    advisory_keep_vs=t_vs_a if spec["use_dualmind_adv"] else None,
                     min_cov_floor=VAL_SELECT_COVERAGE_FLOOR,
                 )
                 per_track_pols[tk_name] = t_cfg
 
-                def _track_pass(p_mat: np.ndarray, m_arr: np.ndarray, a_arr: np.ndarray, pol: dict[str, Any]) -> np.ndarray:
+                def _track_pass(p_mat: np.ndarray, m_arr: np.ndarray, pol: dict[str, Any]) -> np.ndarray:
                     den = np.clip(p_mat[:, 2] + p_mat[:, 0], 1e-9, None)
                     pu = p_mat[:, 2] / den
                     pd_ = p_mat[:, 0] / den
                     ok = ((pu >= pol["buy_thr"]) & (pu > pd_)) | ((pd_ >= pol["sell_thr"]) & (pd_ > pu))
                     if pol["meta_thr"] > 0:
                         ok &= (m_arr >= pol["meta_thr"])
-                    if pol["use_adv"]:
-                        ok &= a_arr
                     return ok
 
-                vs_keep_masks.append(_track_pass(t_vs_p, t_vs_m, t_vs_a, t_cfg))
-                ho_keep_masks.append(_track_pass(t_ho_p, t_ho_m, t_ho_a, t_cfg))
+                vs_keep_masks.append(_track_pass(t_vs_p, t_vs_m, t_cfg))
+                ho_keep_masks.append(_track_pass(t_ho_p, t_ho_m, t_cfg))
 
             full_vs_mask = np.concatenate(vs_keep_masks)
             full_ho_mask = np.concatenate(ho_keep_masks)
-            thresh_cfg = {"mode": "per_track_calibrated", "per_track": per_track_pols, "buy_thr": 0.5001, "sell_thr": 0.5001, "meta_thr": 0.0, "use_adv": True}
+            thresh_cfg = {"mode": "per_track_calibrated", "per_track": per_track_pols, "buy_thr": 0.5001, "sell_thr": 0.5001, "meta_thr": 0.0, "use_adv": False}
             vs_gate = evaluate_acceptance_90_gate(
                 full_vs_df, full_vs_p, buy_conf_thresh=0.5001, sell_conf_thresh=0.5001,
                 advisory_keep_mask=full_vs_mask, compute_bootstrap=False,
@@ -982,7 +951,6 @@ class AutonomousEvolutionEngine:
                 full_vs_df,
                 full_vs_p,
                 meta_prob_vs=full_vs_m if spec["use_diverse_gbdt"] else None,
-                advisory_keep_vs=full_vs_adv if spec["use_dualmind_adv"] else None,
             )
 
             # Evaluate ONCE on Locked Untouched Chronological Holdout
@@ -993,13 +961,10 @@ class AutonomousEvolutionEngine:
                 sell_conf_thresh=thresh_cfg["sell_thr"],
                 meta_correct_prob=full_ho_m if thresh_cfg["meta_thr"] > 0 else None,
                 min_meta_prob=thresh_cfg["meta_thr"],
-                advisory_keep_mask=full_ho_adv if thresh_cfg["use_adv"] else None,
                 compute_bootstrap=True,
             )
 
         diag = diagnose_cycle_failures(ho_gate, prev_best_acc=self.best_accuracy_pct if self.best_cycle_number > 0 else None)
-        if adv_samples_log:
-            diag["dualmind_advisory_samples"] = adv_samples_log[:4]
 
         is_new_best = (
             ho_gate.resolved_directional_count >= MIN_RESOLVED_DIRECTIONAL
@@ -1241,7 +1206,7 @@ class AutonomousEvolutionEngine:
             }
             _save_mi()
 
-            # Stage 1: Separated Market x Horizon Base V4 + Markov + Quantiles + ML + Neural + DualMind
+            # Stage 1: Separated Market x Horizon Base V4 + Markov + Quantiles + ML + Neural
             done_s1 = {u["unit_id"]: u for u in state.get("stage1_units", [])}
             for idx, spec in enumerate(MULTI_HORIZON_EXPERIMENTS):
                 uid = spec["unit_id"]

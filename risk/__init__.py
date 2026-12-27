@@ -22,6 +22,13 @@ from risk.factor_model import (
     SystematicFactorModel,
 )
 from risk.limits import RiskLimits
+from risk.operator_recovery import (
+    OPERATOR_CLEARED_STATUS,
+    PAPER_RISK_RECOVERY_AUDIT_FILENAME,
+    PAPER_RISK_RECOVERY_CONFIRMATION_PHRASE,
+    authorize_paper_risk_recovery,
+    get_paper_risk_halt_diagnostics,
+)
 from risk.liquidation_cascades import (
     DynamicCollateralAsset,
     DynamicMarginHealthEngine,
@@ -68,6 +75,11 @@ from risk.volatility_targeting import (
 
 __all__ = [
     "RiskLimits",
+    "PAPER_RISK_RECOVERY_AUDIT_FILENAME",
+    "PAPER_RISK_RECOVERY_CONFIRMATION_PHRASE",
+    "OPERATOR_CLEARED_STATUS",
+    "get_paper_risk_halt_diagnostics",
+    "authorize_paper_risk_recovery",
     "PositionSizer",
     "RiskDecisionStatus",
     "RiskDecision",

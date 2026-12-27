@@ -63,7 +63,6 @@ from learning.evolution_features import (
     split_four_way_chronological,
 )
 from learning.evolution_models import (
-    apply_dualmind_advisory_critique,
     fit_meta_stacker_and_correctness_filter,
     prepare_train_fitted_matrices,
     train_gbdt_suite,
@@ -1744,12 +1743,12 @@ def _append_realized_outcomes_ledger(
 
 
 def _build_centralized_risk_governance_snapshot() -> dict[str, Any]:
-    """Read-only connection to centralized JARVIS RiskLimits & safety flags (zero state mutation, zero execution)."""
+    """Read-only connection to centralized JARVIS RiskLimits, paper_risk_state & safety flags (zero mutation)."""
     try:
         from risk.limits import RiskLimits
 
         rl = RiskLimits()
-        limits_snap = {
+        limits_snap: dict[str, Any] = {
             "max_risk_per_trade_pct": float(rl.max_risk_per_trade_pct),
             "max_single_position_pct": float(rl.max_single_position_pct),
             "max_open_positions": int(rl.max_open_positions),
@@ -1761,23 +1760,75 @@ def _build_centralized_risk_governance_snapshot() -> dict[str, Any]:
         limits_snap = {"error": f"{type(exc).__name__}: {exc}"}
         connected = False
 
+    # Strictly read-only inspection of live paper risk state (respects isolated storage overrides).
+    paper_obs: dict[str, Any] = {"available": False}
+    portfolio_risk_ok = True
+    halted_currencies: list[str] = []
+    try:
+        from core.storage_paths import resolve_paper_file
+
+        rs_path = resolve_paper_file("paper_risk_state.json")
+        if rs_path.exists():
+            rs_raw = json.loads(rs_path.read_text(encoding="utf-8"))
+            if isinstance(rs_raw, dict):
+                halted_map = rs_raw.get("halted_currencies") or {}
+                halted_currencies = sorted(str(k) for k, v in halted_map.items() if bool(v))
+                is_exceeded = bool(rs_raw.get("is_portfolio_risk_exceeded", False))
+                portfolio_risk_ok = (not is_exceeded) and (len(halted_currencies) == 0)
+                paper_obs = {
+                    "available": True,
+                    "updated_at": rs_raw.get("updated_at"),
+                    "is_portfolio_risk_exceeded": is_exceeded,
+                    "halted_currencies": halted_currencies,
+                    "status_by_currency": dict(rs_raw.get("status_by_currency") or {}),
+                }
+    except Exception as exc:
+        paper_obs = {"available": False, "error": f"{type(exc).__name__}"}
+
     live_on = bool(getattr(settings, "ENABLE_LIVE_TRADING", False))
     auto_paper_on = bool(getattr(settings, "ENABLE_AUTONOMOUS_PAPER_TRADING", False))
     auto_promo_on = bool(getattr(settings, "ENABLE_MODEL_AUTO_PROMOTION", False))
     risk_tok_on = bool(getattr(settings, "ENFORCE_RISK_TOKENS", True))
     bridge_on = bool(getattr(settings, "ENABLE_LOCAL_BRIDGE", False))
     neural_sh_on = bool(getattr(settings, "ENABLE_NEURAL_SHADOW", False))
+
+    checks = {
+        "risk_limits_loaded": connected,
+        "risk_tokens_enforced": risk_tok_on,
+        "live_trading_disabled": not live_on,
+        "autonomous_paper_disabled": not auto_paper_on,
+        "auto_promotion_disabled": not auto_promo_on,
+        "portfolio_risk_within_limit": portfolio_risk_ok,
+        "no_halted_currencies": len(halted_currencies) == 0,
+    }
+    if not connected:
+        gate_status = "BLOCKED_RISK_ENGINE_UNAVAILABLE"
+        gate_reason = "CENTRALIZED_RISK_LIMITS_UNAVAILABLE"
+    elif not (checks["risk_tokens_enforced"] and checks["live_trading_disabled"] and checks["autonomous_paper_disabled"] and checks["auto_promotion_disabled"]):
+        gate_status = "BLOCKED_SAFETY_FLAG"
+        gate_reason = "SAFETY_POLICY_VIOLATION_DETECTED"
+    elif not portfolio_risk_ok:
+        gate_status = "BLOCKED_RISK_LIMIT"
+        gate_reason = f"PAPER_RISK_HALTED({','.join(halted_currencies) or 'PORTFOLIO_EXCEEDED'})"
+    else:
+        gate_status = "PASS_RESEARCH_ONLY"
+        gate_reason = "RESEARCH_ONLY_EXECUTION_DISABLED_RISK_GOVERNED"
+
     return {
         "risk_engine_connected": connected,
+        "risk_gate_status": gate_status,
+        "risk_gate_checks": checks,
         "limits_readonly": limits_snap,
+        "paper_risk_state_observed": paper_obs,
         "live_trading_enabled": live_on,
         "autonomous_paper_enabled": auto_paper_on,
         "auto_promotion_enabled": auto_promo_on,
         "risk_tokens_enforced": risk_tok_on,
         "local_bridge_enabled": bridge_on,
         "neural_shadow_enabled": neural_sh_on,
+        "paper_execution_approved": False,
         "external_research_execution_permitted": False,
-        "risk_gate_reason": "RESEARCH_ONLY_EXECUTION_DISABLED_RISK_GOVERNED",
+        "risk_gate_reason": gate_reason,
     }
 
 
@@ -1807,6 +1858,10 @@ def _build_unified_decision_governance(
     dom_sup = str(lex.get("tail_domain_support", "UNKNOWN"))
     opp_cls = str(lex.get("opportunity_class", "E_INVALID_OR_UNAVAILABLE"))
     dir_ok = bool(di.get("integrity_ok", False))
+    collapsed_regs = list(di.get("collapsed_regimes") or [])
+    latest_reg = str(lex.get("market_regime", "UNKNOWN"))
+    active_collapsed = bool(lex.get("active_collapsed_regime", latest_reg in set(collapsed_regs)))
+    dir_status = str(di.get("status", "UNKNOWN"))
     cal_eval_st = str(rcm.get("independent_cal_eval_status", "INSUFFICIENT_EVIDENCE"))
     fb_app = bool(rcm.get("fallback_applied", False))
     cal_net = float(lex.get("expected_net_move_bps", 0.0) or 0.0)
@@ -1814,24 +1869,31 @@ def _build_unified_decision_governance(
     cal_lo = float(ci_l[0]) if len(ci_l) >= 1 else -99.0
     n_eff_g = float(lex.get("cal_n_eff_group", 0.0) or 0.0)
     hz_suit = str(lex.get("horizon_suitability", "COST_DOMINATED_HORIZON"))
+    risk_status = str(r_gov.get("risk_gate_status", "BLOCKED_RISK_ENGINE_UNAVAILABLE"))
 
-    # Strict unified waterfall — eliminates Sel=True vs EXTRAPOLATED_OOD / COLLAPSE_RISK split-brain!
+    # Strict unified waterfall — eliminates Sel=True vs EXTRAPOLATED_OOD / COLLAPSE_RISK / RISK_HALT split-brain!
     if opp_cls == "E_INVALID_OR_UNAVAILABLE":
         decision, reason = "ABSTAIN_DATA_INVALID", "INVALID_COST_OR_ROLLOVER_DATA"
     elif extrap or dom_sup == "EXTRAPOLATED_OOD":
         decision, reason = "ABSTAIN_EXTRAPOLATION", f"EXTRAPOLATED_OOD(dM={lex.get('mahalanobis_distance')})"
-    elif not dir_ok:
-        decision, reason = "ABSTAIN_DIRECTIONAL_COLLAPSE", f"DIRECTIONAL_INTEGRITY_{di.get('status', 'FAIL')}(skew={di.get('skew_ratio')})"
+    elif (not dir_ok) or active_collapsed:
+        if active_collapsed and dir_ok:
+            reason = f"ACTIVE_COLLAPSED_REGIME({latest_reg})"
+        else:
+            reason = f"DIRECTIONAL_INTEGRITY_{dir_status}(skew={di.get('skew_ratio')})"
+        decision = "ABSTAIN_DIRECTIONAL_COLLAPSE"
     elif cal_eval_st == "INSUFFICIENT_EVIDENCE":
         decision, reason = "ABSTAIN_UNCERTAIN", "CALIBRATION_EVAL_INSUFFICIENT_EVIDENCE"
     elif opp_cls == "D_UNCERTAIN_EXPECTED_RETURN":
         decision, reason = "ABSTAIN_UNCERTAIN", str(lex.get("economic_rejection_reason", "UNCERTAIN_OR_DISAGREEMENT"))
+    elif opp_cls == "C_POS_INSUFFICIENT_EVIDENCE":
+        decision, reason = "ABSTAIN_UNCERTAIN", f"INSUFFICIENT_EVIDENCE_OR_CI(cal={cal_net:+.2f},lo={cal_lo:+.2f},n_eff={n_eff_g:.1f})"
     elif hz_suit != "TRADABLE_GROSS_RANGE":
         decision, reason = "ABSTAIN_ECONOMIC_NEGATIVE", "COST_DOMINATED_HORIZON"
     elif cal_net <= 0.0 or cal_lo <= 0.0 or n_eff_g < 30.0 or dom_sup != "SUPPORTED":
         decision, reason = "ABSTAIN_ECONOMIC_NEGATIVE", f"CAL_NET_OR_CI_NOT_POSITIVE(cal={cal_net:+.2f},lo={cal_lo:+.2f},n_eff={n_eff_g:.1f})"
-    elif not bool(r_gov.get("risk_engine_connected", False)):
-        decision, reason = "BLOCKED_RISK_GOVERNANCE", "CENTRALIZED_RISK_ENGINE_UNAVAILABLE"
+    elif risk_status != "PASS_RESEARCH_ONLY":
+        decision, reason = "BLOCKED_RISK_GOVERNANCE", str(r_gov.get("risk_gate_reason", risk_status))
     else:
         decision, reason = "ALLOW_RESEARCH_CANDIDATE", "ALL_GATES_PASSED_RESEARCH_ONLY"
 
@@ -1840,21 +1902,31 @@ def _build_unified_decision_governance(
     else:
         pillar_align = "RESEARCH_CANDIDATE_WITH_ADVISORIES"
 
+    sel_bool = bool(lex.get("selected", False))
+    consistent_sel = (not sel_bool) if (extrap or active_collapsed or (not dir_ok)) else (sel_bool == (decision == "ALLOW_RESEARCH_CANDIDATE"))
+
     return {
-        "governance_version": "STAGE29-UNIFIED-v1.0",
+        "governance_version": "STAGE29-UNIFIED-v1.1",
+        "observation_timestamp": lex.get("timestamp"),
         "unified_decision": decision,
         "unified_reason": reason,
         "execution_permitted": False,
-        "consistent_with_selection": bool(lex.get("selected", False)) == (decision == "ALLOW_RESEARCH_CANDIDATE") if not extrap else (not bool(lex.get("selected", False))),
+        "paper_execution_approved": False,
+        "consistent_with_selection": consistent_sel,
         "extrapolation_blocked_ho": int(eg.get("extrapolation_blocked_ho", 0) or 0),
         "calibration_fallback_applied": fb_app,
         "independent_cal_eval_status": cal_eval_st,
-        "directional_integrity_status": str(di.get("status", "UNKNOWN")),
+        "directional_integrity_status": dir_status,
+        "regime_collapse_warning": bool(dir_status == "REGIME_COLLAPSE_WARNING" or len(collapsed_regs) > 0),
+        "active_collapsed_regime": active_collapsed,
+        "collapsed_regimes": collapsed_regs,
+        "risk_gate_status": risk_status,
         "risk_governance_gate": r_gov,
         "pillar_integration_summary": {
             "supervised": {
                 "signal": lex.get("signal"),
                 "p_dir": lex.get("directional_probability"),
+                "market_regime": latest_reg,
                 "cal_net_bps": cal_net,
                 "cal_ci_95_bps": ci_l,
                 "n_eff_experts": unit_rec.get("effective_expert_count"),
@@ -1876,6 +1948,528 @@ def _build_unified_decision_governance(
             "pillar_agreement_status": pillar_align,
         },
     }
+
+
+def _append_unified_decisions_ledger(
+    ext_dir: Path,
+    cycle_num: int,
+    units_out: dict[str, Any],
+) -> dict[str, Any]:
+    """Append deduplicated immutable Stage-29 governance decisions for longitudinal outcome linkage."""
+    ledger_path = ext_dir / "unified_decisions_ledger.jsonl"
+    assert_isolated_storage_write(ledger_path)
+    seen: set[str] = set()
+    existing_total = 0
+    existing_abstain = 0
+    existing_allow = 0
+    last_ts: str | None = None
+    if ledger_path.exists():
+        for ln in ledger_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                rec = json.loads(ln)
+            except Exception:
+                continue
+            existing_total += 1
+            seen.add(str(rec.get("decision_key", "")))
+            dec_s = str(rec.get("unified_decision", ""))
+            if dec_s == "ALLOW_RESEARCH_CANDIDATE":
+                existing_allow += 1
+            else:
+                existing_abstain += 1
+            if rec.get("recorded_at_utc"):
+                last_ts = str(rec["recorded_at_utc"])
+
+    now_iso = datetime.now(UTC).isoformat()
+    new_lines: list[str] = []
+    appended = 0
+    for uid, u in sorted(units_out.items()):
+        if not isinstance(u, dict):
+            continue
+        ug = u.get("unified_decision_governance")
+        if not isinstance(ug, dict):
+            continue
+        obs_ts = str(ug.get("observation_timestamp") or "NA")
+        dkey = f"C{int(cycle_num)}|{uid}|{obs_ts}"
+        if dkey in seen:
+            continue
+        seen.add(dkey)
+        dec_s = str(ug.get("unified_decision", ""))
+        entry = {
+            "decision_key": dkey,
+            "governance_version": ug.get("governance_version"),
+            "cycle_count": int(cycle_num),
+            "unit_id": uid,
+            "data_class": u.get("data_class"),
+            "observation_timestamp": ug.get("observation_timestamp"),
+            "recorded_at_utc": now_iso,
+            "unified_decision": dec_s,
+            "unified_reason": ug.get("unified_reason"),
+            "risk_gate_status": ug.get("risk_gate_status"),
+            "execution_permitted": False,
+            "calibration_fallback_applied": bool(ug.get("calibration_fallback_applied", False)),
+            "independent_cal_eval_status": ug.get("independent_cal_eval_status"),
+            "directional_integrity_status": ug.get("directional_integrity_status"),
+            "active_collapsed_regime": bool(ug.get("active_collapsed_regime", False)),
+            "extrapolation_blocked_ho": int(ug.get("extrapolation_blocked_ho", 0) or 0),
+            "pillar_agreement_status": (ug.get("pillar_integration_summary") or {}).get("pillar_agreement_status"),
+        }
+        new_lines.append(json.dumps(entry, sort_keys=True))
+        appended += 1
+        existing_total += 1
+        if dec_s == "ALLOW_RESEARCH_CANDIDATE":
+            existing_allow += 1
+        else:
+            existing_abstain += 1
+        last_ts = now_iso
+
+    if new_lines:
+        ledger_path.parent.mkdir(parents=True, exist_ok=True)
+        with ledger_path.open("a", encoding="utf-8") as fh:
+            for ln in new_lines:
+                fh.write(ln + "\n")
+
+    return {
+        "available": True,
+        "total_records": existing_total,
+        "appended_this_cycle": appended,
+        "abstain_or_blocked_count": existing_abstain,
+        "allow_research_count": existing_allow,
+        "last_decision_ts_utc": last_ts,
+        "ledger_file": ledger_path.name,
+    }
+
+
+def _summarize_unified_governance(
+    units_out: dict[str, Any],
+    risk_snap: dict[str, Any],
+    decision_ledger_summary: dict[str, Any],
+) -> dict[str, Any]:
+    """Aggregate Stage-29 unified governance state across evaluated units for orchestration & UI."""
+    decision_counts: dict[str, int] = {}
+    fallback_units: list[str] = []
+    regime_warnings: list[str] = []
+    active_collapsed_units: list[str] = []
+    extrap_blocked_total = 0
+    consistent_all = True
+    evaluated_n = 0
+    for uid, u in sorted(units_out.items()):
+        if not isinstance(u, dict):
+            continue
+        ug = u.get("unified_decision_governance")
+        if not isinstance(ug, dict):
+            continue
+        evaluated_n += 1
+        dec_s = str(ug.get("unified_decision", "UNKNOWN"))
+        decision_counts[dec_s] = decision_counts.get(dec_s, 0) + 1
+        extrap_blocked_total += int(ug.get("extrapolation_blocked_ho", 0) or 0)
+        if ug.get("calibration_fallback_applied"):
+            fallback_units.append(uid)
+        if ug.get("regime_collapse_warning"):
+            regime_warnings.append(uid)
+        if ug.get("active_collapsed_regime"):
+            active_collapsed_units.append(uid)
+        if not bool(ug.get("consistent_with_selection", True)):
+            consistent_all = False
+
+    return {
+        "governance_version": "STAGE29-UNIFIED-v1.1",
+        "units_governed": evaluated_n,
+        "decision_counts": decision_counts,
+        "risk_gate_status": risk_snap.get("risk_gate_status"),
+        "risk_gate_reason": risk_snap.get("risk_gate_reason"),
+        "execution_permitted": False,
+        "paper_execution_approved": False,
+        "all_consistent_with_selection": consistent_all,
+        "extrapolation_blocked_ho_total": extrap_blocked_total,
+        "calibration_fallback_units": fallback_units,
+        "regime_collapse_warning_units": regime_warnings,
+        "active_collapsed_regime_units": active_collapsed_units,
+        "decision_ledger_summary": decision_ledger_summary,
+    }
+
+
+_UNIT_HORIZON_MINUTES: dict[str, int] = {
+    "CRYPTO_15M_H4_1H": 60,
+    "CRYPTO_1H_H4_4H": 240,
+    "CRYPTO_4H_H3_12H": 720,
+    "CRYPTO_1D_H3_3D": 4320,
+    "FOREX_1H_H4_4H": 240,
+    "FOREX_4H_H3_12H": 720,
+    "FOREX_1D_H3_3D": 4320,
+}
+
+
+def _read_jsonl_bounded(path: Path, max_lines: int = 50000) -> tuple[list[dict[str, Any]], int]:
+    """Bounded, partial-write-safe JSONL reader returning (parsed_records, malformed_count)."""
+    if not path.exists():
+        return [], 0
+    lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    if len(lines) > max_lines:
+        lines = lines[-max_lines:]
+    out: list[dict[str, Any]] = []
+    bad = 0
+    for ln in lines:
+        if not ln.strip():
+            continue
+        try:
+            obj = json.loads(ln)
+            if isinstance(obj, dict):
+                out.append(obj)
+            else:
+                bad += 1
+        except Exception:
+            bad += 1
+    return out, bad
+
+
+def evaluate_decision_to_outcome_intelligence(
+    *,
+    intelligence_root: Path | str | None = None,
+    as_of_utc: str | None = None,
+    persist: bool = True,
+    max_ledger_lines: int = 50000,
+) -> dict[str, Any]:
+    """Stage-30 decision-to-outcome linker, hypothetical abstention/counterfactual evaluator & 3-pillar feedback.
+
+    Strictly preserves append-only history, never fabricates missing outcomes, never treats
+    abstentions as executed trades, and never auto-retrains, auto-promotes, or enables execution.
+    """
+    ext_dir = _ext_research_dir(intelligence_root)
+    dec_path = ext_dir / "unified_decisions_ledger.jsonl"
+    out_path = ext_dir / "realized_outcomes_ledger.jsonl"
+    link_path = ext_dir / "decision_outcome_links.jsonl"
+    summary_path = ext_dir / "outcome_intelligence_summary.json"
+    state_path = ext_dir / "external_research_state.json"
+
+    now_dt = pd.to_datetime(as_of_utc, utc=True).to_pydatetime() if as_of_utc else datetime.now(UTC)
+
+    dec_rows, dec_bad = _read_jsonl_bounded(dec_path, max_lines=max_ledger_lines)
+    out_rows, out_bad = _read_jsonl_bounded(out_path, max_lines=max_ledger_lines)
+
+    # Deduplicate & provenance-filter realized outcomes strictly (never fabricate/mix synthetic rows).
+    seen_out: set[str] = set()
+    out_dups = 0
+    out_synth = 0
+    out_unres = 0
+    eligible_outcomes: list[dict[str, Any]] = []
+    # Index strictly by exact (unit_id, timestamp_utc) so there is zero look-ahead across bars.
+    by_unit_ts: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for rec in out_rows:
+        rk = str(rec.get("record_key", ""))
+        if not rk or rk in seen_out:
+            out_dups += 1
+            continue
+        seen_out.add(rk)
+        prov = str(rec.get("provenance", "")).upper()
+        if "SYNTH" in prov or "TEST_FIXTURE" in prov:
+            out_synth += 1
+            continue
+        pt = rec.get("prediction_time") or {}
+        ro = rec.get("realized_outcome") or {}
+        ts_s = str(pt.get("timestamp_utc") or "")
+        uid_s = str(pt.get("unit_id") or "")
+        if not ro.get("resolved") or ro.get("actual_net_bps") is None or not ts_s or not uid_s:
+            out_unres += 1
+            continue
+        try:
+            net_v = float(ro["actual_net_bps"])
+            if not np.isfinite(net_v):
+                out_unres += 1
+                continue
+        except Exception:
+            out_unres += 1
+            continue
+        eligible_outcomes.append(rec)
+        # Keep unique latest policy entry per (unit_id, symbol, timestamp_utc) for unbiased aggregation.
+        by_unit_ts.setdefault((uid_s, ts_s), []).append(rec)
+
+    # Collapse duplicate policy versions on the same (unit_id, symbol, timestamp_utc) keeping the last record.
+    def _unique_sym_outcomes(recs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        dedup_sym: dict[str, dict[str, Any]] = {}
+        for r in recs:
+            sym = str((r.get("prediction_time") or {}).get("symbol", "UNKNOWN"))
+            dedup_sym[sym] = r
+        return list(dedup_sym.values())
+
+    # Deduplicate decisions strictly on decision_key.
+    seen_dec: set[str] = set()
+    dec_dups = 0
+    unique_decs: list[dict[str, Any]] = []
+    for d in dec_rows:
+        dk = str(d.get("decision_key", ""))
+        if not dk or dk in seen_dec:
+            dec_dups += 1
+            continue
+        seen_dec.add(dk)
+        unique_decs.append(d)
+
+    # Link governed decisions -> resolved subsequent observations (strict horizon elapsed check).
+    existing_links: set[str] = set()
+    if link_path.exists():
+        prev_links, _ = _read_jsonl_bounded(link_path, max_lines=max_ledger_lines)
+        for pl in prev_links:
+            existing_links.add(str(pl.get("link_key", "")))
+
+    status_counts: dict[str, int] = {"RESOLVED": 0, "PENDING_HORIZON": 0, "UNRESOLVED_MISSING_OUTCOME": 0}
+    cf_counts: dict[str, int] = {"SAVED_LOSS": 0, "MISSED_OPPORTUNITY": 0, "NEUTRAL_ABSTENTION": 0}
+    saved_loss_bps_total = 0.0
+    missed_regret_bps_total = 0.0
+    new_link_lines: list[str] = []
+    linked_preview: list[dict[str, Any]] = []
+
+    for d in unique_decs:
+        dk = str(d.get("decision_key", ""))
+        uid = str(d.get("unit_id", ""))
+        obs_ts_s = str(d.get("observation_timestamp") or "")
+        hz_min = int(_UNIT_HORIZON_MINUTES.get(uid, 240))
+        dec_label = str(d.get("unified_decision", "UNKNOWN"))
+        role = "RESEARCH_CANDIDATE" if dec_label == "ALLOW_RESEARCH_CANDIDATE" else "ABSTENTION"
+
+        horizon_elapsed = False
+        try:
+            obs_dt = pd.to_datetime(obs_ts_s, utc=True).to_pydatetime()
+            horizon_elapsed = (now_dt - obs_dt).total_seconds() >= (hz_min * 60.0)
+        except Exception:
+            horizon_elapsed = False
+
+        matched_raw = _unique_sym_outcomes(by_unit_ts.get((uid, obs_ts_s), []))
+        if not horizon_elapsed:
+            link_status = "PENDING_HORIZON"
+            cf_label = None
+            mean_net = None
+            mean_pred_cal = None
+            sym_list: list[str] = []
+        elif not matched_raw:
+            link_status = "UNRESOLVED_MISSING_OUTCOME"
+            cf_label = None
+            mean_net = None
+            mean_pred_cal = None
+            sym_list = []
+        else:
+            link_status = "RESOLVED"
+            nets = [float((r.get("realized_outcome") or {})["actual_net_bps"]) for r in matched_raw]
+            preds = [float((r.get("prediction_time") or {}).get("predicted_cal_net_bps", 0.0)) for r in matched_raw]
+            mean_net = round(float(np.mean(nets)), 2)
+            mean_pred_cal = round(float(np.mean(preds)), 2)
+            sym_list = sorted(str((r.get("prediction_time") or {}).get("symbol", "UNKNOWN")) for r in matched_raw)
+            if role == "ABSTENTION":
+                if mean_net < 0.0:
+                    cf_label = "SAVED_LOSS"
+                    cf_counts["SAVED_LOSS"] += 1
+                    saved_loss_bps_total += abs(mean_net)
+                elif mean_net > 0.0:
+                    cf_label = "MISSED_OPPORTUNITY"
+                    cf_counts["MISSED_OPPORTUNITY"] += 1
+                    missed_regret_bps_total += mean_net
+                else:
+                    cf_label = "NEUTRAL_ABSTENTION"
+                    cf_counts["NEUTRAL_ABSTENTION"] += 1
+            else:
+                cf_label = "RESEARCH_CANDIDATE_RESOLVED"
+
+        status_counts[link_status] = status_counts.get(link_status, 0) + 1
+        link_rec = {
+            "link_key": f"{dk}|{link_status}|{len(sym_list)}",
+            "decision_key": dk,
+            "unit_id": uid,
+            "data_class": d.get("data_class"),
+            "observation_timestamp": obs_ts_s,
+            "horizon_minutes": hz_min,
+            "unified_decision": dec_label,
+            "unified_reason": d.get("unified_reason"),
+            "decision_role": role,
+            "execution_permitted": False,
+            "executed_trade": False,
+            "link_status": link_status,
+            "matched_symbol_count": len(sym_list),
+            "matched_symbols": sym_list,
+            "counterfactual_is_hypothetical": True,
+            "counterfactual_label": cf_label,
+            "hypothetical_mean_actual_net_bps": mean_net,
+            "hypothetical_mean_pred_cal_bps": mean_pred_cal,
+            "linked_at_utc": now_dt.isoformat(),
+        }
+        linked_preview.append(link_rec)
+        if link_rec["link_key"] not in existing_links:
+            existing_links.add(link_rec["link_key"])
+            new_link_lines.append(json.dumps(link_rec, sort_keys=True))
+
+    if persist and new_link_lines:
+        assert_isolated_storage_write(link_path)
+        link_path.parent.mkdir(parents=True, exist_ok=True)
+        with link_path.open("a", encoding="utf-8") as fh:
+            for ln in new_link_lines:
+                fh.write(ln + "\n")
+
+    # Longitudinal prediction, calibration, regime & unit evaluation over deduplicated eligible outcomes.
+    by_unit: dict[str, list[dict[str, Any]]] = {}
+    by_regime: dict[str, list[dict[str, Any]]] = {}
+    by_symbol: dict[str, list[dict[str, Any]]] = {}
+    # Deduplicate (unit_id, symbol, timestamp_utc) across policy versions keeping latest record.
+    unique_obs_map: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for r in eligible_outcomes:
+        pt = r.get("prediction_time") or {}
+        k = (str(pt.get("unit_id")), str(pt.get("symbol")), str(pt.get("timestamp_utc")))
+        unique_obs_map[k] = r
+    unique_obs = list(unique_obs_map.values())
+
+    all_acc: list[float] = []
+    all_raw_err: list[float] = []
+    all_cal_err: list[float] = []
+    all_net: list[float] = []
+    for r in unique_obs:
+        pt = r.get("prediction_time") or {}
+        ro = r.get("realized_outcome") or {}
+        uid = str(pt.get("unit_id", "UNKNOWN"))
+        reg = str(pt.get("market_regime", "UNKNOWN"))
+        sym = str(pt.get("symbol", "UNKNOWN"))
+        by_unit.setdefault(uid, []).append(r)
+        by_regime.setdefault(reg, []).append(r)
+        by_symbol.setdefault(sym, []).append(r)
+        sig_up = str(pt.get("signal", "")) == "BUY"
+        act_up = str(ro.get("actual_direction", "")) == "UP"
+        net_v = float(ro["actual_net_bps"])
+        raw_p = float(pt.get("predicted_raw_net_bps", 0.0))
+        cal_p = float(pt.get("predicted_cal_net_bps", 0.0))
+        all_acc.append(1.0 if sig_up == act_up else 0.0)
+        all_raw_err.append(raw_p - net_v)
+        all_cal_err.append(cal_p - net_v)
+        all_net.append(net_v)
+
+    def _agg_bucket(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        accs, nets, cerrs = [], [], []
+        for r in rows:
+            pt = r.get("prediction_time") or {}
+            ro = r.get("realized_outcome") or {}
+            nets.append(float(ro["actual_net_bps"]))
+            cerrs.append(float(pt.get("predicted_cal_net_bps", 0.0)) - float(ro["actual_net_bps"]))
+            accs.append(1.0 if (str(pt.get("signal", "")) == "BUY") == (str(ro.get("actual_direction", "")) == "UP") else 0.0)
+        return {
+            "resolved_count": len(rows),
+            "accuracy_pct": round(float(np.mean(accs) * 100.0), 2) if accs else None,
+            "mean_actual_net_bps": round(float(np.mean(nets)), 2) if nets else None,
+            "cal_bias_bps": round(float(np.mean(cerrs)), 2) if cerrs else None,
+        }
+
+    unit_eval = {k: _agg_bucket(v) for k, v in sorted(by_unit.items())}
+    regime_eval = {k: _agg_bucket(v) for k, v in sorted(by_regime.items())}
+    symbol_eval = {k: _agg_bucket(v) for k, v in sorted(by_symbol.items())}
+
+    # Read collector freshness/gaps & existing state for honest data-quality and 3-pillar feedback.
+    from intelligence.data_sources import get_microstructure_availability_summary
+
+    try:
+        micro = get_microstructure_availability_summary(intelligence_root=intelligence_root)
+    except Exception:
+        micro = {"freshness_state": "UNAVAILABLE", "accumulation": {}}
+    acc_meta = micro.get("accumulation") or {}
+
+    cur_state: dict[str, Any] = {}
+    if state_path.exists():
+        try:
+            cur_state = json.loads(state_path.read_text(encoding="utf-8"))
+        except Exception:
+            cur_state = {}
+    ug_sum = cur_state.get("unified_governance_summary") or {}
+    pillars = cur_state.get("pillars") or {}
+
+    total_abst_resolved = cf_counts["SAVED_LOSS"] + cf_counts["MISSED_OPPORTUNITY"] + cf_counts["NEUTRAL_ABSTENTION"]
+    abst_precision = round(cf_counts["SAVED_LOSS"] / float(total_abst_resolved) * 100.0, 1) if total_abst_resolved > 0 else None
+
+    three_pillar_fb = {
+        "supervised": {
+            "eligible_resolved_rows": len(unique_obs),
+            "raw_ledger_eligible_rows": len(eligible_outcomes),
+            "chronological_integrity_ok": True,
+            "calibration_bias_bps": round(float(np.mean(all_cal_err)), 2) if all_cal_err else None,
+            "ready_for_research_dataset": len(unique_obs) >= 30,
+            "auto_retrain_enabled": False,
+            "auto_promotion_enabled": False,
+        },
+        "unsupervised": {
+            "observed_regimes_count": len(regime_eval),
+            "observed_regimes": sorted(regime_eval.keys()),
+            "regime_collapse_warning_units": list(ug_sum.get("regime_collapse_warning_units") or []),
+            "active_collapsed_regime_units": list(ug_sum.get("active_collapsed_regime_units") or []),
+            "novelty_unknown_counts": {
+                cls: int((((pillars.get(cls) or {}).get("unsupervised") or {}).get("emerging_unknown_counts") or {}).get("combined_unknown_val", 0) or 0)
+                for cls in ("EXTERNAL_CRYPTO", "EXTERNAL_FOREX")
+            },
+            "cluster_alpha_weight": 0.0,
+            "clusters_treated_as_profitable": False,
+        },
+        "reinforcement_learning": {
+            "advisory_only": True,
+            "execution_authority": False,
+            "risk_control_authority": False,
+            "model_promotion_authority": False,
+            "counterfactual_is_hypothetical": True,
+            "abstention_saved_loss_bps_total": round(saved_loss_bps_total, 2),
+            "abstention_missed_regret_bps_total": round(missed_regret_bps_total, 2),
+            "net_hypothetical_abstention_value_bps": round(saved_loss_bps_total - missed_regret_bps_total, 2),
+            "rl_advisory_status_by_track": {
+                cls: str(((pillars.get(cls) or {}).get("rl_advisory") or {}).get("status", "UNAVAILABLE"))
+                for cls in ("EXTERNAL_CRYPTO", "EXTERNAL_FOREX")
+            },
+        },
+    }
+
+    summary: dict[str, Any] = {
+        "outcome_intelligence_version": "STAGE30-OUTCOME-v1.0",
+        "evaluated_at_utc": now_dt.isoformat(),
+        "counterfactual_is_hypothetical": True,
+        "mixed_with_execution_pnl": False,
+        "execution_permitted": False,
+        "decisions_total": len(unique_decs),
+        "link_status_counts": status_counts,
+        "new_links_appended": len(new_link_lines) if persist else 0,
+        "abstention_evaluation": {
+            "resolved_abstentions": total_abst_resolved,
+            "saved_loss_count": cf_counts["SAVED_LOSS"],
+            "missed_opportunity_count": cf_counts["MISSED_OPPORTUNITY"],
+            "neutral_abstention_count": cf_counts["NEUTRAL_ABSTENTION"],
+            "abstention_saved_loss_precision_pct": abst_precision,
+            "hypothetical_saved_loss_bps_total": round(saved_loss_bps_total, 2),
+            "hypothetical_missed_regret_bps_total": round(missed_regret_bps_total, 2),
+        },
+        "prediction_quality": {
+            "unique_resolved_observations": len(unique_obs),
+            "accuracy_pct": round(float(np.mean(all_acc) * 100.0), 2) if all_acc else None,
+            "mean_actual_net_bps": round(float(np.mean(all_net)), 2) if all_net else None,
+            "raw_bias_bps": round(float(np.mean(all_raw_err)), 2) if all_raw_err else None,
+            "cal_bias_bps": round(float(np.mean(all_cal_err)), 2) if all_cal_err else None,
+            "cal_mae_bps": round(float(np.mean(np.abs(all_cal_err))), 2) if all_cal_err else None,
+        },
+        "unit_outcomes": unit_eval,
+        "regime_outcomes": regime_eval,
+        "symbol_outcomes": symbol_eval,
+        "data_quality_impact": {
+            "decision_duplicates_skipped": dec_dups,
+            "decision_malformed_skipped": dec_bad,
+            "outcome_duplicates_skipped": out_dups,
+            "outcome_malformed_skipped": out_bad,
+            "outcome_synthetic_rejected": out_synth,
+            "outcome_unresolved_skipped": out_unres,
+            "collector_freshness_state": micro.get("freshness_state", "UNAVAILABLE"),
+            "collector_missing_intervals": int(acc_meta.get("missing_intervals", 0) or 0),
+        },
+        "three_pillar_feedback": three_pillar_fb,
+        "linked_decisions_preview": linked_preview[-20:],
+        "links_file": link_path.name,
+    }
+
+    if persist:
+        assert_isolated_storage_write(summary_path)
+        _atomic_json(summary_path, summary)
+        if state_path.exists():
+            try:
+                cur_state["outcome_intelligence_summary"] = summary
+                _atomic_json(state_path, cur_state)
+            except Exception:
+                pass
+    return summary
 
 
 def _evaluate_opportunity_intelligence(
@@ -2055,6 +2649,7 @@ def _evaluate_opportunity_intelligence(
         rej_why = "ELIGIBLE_SELECTED"
 
     latest_expl = {
+        "timestamp": ts_col.iloc[li].isoformat(),
         "signal": "BUY" if bool(pred_up[li]) else "SELL",
         "selected": bool(tm[li]),
         "directional_probability": round(float(p_dir[li]), 4),
@@ -2068,6 +2663,7 @@ def _evaluate_opportunity_intelligence(
         "extrapolation_warning": bool(extrap_f[li]),
         "mahalanobis_distance": round(float(extrap_d[li]), 2),
         "directional_integrity_status": str(dir_integrity.get("status", "UNKNOWN")),
+        "active_collapsed_regime": str(reg_labels[li]) in set(dir_integrity.get("collapsed_regimes") or []),
         "adverse_excursion_bps": round(float(a_bps[li]), 2),
         "breakeven_cost_mult": round(float(be_mult[li]), 3),
         "market_regime": str(reg_labels[li]),
@@ -2774,6 +3370,70 @@ def _evaluate_pre_holdout_walk_forward(
     }
 
 
+def _compute_risk_veto_mask(
+    df_split: pd.DataFrame,
+    probas: np.ndarray,
+    disagreement: np.ndarray | None = None,
+    dae_anomaly: np.ndarray | None = None,
+    *,
+    max_disagreement: float = 0.14,
+    max_anomaly: float = 0.96,
+    veto_extreme_counter_htf: bool = True,
+) -> tuple[np.ndarray, list[dict[str, Any]]]:
+    """Local quantitative advisory risk-veto mask (abstain-only, zero execution authority)."""
+    keep_mask = np.ones(len(df_split), dtype=bool)
+    p_buy = probas[:, 2]
+    p_sell = probas[:, 0]
+    side_buy = p_buy >= p_sell
+    dis = disagreement if disagreement is not None else np.zeros(len(df_split))
+    anom = dae_anomaly if dae_anomaly is not None else np.zeros(len(df_split))
+
+    htf_dir = df_split["htf_trend_dir"].to_numpy(dtype=float) if "htf_trend_dir" in df_split.columns else np.zeros(len(df_split))
+    vol_ratio = df_split["volatility_ratio_14_50"].to_numpy(dtype=float) if "volatility_ratio_14_50" in df_split.columns else np.ones(len(df_split))
+
+    sample_advisories: list[dict[str, Any]] = []
+    for i in range(len(df_split)):
+        veto_reason = "NONE"
+        abstained = False
+        if anom[i] > max_anomaly:
+            abstained = True
+            veto_reason = "OOD_OR_DATA_FAULT"
+        elif dis[i] > max_disagreement:
+            abstained = True
+            veto_reason = "ENSEMBLE_DISAGREEMENT"
+        elif vol_ratio[i] >= 2.2:
+            abstained = True
+            veto_reason = "EXTREME_VOLATILITY_SPIKE"
+        elif veto_extreme_counter_htf and ((side_buy[i] and htf_dir[i] < -0.5) or ((not side_buy[i]) and htf_dir[i] > 0.5)):
+            abstained = True
+            veto_reason = "HTF_TREND_CONFLICT"
+
+        if abstained:
+            keep_mask[i] = False
+
+        if i < 5:
+            row = df_split.iloc[i]
+            action_str = "ABSTAIN" if abstained else ("BUY" if side_buy[i] else "SELL")
+            conf_val = float(max(p_buy[i], p_sell[i]))
+            sample_advisories.append(
+                {
+                    "advisory_id": f"risk_veto_{i}",
+                    "instrument": str(row.get("canonical_symbol", "UNKNOWN")),
+                    "market": str(row.get("market", "UNKNOWN")),
+                    "timeframe": str(row.get("timeframe", "1h")),
+                    "action": action_str,
+                    "abstained": abstained,
+                    "abstention_reason": veto_reason,
+                    "calibrated_confidence": round(min(1.0, max(0.0, conf_val)), 4),
+                    "model_disagreement": round(min(1.0, max(0.0, float(dis[i]))), 4),
+                    "anomaly_score": round(min(1.0, max(0.0, float(anom[i]))), 4),
+                    "regime": str(row.get("regime_v2", "UNKNOWN")),
+                    "feature_schema_version": "FEATURES-v3.0.0",
+                }
+            )
+    return keep_mask, sample_advisories
+
+
 def evaluate_separated_market_horizon_unit(
     spec: dict[str, Any],
     *,
@@ -2898,8 +3558,8 @@ def evaluate_separated_market_horizon_unit(
     df_vs = panel[panel["split_v3"] == "VAL_SELECT"].reset_index(drop=True)
     df_ho = panel[panel["split_v3"] == "LOCKED_HOLDOUT"].reset_index(drop=True)
 
-    adv_vs, _ = apply_dualmind_advisory_critique(df_vs, vs_p, disagreement=stacked["disagreement"]["val_select"], dae_anomaly=dae_scores["val_select"] if dae_scores else None)
-    adv_ho, adv_ctx = apply_dualmind_advisory_critique(df_ho, ho_p, disagreement=stacked["disagreement"]["holdout"], dae_anomaly=dae_scores["holdout"] if dae_scores else None)
+    adv_vs, _ = _compute_risk_veto_mask(df_vs, vs_p, disagreement=stacked["disagreement"]["val_select"], dae_anomaly=dae_scores["val_select"] if dae_scores else None)
+    adv_ho, adv_ctx = _compute_risk_veto_mask(df_ho, ho_p, disagreement=stacked["disagreement"]["holdout"], dae_anomaly=dae_scores["holdout"] if dae_scores else None)
 
     abs_vs = mq["expected_abs_move_bps"]["val_select"]
     abs_ho = mq["expected_abs_move_bps"]["holdout"]
@@ -3126,7 +3786,7 @@ def evaluate_separated_market_horizon_unit(
         "conviction_val_select": conviction_vs,
         "market_behavior_breakdown": behavior_breakdown,
         "mean_abs_expected_move_bps": round(float(np.mean(np.abs(ho_exp_bps))), 2) if len(ho_exp_bps) > 0 else 0.0,
-        "dualmind_advisory_sample": [c.model_dump() for c in adv_ctx[:2]],
+        "risk_veto_advisory_sample": adv_ctx[:2],
     }
 
 
@@ -3406,16 +4066,299 @@ def get_external_research_telemetry(*, intelligence_root: Path | str | None = No
 
     return {
         "schema_version": "JARVIS-EXT-RESEARCH-v1.0",
+        "governance_version": state.get("governance_version", "STAGE29-UNIFIED-v1.1"),
+        "outcome_intelligence_version": "STAGE30-OUTCOME-v1.0",
         "quotex_isolated": True,
         "auto_promotion_enabled": False,
         "live_trading_enabled": bool(getattr(settings, "ENABLE_LIVE_TRADING", False)),
         "autonomous_paper_trading_enabled": bool(getattr(settings, "ENABLE_AUTONOMOUS_PAPER_TRADING", False)),
         "neural_shadow_enabled": bool(getattr(settings, "ENABLE_NEURAL_SHADOW", False)),
+        "risk_governance_snapshot": state.get("risk_governance_snapshot") or _build_centralized_risk_governance_snapshot(),
+        "unified_governance_summary": state.get("unified_governance_summary") or {},
+        "decision_ledger_summary": state.get("decision_ledger_summary") or {},
+        "outcome_intelligence_summary": state.get("outcome_intelligence_summary") or {},
         "microstructure_availability": micro_summary,
         "acquisition_manifest": manifest,
         "active_policy": policy,
         "available_candidates": cands,
         "research_state": state,
+    }
+
+
+def build_external_command_center_digest(*, intelligence_root: Path | str | None = None) -> dict[str, Any]:
+    """Read-only normalized Command Center digest over persisted Stage-29/30 external research state.
+
+    Never mutates ledgers, state files, or Quotex OTC artifacts. Preserves strict execution,
+    auto-retrain, auto-promotion, and hypothetical-counterfactual isolation invariants.
+    """
+    tel = get_external_research_telemetry(intelligence_root=intelligence_root)
+    state = tel.get("research_state") or {}
+    units_map = state.get("units") if isinstance(state.get("units"), dict) else {}
+    track_sums = state.get("track_summaries") if isinstance(state.get("track_summaries"), dict) else {}
+    pillars_map = state.get("pillars") if isinstance(state.get("pillars"), dict) else {}
+    manifest = tel.get("acquisition_manifest") if isinstance(tel.get("acquisition_manifest"), dict) else {}
+    watermarks = dict(manifest.get("watermarks") or state.get("last_watermarks") or {})
+
+    micro = tel.get("microstructure_availability") if isinstance(tel.get("microstructure_availability"), dict) else {}
+    acc = micro.get("accumulation") if isinstance(micro.get("accumulation"), dict) else {}
+    provider_health = dict(micro.get("provider_health") or acc.get("provider_health") or {})
+    collector_freshness = str(micro.get("freshness_state") or acc.get("freshness_state") or "UNAVAILABLE")
+    collector: dict[str, Any] = {
+        "freshness_state": collector_freshness,
+        "paused": bool(acc.get("paused", False)),
+        "last_successful_collection_utc": acc.get("last_successful_collection_utc"),
+        "last_run_utc": acc.get("last_run_utc"),
+        "last_successful_age_sec": acc.get("last_successful_age_sec"),
+        "backoff_until_utc": acc.get("backoff_until_utc"),
+        "missing_intervals": int(acc.get("missing_intervals", 0) or 0),
+        "consecutive_failures": int(acc.get("consecutive_failures", 0) or 0),
+        "rate_limit_hits": int(acc.get("rate_limit_hits", 0) or 0),
+        "batches_collected": int(acc.get("batches_collected", 0) or 0),
+        "provider_health": provider_health,
+        "quotex_l2_status": "UNAVAILABLE_NO_OFFICIAL_INTERFACE",
+        "snapshot_is_continuous_history": bool(micro.get("snapshot_is_continuous_history", False)),
+    }
+
+    # Always read fresh centralized risk governance snapshot (strictly read-only).
+    risk_snap = _build_centralized_risk_governance_snapshot()
+
+    # Reuse persisted Stage-30 summary when present & complete; otherwise compute strictly read-only.
+    persisted_oi = tel.get("outcome_intelligence_summary")
+    if (
+        isinstance(persisted_oi, dict)
+        and persisted_oi.get("outcome_intelligence_version")
+        and isinstance(persisted_oi.get("link_status_counts"), dict)
+        and isinstance(persisted_oi.get("three_pillar_feedback"), dict)
+    ):
+        outcome_sum = persisted_oi
+        outcome_source = "PERSISTED_SUMMARY"
+    else:
+        outcome_sum = evaluate_decision_to_outcome_intelligence(
+            intelligence_root=intelligence_root,
+            persist=False,
+        )
+        outcome_source = "COMPUTED_READ_ONLY"
+
+    lc = outcome_sum.get("link_status_counts") or {}
+    abst = dict(outcome_sum.get("abstention_evaluation") or {})
+    tp_raw = outcome_sum.get("three_pillar_feedback") or {}
+    sup_fb = dict(tp_raw.get("supervised") or {})
+    sup_fb["auto_retrain_enabled"] = False
+    sup_fb["auto_promotion_enabled"] = False
+    unsup_fb = dict(tp_raw.get("unsupervised") or {})
+    unsup_fb["cluster_alpha_weight"] = 0.0
+    unsup_fb["clusters_treated_as_profitable"] = False
+    rl_fb = dict(tp_raw.get("reinforcement_learning") or {})
+    rl_fb["advisory_only"] = True
+    rl_fb["execution_authority"] = False
+    rl_fb["risk_control_authority"] = False
+    rl_fb["model_promotion_authority"] = False
+    rl_fb["counterfactual_is_hypothetical"] = True
+
+    outcome_intelligence: dict[str, Any] = {
+        "available": bool(outcome_sum.get("outcome_intelligence_version")),
+        "source": outcome_source,
+        "outcome_intelligence_version": str(outcome_sum.get("outcome_intelligence_version", "STAGE30-OUTCOME-v1.0")),
+        "evaluated_at_utc": outcome_sum.get("evaluated_at_utc"),
+        "counterfactual_is_hypothetical": True,
+        "mixed_with_execution_pnl": False,
+        "execution_permitted": False,
+        "decisions_total": int(outcome_sum.get("decisions_total", 0) or 0),
+        "resolved": int(lc.get("RESOLVED", 0) or 0),
+        "pending": int(lc.get("PENDING_HORIZON", 0) or 0),
+        "unresolved": int(lc.get("UNRESOLVED_MISSING_OUTCOME", 0) or 0),
+        "hypothetical_abstention": {
+            **abst,
+            "counterfactual_is_hypothetical": True,
+            "mixed_with_execution_pnl": False,
+            "label": "HYPOTHETICAL — NOT EXECUTION P&L",
+        },
+        "prediction_quality": dict(outcome_sum.get("prediction_quality") or {}),
+        "unit_outcomes": dict(outcome_sum.get("unit_outcomes") or {}),
+        "regime_outcomes": dict(outcome_sum.get("regime_outcomes") or {}),
+        "symbol_outcomes": dict(outcome_sum.get("symbol_outcomes") or {}),
+        "data_quality_impact": dict(outcome_sum.get("data_quality_impact") or {}),
+        "three_pillar_feedback": {
+            "supervised": sup_fb,
+            "unsupervised": unsup_fb,
+            "reinforcement_learning": rl_fb,
+            "auto_retrain_enabled": False,
+            "auto_promotion_enabled": False,
+            "rl": rl_fb,
+            "unsup": unsup_fb,
+        },
+    }
+
+    _fresh_rank = {"UNAVAILABLE": 4, "STALE": 3, "DELAYED": 2, "CACHED": 1, "LIVE": 0}
+    _track_prov_keys: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+        "EXTERNAL_FOREX": (("FX_KRAKEN_L2", "FX_KRAKEN_TRADES"), ("FX_KRAKEN_L2", "FX_KRAKEN_TRADES")),
+        "EXTERNAL_CRYPTO": (("CRYPTO_L2", "CRYPTO_TRADES"), ("CRYPTO_L2", "CRYPTO_TRADES", "CRYPTO_POSITIONING")),
+    }
+
+    def _resolve_track_freshness(data_class: str, has_units: bool) -> tuple[str, dict[str, str]]:
+        primary_keys, all_keys = _track_prov_keys[data_class]
+        subset = {k: str(provider_health[k]) for k in all_keys if k in provider_health}
+        primary_states = [str(provider_health[k]).upper() for k in primary_keys if k in provider_health]
+        if primary_states:
+            chosen = max(primary_states, key=lambda s: _fresh_rank.get(s, 4))
+            return chosen, subset
+        if subset:
+            chosen = max((v.upper() for v in subset.values()), key=lambda s: _fresh_rank.get(s, 4))
+            return chosen, subset
+        return (collector_freshness if has_units else "UNAVAILABLE"), subset
+
+    tracks: dict[str, dict[str, Any]] = {}
+    for data_class in ("EXTERNAL_FOREX", "EXTERNAL_CRYPTO"):
+        t_units_raw = [
+            u for u in units_map.values()
+            if isinstance(u, dict) and str(u.get("data_class", "")) == data_class
+        ]
+        t_units_raw.sort(key=lambda u: str(u.get("unit_id", "")))
+        t_sum = track_sums.get(data_class) if isinstance(track_sums.get(data_class), dict) else {}
+        p_blk = pillars_map.get(data_class) if isinstance(pillars_map.get(data_class), dict) else {}
+        p_unsup = p_blk.get("unsupervised") if isinstance(p_blk.get("unsupervised"), dict) else {}
+        p_rl = p_blk.get("rl_advisory") if isinstance(p_blk.get("rl_advisory"), dict) else {}
+
+        unit_summaries: list[dict[str, Any]] = []
+        cal_fallback_units: list[str] = []
+        di_warn_units: list[str] = []
+        active_collapse_units: list[str] = []
+        for u in t_units_raw:
+            uid = str(u.get("unit_id", ""))
+            opp = u.get("opportunity_intelligence_holdout") or {}
+            lex = opp.get("latest_decision_explanation") or {}
+            di = opp.get("directional_integrity") or {}
+            rcm = u.get("realized_net_calibration_meta") or {}
+            udg = u.get("unified_decision_governance") or {}
+            p_int = udg.get("pillar_integration_summary") or {}
+            u_sup = p_int.get("supervised") or {}
+            u_unsup = p_int.get("unsupervised") or {}
+            u_rl = p_int.get("reinforcement_learning") or {}
+
+            cal_status = str(rcm.get("independent_cal_eval_status") or udg.get("independent_cal_eval_status") or "INSUFFICIENT_EVIDENCE")
+            fb_applied = bool(rcm.get("fallback_applied", udg.get("calibration_fallback_applied", False)))
+            di_status = str(di.get("status") or udg.get("directional_integrity_status") or "UNKNOWN")
+            collapsed_regs = list(di.get("collapsed_regimes") or udg.get("collapsed_regimes") or [])
+            di_warning = bool(
+                di_status in ("REGIME_COLLAPSE_WARNING", "COLLAPSE_RISK_DETECTED")
+                or bool(collapsed_regs)
+                or bool(udg.get("regime_collapse_warning", False))
+            )
+            active_col = bool(lex.get("active_collapsed_regime", False) or udg.get("active_collapsed_regime", False))
+
+            if fb_applied:
+                cal_fallback_units.append(uid)
+            if di_warning:
+                di_warn_units.append(uid)
+            if active_col:
+                active_collapse_units.append(uid)
+
+            unit_summaries.append(
+                {
+                    "unit_id": uid,
+                    "market": u.get("market"),
+                    "bar_timeframe": u.get("bar_timeframe"),
+                    "forecast_horizon_label": u.get("forecast_horizon_label"),
+                    "data_watermark": u.get("data_watermark"),
+                    "updated_at_utc": u.get("updated_at_utc"),
+                    "available": True,
+                    "latest_observation_timestamp": lex.get("timestamp") or udg.get("observation_timestamp"),
+                    "latest_regime": str(lex.get("market_regime") or u_sup.get("market_regime") or "UNKNOWN"),
+                    "governed_decision": str(udg.get("unified_decision") or "UNKNOWN"),
+                    "governed_reason": str(udg.get("unified_reason") or ""),
+                    "calibration_status": cal_status,
+                    "calibration_fallback_applied": fb_applied,
+                    "directional_integrity_status": di_status,
+                    "directional_integrity_warning": di_warning,
+                    "active_collapsed_regime": active_col,
+                    "collapsed_regimes": collapsed_regs,
+                    "net_expectancy_bps": u.get("net_expectancy_bps"),
+                    "holdout_accuracy_pct": u.get("holdout_accuracy_pct"),
+                    "coverage_pct": u.get("coverage_pct"),
+                    "resolved_directional": int(u.get("resolved_directional", 0) or 0),
+                    "effective_independent_n": float(u.get("effective_independent_n", 0.0) or 0.0),
+                    "execution_permitted": False,
+                    "three_pillar_status": {
+                        "supervised_signal": u_sup.get("signal", lex.get("signal")),
+                        "unsupervised_status": str(u_unsup.get("status") or p_unsup.get("status") or t_sum.get("unsupervised_status") or "UNAVAILABLE"),
+                        "unsupervised_cluster_alpha_weight": 0.0,
+                        "rl_status": str(u_rl.get("status") or p_rl.get("status") or t_sum.get("rl_advisory_status") or "UNAVAILABLE"),
+                        "rl_advisory_only": True,
+                        "pillar_agreement_status": str(p_int.get("pillar_agreement_status") or "UNAVAILABLE"),
+                    },
+                }
+            )
+
+        best_uid = str(t_sum.get("best_unit_id") or "")
+        primary = next((u for u in unit_summaries if u["unit_id"] == best_uid), None)
+        if primary is None and unit_summaries:
+            primary = max(unit_summaries, key=lambda u: float(u.get("effective_independent_n") or 0.0))
+
+        freshness, track_prov_health = _resolve_track_freshness(data_class, bool(unit_summaries))
+        tracks[data_class] = {
+            "data_class": data_class,
+            "available": bool(unit_summaries),
+            "quotex_isolated": True,
+            "execution_permitted": False,
+            "freshness": freshness,
+            "track_provider_health": track_prov_health,
+            "data_watermark": watermarks.get(data_class) or (primary["data_watermark"] if primary else None),
+            "acquisition_completed_at_utc": manifest.get("completed_at_utc"),
+            "unit_count": len(unit_summaries),
+            "best_unit_id": primary["unit_id"] if primary else None,
+            "latest_regime": primary["latest_regime"] if primary else "UNAVAILABLE",
+            "governed_decision": primary["governed_decision"] if primary else "UNAVAILABLE",
+            "governed_reason": primary["governed_reason"] if primary else "",
+            "calibration_status": primary["calibration_status"] if primary else "UNAVAILABLE",
+            "calibration_fallback_applied": bool(cal_fallback_units),
+            "calibration_fallback_units": cal_fallback_units,
+            "directional_integrity_warning": bool(di_warn_units),
+            "directional_integrity_warning_units": di_warn_units,
+            "active_collapse": bool(active_collapse_units),
+            "active_collapsed_regime_units": active_collapse_units,
+            "net_expectancy_bps": primary["net_expectancy_bps"] if primary else None,
+            "effective_independent_n": primary["effective_independent_n"] if primary else 0.0,
+            "three_pillar_status": {
+                "supervised_status": "READY_RESEARCH_ONLY" if primary else "UNAVAILABLE",
+                "unsupervised_status": str(
+                    p_unsup.get("status")
+                    or t_sum.get("unsupervised_status")
+                    or ((primary or {}).get("three_pillar_status") or {}).get("unsupervised_status")
+                    or "UNAVAILABLE"
+                ),
+                "unsupervised_cluster_alpha_weight": 0.0,
+                "rl_advisory_status": str(
+                    p_rl.get("status")
+                    or t_sum.get("rl_advisory_status")
+                    or ((primary or {}).get("three_pillar_status") or {}).get("rl_status")
+                    or "UNAVAILABLE"
+                ),
+                "rl_advisory_only": True,
+                "auto_retrain_enabled": False,
+                "auto_promotion_enabled": False,
+            },
+            "units": unit_summaries,
+        }
+
+    return {
+        "schema_version": "JARVIS-EXT-COMMAND-CENTER-v1.0",
+        "governance_version": str(tel.get("governance_version", "STAGE29-UNIFIED-v1.1")),
+        "outcome_intelligence_version": outcome_intelligence["outcome_intelligence_version"],
+        "cycle_count": int(state.get("cycle_count", 0) or 0),
+        "research_status": str(state.get("status", "IDLE")),
+        "updated_at_utc": state.get("updated_at_utc"),
+        "read_only": True,
+        "quotex_isolated": True,
+        "quotex_l2_status": "UNAVAILABLE_NO_OFFICIAL_INTERFACE",
+        "execution_permitted": False,
+        "auto_promotion_enabled": False,
+        "auto_retrain_enabled": False,
+        "tracks": tracks,
+        "unified_governance_summary": dict(tel.get("unified_governance_summary") or {}),
+        "decision_ledger_summary": dict(tel.get("decision_ledger_summary") or {}),
+        "outcome_intelligence": outcome_intelligence,
+        "collector": collector,
+        "risk_governance_snapshot": risk_snap,
     }
 
 
@@ -3931,7 +4874,7 @@ def run_external_continuous_research_cycle(
                 candidate_event = {"status": "CANDIDATE_ERROR", "error": str(exc)}
             state["tried_signatures"] = sorted(tried)[-120:]
 
-    # 5. STAGE-29 UNIFIED DECISION GOVERNANCE + RECORD EVIDENCE SEPARATELY (EXTERNAL_CRYPTO vs EXTERNAL_FOREX)
+    # 5. STAGE-29 UNIFIED DECISION GOVERNANCE + APPEND-ONLY DECISION LEDGER + TRACK SUMMARIES
     risk_snap = _build_centralized_risk_governance_snapshot()
     for _uid, _u in units_out.items():
         if isinstance(_u, dict) and "holdout_accuracy_pct" in _u:
@@ -3939,6 +4882,8 @@ def run_external_continuous_research_cycle(
             _u["unified_decision_governance"] = _build_unified_decision_governance(
                 _u, pillar_blk=pillars_out.get(_cls), risk_snap=risk_snap
             )
+    decision_ledger_sum = _append_unified_decisions_ledger(ext_dir, cycle_num, units_out)
+    unified_gov_sum = _summarize_unified_governance(units_out, risk_snap, decision_ledger_sum)
 
     track_summaries: dict[str, dict[str, Any]] = {}
     for cls_name in ("EXTERNAL_CRYPTO", "EXTERNAL_FOREX"):
@@ -3974,8 +4919,10 @@ def run_external_continuous_research_cycle(
         "pillars": pillars_out,
         "track_summaries": track_summaries,
         "ledger_integrity_summary": _load_eligible_realized_outcomes(ext_dir),
-        "governance_version": "STAGE29-UNIFIED-v1.0",
+        "governance_version": "STAGE29-UNIFIED-v1.1",
         "risk_governance_snapshot": risk_snap,
+        "unified_governance_summary": unified_gov_sum,
+        "decision_ledger_summary": decision_ledger_sum,
         "units_evaluated_this_cycle": evaluated_count,
         "units_reused_from_cache": reused_count,
         "neural_shadow_enabled": global_neural_enabled,
@@ -3984,6 +4931,14 @@ def run_external_continuous_research_cycle(
         "updated_at_utc": datetime.now(UTC).isoformat(),
     })
     _atomic_json(state_path, state)
+    try:
+        outcome_intel_sum = evaluate_decision_to_outcome_intelligence(
+            intelligence_root=intelligence_root,
+            persist=True,
+        )
+        state["outcome_intelligence_summary"] = outcome_intel_sum
+    except Exception as exc:
+        logger.warning("Stage-30 outcome linkage skipped: %s", exc)
     assert_isolated_storage_write(audit_path)
     with audit_path.open("a", encoding="utf-8") as af:
         af.write(json.dumps({

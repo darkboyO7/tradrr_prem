@@ -23,7 +23,6 @@ from neural_intelligence.contracts import (
     FeatureValidationReport,
     FeatureValidationStatus,
 )
-from neural_intelligence.dualmind_adapter import NeuralAdvisoryContext, build_dualmind_neural_advisory
 from neural_intelligence.inference_numpy import PureNumPyNeuralModel, apply_linear_calibrator
 from neural_intelligence.prediction_contract import (
     AbstentionReason,
@@ -72,6 +71,4 @@ __all__ = [
     "NeuralModelRegistry",
     "NeuralShadowRunner",
     "observe_neural_shadow_hook",
-    "NeuralAdvisoryContext",
-    "build_dualmind_neural_advisory",
 ]

@@ -15,6 +15,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import Enum
+import json
+import logging
 import os
 from pathlib import Path
 import sys
@@ -22,7 +24,7 @@ import time
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from core.config import settings
+from core.config import APP_VERSION, settings
 from core.storage_paths import (
     PROD_DATA_DIR,
     PROD_REPORTS_DIR,
@@ -32,6 +34,8 @@ from core.storage_paths import (
     resolve_desktop_log_path,
     resolve_storage_path,
 )
+
+logger = logging.getLogger("desktop.main_window")
 
 DESKTOP_LOCK_PATH = Path("data/.desktop_app.lock")
 DESKTOP_LOG_PATH = Path("logs/desktop_app.log")
@@ -571,49 +575,216 @@ class ScannerWorker(QThread):
             self.scanner_ready.emit({"all_rows": [], "error_details": str(exc), "status": "ERROR"})
 
 
-class DualMindCritiqueWorker(QThread):
-    """Background worker thread running DualMind qualitative critique requests asynchronously."""
+class CommandCenterTaskWorker(QThread):
+    """Background worker executing non-blocking Command Center collector actions."""
 
-    critique_ready = Signal(object)
+    task_finished = Signal(str, object)
 
-    def __init__(
-        self,
-        controller: DesktopServiceController,
-        symbol: str,
-        timeframe: str = "5m",
-        horizon: str = "1h",
-        parent: QWidget | None = None,
-    ) -> None:
+    def __init__(self, label: str, fn: Any, *args: Any, parent: QWidget | None = None, **kwargs: Any) -> None:
         super().__init__(parent)
-        self.controller = controller
-        self.symbol = symbol
-        self.timeframe = timeframe
-        self.horizon = horizon
+        self.label = label
+        self._fn = fn
+        self._args = args
+        self._kwargs = kwargs
         self._cancelled = False
 
     def cancel(self) -> None:
-        """Flag cancellation so completed critique is discarded without signal emission."""
         self._cancelled = True
 
     def run(self) -> None:
         if self._cancelled:
             return
         try:
-            res = self.controller.get_dualmind_critique(
-                self.symbol, timeframe=self.timeframe, horizon=self.horizon
-            )
-            if self._cancelled:
-                return
-            self.critique_ready.emit(res)
+            res = self._fn(*self._args, **self._kwargs)
+            if not self._cancelled:
+                self.task_finished.emit(self.label, {"ok": True, "result": res})
         except Exception as exc:
-            if self._cancelled:
-                return
-            self.critique_ready.emit({
-                "canonical_symbol": self.symbol,
-                "status": "ERROR",
-                "error_details": str(exc),
-                "provenance": "CRITIQUE_UNAVAILABLE",
-            })
+            if not self._cancelled:
+                self.task_finished.emit(self.label, {"ok": False, "error": str(exc)})
+
+
+class PaperRiskRecoveryDialog(QDialog):
+    """Explicit operator confirmation dialog for paper-risk halt recovery (never enables live trading)."""
+
+    REQUIRED_PHRASE = "ACKNOWLEDGE_PAPER_RISK_RECOVERY"
+
+    def __init__(self, risk_diag: dict[str, Any], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.risk_diag = risk_diag or {}
+        self.required_phrase = str(self.risk_diag.get("confirmation_phrase_required") or self.REQUIRED_PHRASE)
+        self.setWindowTitle("Authorize Paper-Risk Recovery")
+        self.setWindowIcon(create_app_icon())
+        self.setMinimumWidth(620)
+        self.setStyleSheet(
+            """
+            QDialog { background-color: #090909; color: #F2F2F2; border: 1px solid #2B2B2B; }
+            QLabel { color: #CBD5E1; font-family: 'Segoe UI'; }
+            QLineEdit, QTextEdit {
+                background-color: #111111; color: #F2F2F2;
+                border: 1px solid #2B2B2B; border-radius: 4px; padding: 5px 8px;
+                font-family: 'Consolas', monospace; font-size: 11px;
+            }
+            QLineEdit:focus, QTextEdit:focus { border: 1px solid #3987FF; }
+            QCheckBox { color: #F2F2F2; font-family: 'Segoe UI'; font-size: 11px; spacing: 6px; }
+            """
+        )
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
+
+        warn = QLabel(
+            "EXPLICIT PAPER-RISK RECOVERY AUTHORIZATION\n"
+            "• Never enables real-money trading (ENABLE_LIVE_TRADING remains False).\n"
+            "• Never clears risk, equity, or limits history; only clears selected halted currency flags to OPERATOR_CLEARED_MONITOR.\n"
+            "• All attempts (approved or rejected) are written to the immutable recovery audit log."
+        )
+        warn.setWordWrap(True)
+        warn.setStyleSheet(
+            "background-color: #2A0E0E; color: #FECACA; border: 1px solid #7F1D1D; "
+            "border-radius: 5px; padding: 8px; font-size: 10px; font-weight: bold;"
+        )
+        root.addWidget(warn)
+
+        # Read-only status summary
+        halted_list = list(self.risk_diag.get("halted_currency_list") or [])
+        reasons = list(self.risk_diag.get("halt_reasons") or [])
+        breaches = list(self.risk_diag.get("active_breaches") or [])
+        diag_lines = [
+            f"Portfolio Exceeded: {bool(self.risk_diag.get('is_portfolio_risk_exceeded', False))}   |   Halted Currencies: {', '.join(halted_list) if halted_list else 'NONE'}",
+            f"Last Updated: {self.risk_diag.get('updated_at') or '—'}   |   Audit Records: {self.risk_diag.get('audit_records_count', 0)}",
+        ]
+        if reasons:
+            diag_lines.append("Reasons: " + " | ".join(str(r) for r in reasons))
+        if breaches:
+            diag_lines.append("Active Breaches: " + " | ".join(str(b) for b in breaches))
+        lbl_diag = QLabel("\n".join(diag_lines))
+        lbl_diag.setWordWrap(True)
+        lbl_diag.setFont(QFont("Consolas", 8))
+        lbl_diag.setStyleSheet(
+            "background-color: #141414; color: #FDE68A; border: 1px solid #2B2B2B; border-radius: 4px; padding: 7px;"
+        )
+        root.addWidget(lbl_diag)
+
+        # Currency selector
+        ccy_box = QGroupBox("Select Halted Currency(ies) to Clear")
+        ccy_box.setStyleSheet(
+            "QGroupBox { background-color: #141414; color: #F2F2F2; border: 1px solid #2B2B2B; "
+            "border-radius: 5px; margin-top: 6px; padding-top: 10px; font-weight: bold; font-size: 10px; }"
+        )
+        ccy_lay = QHBoxLayout(ccy_box)
+        self.currency_checks: dict[str, QCheckBox] = {}
+        risk_map = self.risk_diag.get("risk_by_currency") or {}
+        lim_map = self.risk_diag.get("limits_by_currency") or {}
+        if halted_list:
+            for ccy in halted_list:
+                r_val = risk_map.get(ccy)
+                l_val = lim_map.get(ccy)
+                chk = QCheckBox(f"{ccy}  (risk={r_val} / limit={l_val})")
+                chk.setChecked(False)
+                chk.toggled.connect(self._revalidate)
+                ccy_lay.addWidget(chk)
+                self.currency_checks[ccy] = chk
+        else:
+            ccy_lay.addWidget(QLabel("No currencies currently halted."))
+        ccy_lay.addStretch()
+        root.addWidget(ccy_box)
+
+        # Operator inputs
+        form = QGridLayout()
+        form.setVerticalSpacing(8)
+        form.setHorizontalSpacing(10)
+
+        lbl_op = QLabel("Operator Name *:")
+        lbl_op.setStyleSheet("color: #F2F2F2; font-weight: bold; font-size: 10px;")
+        self.edit_operator = QLineEdit()
+        self.edit_operator.setPlaceholderText("Enter operator full name or ID (required)")
+        self.edit_operator.textChanged.connect(self._revalidate)
+        form.addWidget(lbl_op, 0, 0)
+        form.addWidget(self.edit_operator, 0, 1)
+
+        lbl_rsn = QLabel("Audit Reason * (>= 8 chars):")
+        lbl_rsn.setStyleSheet("color: #F2F2F2; font-weight: bold; font-size: 10px;")
+        self.edit_reason = QLineEdit()
+        self.edit_reason.setPlaceholderText("Describe why paper-risk halt is being cleared (>= 8 characters)")
+        self.edit_reason.textChanged.connect(self._revalidate)
+        form.addWidget(lbl_rsn, 1, 0)
+        form.addWidget(self.edit_reason, 1, 1)
+
+        lbl_phr = QLabel(f"Confirmation Phrase *:")
+        lbl_phr.setStyleSheet("color: #F2F2F2; font-weight: bold; font-size: 10px;")
+        self.edit_phrase = QLineEdit()
+        self.edit_phrase.setPlaceholderText(f"Type exact phrase: {self.required_phrase}")
+        self.edit_phrase.textChanged.connect(self._revalidate)
+        form.addWidget(lbl_phr, 2, 0)
+        form.addWidget(self.edit_phrase, 2, 1)
+
+        root.addLayout(form)
+
+        lbl_req = QLabel(f"Type exactly:  {self.required_phrase}")
+        lbl_req.setFont(QFont("Consolas", 9, QFont.Weight.Bold))
+        lbl_req.setStyleSheet("color: #D6A84B; padding-left: 2px;")
+        root.addWidget(lbl_req)
+
+        self.lbl_validation = QLabel("Fill operator name, reason (>= 8 chars), currency selection, and exact phrase.")
+        self.lbl_validation.setWordWrap(True)
+        self.lbl_validation.setStyleSheet("color: #EF4444; font-size: 10px;")
+        root.addWidget(self.lbl_validation)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.setStyleSheet(
+            "QPushButton { background-color: #1B1B1B; color: #F2F2F2; border: 1px solid #2B2B2B; "
+            "border-radius: 4px; padding: 6px 14px; font-weight: bold; }"
+        )
+        self.btn_cancel.clicked.connect(self.reject)
+        btn_row.addWidget(self.btn_cancel)
+
+        self.btn_confirm = QPushButton("Authorize Recovery")
+        self.btn_confirm.setEnabled(False)
+        self.btn_confirm.setStyleSheet(
+            "QPushButton { background-color: #7F1D1D; color: #FECACA; border: 1px solid #EF4444; "
+            "border-radius: 4px; padding: 6px 14px; font-weight: bold; }"
+            "QPushButton:disabled { background-color: #1B1B1B; color: #64748B; border: 1px solid #2B2B2B; }"
+            "QPushButton:hover:enabled { background-color: #EF4444; color: #FFFFFF; }"
+        )
+        self.btn_confirm.clicked.connect(self.accept)
+        btn_row.addWidget(self.btn_confirm)
+        root.addLayout(btn_row)
+
+        self._revalidate()
+
+    def selected_currencies(self) -> list[str]:
+        return [c for c, chk in self.currency_checks.items() if chk.isChecked()]
+
+    def payload(self) -> dict[str, Any]:
+        return {
+            "operator_name": self.edit_operator.text().strip(),
+            "reason": self.edit_reason.text().strip(),
+            "confirmation_phrase": self.edit_phrase.text(),
+            "currencies": self.selected_currencies(),
+        }
+
+    def _revalidate(self) -> None:
+        errs: list[str] = []
+        if not self.edit_operator.text().strip():
+            errs.append("Operator name required")
+        if len(self.edit_reason.text().strip()) < 8:
+            errs.append("Reason must be >= 8 characters")
+        if self.currency_checks and not self.selected_currencies():
+            errs.append("Select at least one halted currency")
+        if self.edit_phrase.text() != self.required_phrase:
+            errs.append(f"Phrase must match '{self.required_phrase}'")
+
+        if errs:
+            self.btn_confirm.setEnabled(False)
+            self.lbl_validation.setText("Validation: " + " • ".join(errs))
+            self.lbl_validation.setStyleSheet("color: #EF4444; font-size: 10px;")
+        else:
+            self.btn_confirm.setEnabled(True)
+            self.lbl_validation.setText("Ready: All explicit confirmation requirements satisfied.")
+            self.lbl_validation.setStyleSheet("color: #22C55E; font-size: 10px; font-weight: bold;")
 
 
 class TradingIntelligenceDesktopWindow(QMainWindow):
@@ -634,7 +805,8 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         self._last_eval_payload: dict[str, Any] = {}
         self._eval_worker: EvaluationWorker | None = None
         self._scanner_worker: ScannerWorker | None = None
-        self._dm_worker: DualMindCritiqueWorker | None = None
+        self._cc_worker: CommandCenterTaskWorker | None = None
+        self._last_cc_snapshot: dict[str, Any] = {}
         self._retired_workers: list[Any] = []
         self._force_quit: bool = False
         self._sidebar_collapsed: bool = False
@@ -712,7 +884,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         self.scanner_tab = QWidget()
         self.diagnostics_tab = QWidget()      # Screen 3: Analysis
         self.predictions_tab = QWidget()      # Screen 4: Predictions
-        self.dualmind_tab = QWidget()         # Screen 5: DualMind
+        self.command_center_tab = QWidget()   # Screen 5: Command Center
         self.paper_tab = QWidget()            # Screen 6: Paper Trading
         self.portfolio_tab = QWidget()        # Screen 7: Portfolio
         self.learning_tab = QWidget()         # Screen 8: Learning
@@ -727,7 +899,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         self._build_market_scanner_tab()
         self._build_diagnostics_tab()
         self._build_predictions_tab()
-        self._build_dualmind_tab()
+        self._build_command_center_tab()
         self._build_paper_trading_tab()
         self._build_portfolio_tab()
         self._build_learning_intelligence_tab()
@@ -743,7 +915,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         self.tabs.addTab(self.scanner_tab, "  Market Scanner  ")
         self.tabs.addTab(self.diagnostics_tab, "  Market Analysis  ")
         self.tabs.addTab(self.predictions_tab, "  Predictions  ")
-        self.tabs.addTab(self.dualmind_tab, "  DualMind  ")
+        self.tabs.addTab(self.command_center_tab, "  Command Center  ")
         self.tabs.addTab(self.paper_tab, "  Paper Trading  ")
         self.tabs.addTab(self.portfolio_tab, "  Portfolio  ")
         self.tabs.addTab(self.learning_tab, "  Learning Centre  ")
@@ -836,13 +1008,14 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         top_brand_row.addWidget(self.btn_sidebar_toggle)
         brand_box.addLayout(top_brand_row)
 
-        self.lbl_sub = QLabel("JUST A RATHER VERY INTELLIGENT SYSTEM")
+        self.lbl_sub = QLabel("JUST A RATHER VERY\nINTELLIGENT SYSTEM")
+        self.lbl_sub.setWordWrap(True)
         self.lbl_sub.setFont(QFont("Segoe UI", 6, QFont.Weight.Bold))
-        self.lbl_sub.setStyleSheet("color: #707070; letter-spacing: 0.5px; border: none;")
+        self.lbl_sub.setStyleSheet("color: #707070; letter-spacing: 0.4px; border: none;")
         brand_box.addWidget(self.lbl_sub)
 
         pill_box = QHBoxLayout()
-        self.lbl_badge = QLabel("INSTITUTIONAL v2.4")
+        self.lbl_badge = QLabel(f"INSTITUTIONAL v{APP_VERSION}")
         self.lbl_badge.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
         self.lbl_badge.setStyleSheet(
             "background-color: #141414; color: #3987FF; border: 1px solid #2B2B2B; "
@@ -866,7 +1039,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             ("⚡", "Market Scanner", 1),
             ("📈", "Market Analysis", 2),
             ("🎯", "Predictions", 3),
-            ("🧠", "DualMind", 4),
+            ("◈", "Command Center", 4),
             ("💼", "Paper Trading", 5),
             ("📊", "Portfolio", 6),
             ("🔬", "Learning", 7),
@@ -952,7 +1125,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         top_layout.addStretch()
 
         # Session badges
-        self.lbl_top_nse = QLabel("NSE: OPEN")
+        self.lbl_top_nse = QLabel("NSE: —")
         self.lbl_top_nse.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
         self.lbl_top_nse.setStyleSheet(
             "background-color: #141414; color: #22C55E; border: 1px solid #2B2B2B; "
@@ -960,7 +1133,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         )
         top_layout.addWidget(self.lbl_top_nse)
 
-        self.lbl_top_bse = QLabel("BSE: OPEN")
+        self.lbl_top_bse = QLabel("BSE: —")
         self.lbl_top_bse.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
         self.lbl_top_bse.setStyleSheet(
             "background-color: #141414; color: #22C55E; border: 1px solid #2B2B2B; "
@@ -985,7 +1158,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         top_layout.addWidget(self.lbl_top_crypto)
 
         # Provider pill: Groww / Kraken / Clean Forex / Quotex
-        self.lbl_top_groww = QLabel("GROWW: OK")
+        self.lbl_top_groww = QLabel("GROWW: CHECKING")
         self.lbl_top_groww.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
         self.lbl_top_groww.setStyleSheet(
             "background-color: #141414; color: #22C55E; border: 1px solid #2B2B2B; "
@@ -1005,7 +1178,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         top_layout.addWidget(self.lbl_top_quotex)
 
         # Freshness badge
-        self.lbl_top_freshness = QLabel("SYNC: OK")
+        self.lbl_top_freshness = QLabel("SYNC: IDLE")
         self.lbl_top_freshness.setFont(QFont("Segoe UI", 8))
         self.lbl_top_freshness.setStyleSheet(
             "background-color: #141414; color: #A0A0A0; border: 1px solid #2B2B2B; "
@@ -1074,7 +1247,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             "MARKET SCANNER",
             "MARKET ANALYSIS",
             "PREDICTIONS",
-            "DUALMIND",
+            "COMMAND CENTER",
             "PAPER TRADING",
             "PORTFOLIO",
             "LEARNING",
@@ -1153,13 +1326,30 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
 
         is_compact_top = w < 1320
         if hasattr(self, "lbl_top_nse"):
-            self.lbl_top_nse.setText("NSE" if is_compact_top else "NSE: OPEN")
-            self.lbl_top_bse.setText("BSE" if is_compact_top else "BSE: OPEN")
-            self.lbl_top_forex.setText("FX" if is_compact_top else "FX: 24/5")
-            self.lbl_top_crypto.setText("CRYPTO" if is_compact_top else "CRYPTO: 24/7")
-            self.lbl_top_groww.setText("GROWW" if is_compact_top else "GROWW: OK")
-            self.lbl_top_quotex.setText("QX:QUAR" if is_compact_top else "QUOTEX: QUARANTINED")
-            self.lbl_top_freshness.setText("SYNC" if is_compact_top else "SYNC: OK")
+            if is_compact_top:
+                self.lbl_top_nse.setText("NSE")
+                self.lbl_top_bse.setText("BSE")
+                self.lbl_top_forex.setText("FX")
+                self.lbl_top_crypto.setText("CRYPTO")
+                self.lbl_top_groww.setText("GROWW")
+                self.lbl_top_quotex.setText("QX:QUAR")
+                self.lbl_top_freshness.setText("SYNC")
+            else:
+                try:
+                    nse_open = self.controller.get_market_session_status("NSE").get("is_open", False)
+                    bse_open = self.controller.get_market_session_status("BSE").get("is_open", False)
+                    self.lbl_top_nse.setText("NSE: OPEN" if nse_open else "NSE: CLOSED")
+                    self.lbl_top_bse.setText("BSE: OPEN" if bse_open else "BSE: CLOSED")
+                except Exception:
+                    self.lbl_top_nse.setText("NSE: —")
+                    self.lbl_top_bse.setText("BSE: —")
+                self.lbl_top_forex.setText("FX: 24/5")
+                self.lbl_top_crypto.setText("CRYPTO: 24/7")
+                if self.lbl_top_groww.text() == "GROWW":
+                    self.lbl_top_groww.setText("GROWW: CHECKING")
+                self.lbl_top_quotex.setText("QUOTEX: QUARANTINED")
+                if self.lbl_top_freshness.text() == "SYNC":
+                    self.lbl_top_freshness.setText("SYNC: IDLE")
 
     def _setup_keyboard_shortcuts(self) -> None:
         """Register productivity shortcuts (F5, Ctrl+R, Ctrl+F, Escape, Ctrl+1..0)."""
@@ -1261,24 +1451,24 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
 
         insp_top = QHBoxLayout()
         insp_top.setSpacing(8)
-        self.lbl_pred_insp_symbol = QLabel("ACTIVE PREDICTION: NSE:TCS")
+        self.lbl_pred_insp_symbol = QLabel("ACTIVE PREDICTION: —")
         self.lbl_pred_insp_symbol.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
         self.lbl_pred_insp_symbol.setStyleSheet("color: #F9FAFB; border: none;")
         insp_top.addWidget(self.lbl_pred_insp_symbol)
 
-        self.lbl_pred_insp_signal = QLabel("BUY")
+        self.lbl_pred_insp_signal = QLabel("NO-TRADE")
         self.lbl_pred_insp_signal.setFont(QFont("Segoe UI", 10, QFont.Weight.Black))
-        self.lbl_pred_insp_signal.setStyleSheet("background-color: #064E3B; color: #10B981; border: 1px solid #059669; padding: 2px 10px; border-radius: 4px;")
+        self.lbl_pred_insp_signal.setStyleSheet("background-color: #261B0B; color: #D6A84B; border: 1px solid #4D381B; padding: 2px 10px; border-radius: 4px;")
         insp_top.addWidget(self.lbl_pred_insp_signal)
 
-        self.lbl_pred_insp_conf = QLabel("CONFIDENCE: 78.5%")
+        self.lbl_pred_insp_conf = QLabel("CONFIDENCE: —")
         self.lbl_pred_insp_conf.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
         self.lbl_pred_insp_conf.setStyleSheet("color: #38BDF8; border: none;")
         insp_top.addWidget(self.lbl_pred_insp_conf)
 
         insp_top.addStretch()
 
-        self.lbl_pred_insp_model_badge = QLabel("MODEL: AVAILABLE (ML_ENSEMBLE_V2)")
+        self.lbl_pred_insp_model_badge = QLabel("MODEL: CHECKING")
         self.lbl_pred_insp_model_badge.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
         self.lbl_pred_insp_model_badge.setStyleSheet("background-color: #1E293B; color: #A78BFA; border: 1px solid #4C1D95; padding: 2px 8px; border-radius: 4px;")
         insp_top.addWidget(self.lbl_pred_insp_model_badge)
@@ -1286,19 +1476,19 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
 
         insp_mid = QHBoxLayout()
         insp_mid.setSpacing(12)
-        self.lbl_pred_insp_probs = QLabel("P(BUY): 78.5%  |  P(HOLD): 14.2%  |  P(SELL): 7.3%")
+        self.lbl_pred_insp_probs = QLabel("P(BUY): —  |  P(HOLD): —  |  P(SELL): —")
         self.lbl_pred_insp_probs.setFont(QFont("Consolas", 9, QFont.Weight.Bold))
         self.lbl_pred_insp_probs.setStyleSheet("color: #E2E8F0; border: none;")
         insp_mid.addWidget(self.lbl_pred_insp_probs)
 
-        self.lbl_pred_insp_levels = QLabel("ENTRY: ₹4,150.00  |  STOP: ₹4,080.00  |  TARGET: ₹4,290.00  |  R:R: 1:2.00")
+        self.lbl_pred_insp_levels = QLabel("ENTRY: —  |  STOP: —  |  TARGET: —  |  R:R: —")
         self.lbl_pred_insp_levels.setFont(QFont("Consolas", 9))
         self.lbl_pred_insp_levels.setStyleSheet("color: #94A3B8; border: none;")
         insp_mid.addWidget(self.lbl_pred_insp_levels)
         insp_mid.addStretch()
         insp_lay.addLayout(insp_mid)
 
-        self.lbl_pred_insp_explanation = QLabel("Explanation: Multi-timeframe bullish momentum confirmed by EMA 20/50 alignment and RSI rebound.")
+        self.lbl_pred_insp_explanation = QLabel("Explanation: Select and evaluate an instrument to inspect live prediction details.")
         self.lbl_pred_insp_explanation.setFont(QFont("Segoe UI", 8))
         self.lbl_pred_insp_explanation.setStyleSheet("color: #9CA3AF; border: none;")
         insp_lay.addWidget(self.lbl_pred_insp_explanation)
@@ -1552,415 +1742,815 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         self.lbl_pred_insp_explanation.setText(f"Explanation: {' • '.join(bullets[:3])}" if bullets else "Explanation: Calculating quantitative signals...")
 
     # =========================================================================
-    # DEDICATED SCREEN: DUALMIND COGNITIVE CRITIQUE & DEBATE
+    # DEDICATED SCREEN: UNIFIED COMMAND CENTER
     # =========================================================================
-    def _build_dualmind_tab(self) -> None:
-        layout = QVBoxLayout(self.dualmind_tab)
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(10)
+    def _build_command_center_tab(self) -> None:
+        """Build the unified read-only Command Center workspace with operator recovery & collector bar."""
+        outer = QVBoxLayout(self.command_center_tab)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        # 1. Top Control Bar & Bridge Status Strip
-        ctrl_bar = QHBoxLayout()
-        ctrl_bar.setSpacing(10)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setStyleSheet("background: transparent; border: none;")
 
-        self.lbl_dm_active_sym = QLabel(f"ACTIVE INSTRUMENT: {self.active_symbol}")
-        self.lbl_dm_active_sym.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
-        self.lbl_dm_active_sym.setStyleSheet("color: #F5F5F5;")
-        ctrl_bar.addWidget(self.lbl_dm_active_sym)
+        container = QWidget()
+        container.setStyleSheet("background-color: #090909;")
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setSpacing(6)
 
-        ctrl_bar.addWidget(QLabel("Timeframe:"))
-        self.combo_dm_timeframe = QComboBox()
-        self.combo_dm_timeframe.addItems(["5m", "15m", "1h", "1d"])
-        self.combo_dm_timeframe.setCurrentText("5m")
-        ctrl_bar.addWidget(self.combo_dm_timeframe)
-
-        ctrl_bar.addWidget(QLabel("Horizon:"))
-        self.combo_dm_horizon = QComboBox()
-        self.combo_dm_horizon.addItems(["15m", "1h", "4h", "1d"])
-        self.combo_dm_horizon.setCurrentText("1h")
-        ctrl_bar.addWidget(self.combo_dm_horizon)
-
-        self.lbl_dm_provenance = QLabel("[PROVENANCE: NONE]")
-        self.lbl_dm_provenance.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        self.lbl_dm_provenance.setStyleSheet("background-color: #1E293B; color: #94A3B8; border: 1px solid #475569; padding: 2px 8px; border-radius: 4px;")
-        ctrl_bar.addWidget(self.lbl_dm_provenance)
-
-        self.lbl_dm_bridge_status = QLabel("BRIDGE: CHECKING")
-        self.lbl_dm_bridge_status.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        self.lbl_dm_bridge_status.setStyleSheet("background-color: #1E293B; color: #94A3B8; border: 1px solid #475569; padding: 2px 8px; border-radius: 4px;")
-        ctrl_bar.addWidget(self.lbl_dm_bridge_status)
-
-        lbl_dm_mode = QLabel("ADVISORY ONLY (NO LIVE OVERRIDE)")
-        lbl_dm_mode.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        lbl_dm_mode.setStyleSheet("background-color: #1E293B; color: #38BDF8; border: 1px solid #0284C7; padding: 2px 8px; border-radius: 4px;")
-        ctrl_bar.addWidget(lbl_dm_mode)
-
-        self.lbl_dm_uncertainty = QLabel("UNCERTAINTY: —")
-        self.lbl_dm_uncertainty.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        self.lbl_dm_uncertainty.setStyleSheet("background-color: #1E293B; color: #94A3B8; border: 1px solid #475569; padding: 2px 8px; border-radius: 4px;")
-        ctrl_bar.addWidget(self.lbl_dm_uncertainty)
-
-        ctrl_bar.addStretch()
-
-        self.btn_dm_request = QPushButton("🧠 Request DualMind Critique")
-        self.btn_dm_request.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        self.btn_dm_request.setStyleSheet(
-            "QPushButton { background-color: #1E1B4B; color: #A5B4FC; border: 1px solid #6366F1; border-radius: 4px; padding: 5px 14px; }"
-            "QPushButton:hover { background-color: #6366F1; color: #FFFFFF; }"
+        # -----------------------------------------------------------------
+        # 1. Header & Safety Flags Strip
+        # -----------------------------------------------------------------
+        hdr_frame = QFrame()
+        hdr_frame.setStyleSheet(
+            "QFrame { background-color: #141414; border: 1px solid #2B2B2B; border-radius: 6px; }"
         )
-        self.btn_dm_request.clicked.connect(self._on_request_dualmind_critique)
-        ctrl_bar.addWidget(self.btn_dm_request)
-        layout.addLayout(ctrl_bar)
+        hdr_lay = QVBoxLayout(hdr_frame)
+        hdr_lay.setContentsMargins(10, 5, 10, 5)
+        hdr_lay.setSpacing(4)
 
-        # 2. Middle Split: JARVIS Proposal (Left) vs DualMind Critique (Right)
-        comp_split = QHBoxLayout()
-        comp_split.setSpacing(12)
+        top_row = QHBoxLayout()
+        top_row.setSpacing(8)
+        lbl_title = QLabel("UNIFIED COMMAND CENTER")
+        lbl_title.setFont(QFont("Segoe UI", 12, QFont.Weight.Black))
+        lbl_title.setStyleSheet("color: #F2F2F2; letter-spacing: 0.8px; border: none;")
+        top_row.addWidget(lbl_title)
 
-        # Left Column: JARVIS Authoritative Market Prediction
-        jarvis_card = QFrame()
-        jarvis_card.setStyleSheet("QFrame { background-color: #141414; border: 1px solid #2B2B2B; border-radius: 6px; }")
-        j_lay = QVBoxLayout(jarvis_card)
-        j_lay.setContentsMargins(12, 10, 12, 10)
-        j_lay.setSpacing(8)
+        self.lbl_cc_gov_badge = QLabel("GOV: — | CYCLE: —")
+        self.lbl_cc_gov_badge.setStyleSheet(get_badge_stylesheet("INFO"))
+        top_row.addWidget(self.lbl_cc_gov_badge)
 
-        lbl_j_title = QLabel("JARVIS QUANTITATIVE PROPOSAL (AUTHORITATIVE)")
-        lbl_j_title.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-        lbl_j_title.setStyleSheet("color: #3987FF; border: none;")
-        j_lay.addWidget(lbl_j_title)
+        self.lbl_cc_readonly_badge = QLabel("READ-ONLY • EXEC_PERM=False")
+        self.lbl_cc_readonly_badge.setStyleSheet(get_badge_stylesheet("GOVERNANCE_LOCKED"))
+        top_row.addWidget(self.lbl_cc_readonly_badge)
 
-        j_sig_row = QHBoxLayout()
-        self.lbl_dm_j_signal = QLabel("NO PROPOSAL")
-        self.lbl_dm_j_signal.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
-        self.lbl_dm_j_signal.setStyleSheet("color: #94A3B8; border: none;")
-        j_sig_row.addWidget(self.lbl_dm_j_signal)
-        j_sig_row.addStretch()
-        self.lbl_dm_j_regime = QLabel("REGIME: UNKNOWN")
-        self.lbl_dm_j_regime.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
-        self.lbl_dm_j_regime.setStyleSheet("background-color: #1E293B; color: #94A3B8; padding: 2px 6px; border-radius: 4px;")
-        j_sig_row.addWidget(self.lbl_dm_j_regime)
-        j_lay.addLayout(j_sig_row)
+        self.lbl_cc_qx_iso_badge = QLabel("QUOTEX: OTC ISOLATED • L2 UNAVAILABLE")
+        self.lbl_cc_qx_iso_badge.setStyleSheet(get_badge_stylesheet("QUARANTINED"))
+        top_row.addWidget(self.lbl_cc_qx_iso_badge)
 
-        self.lbl_dm_j_levels = QLabel("Price: —  |  Entry: —  |  Stop: —  |  Target: —")
-        self.lbl_dm_j_levels.setFont(QFont("Consolas", 9))
-        self.lbl_dm_j_levels.setStyleSheet("color: #9CA3AF; border: none;")
-        j_lay.addWidget(self.lbl_dm_j_levels)
+        top_row.addStretch()
 
-        self.txt_dm_j_details = QTextEdit()
-        self.txt_dm_j_details.setReadOnly(True)
-        self.txt_dm_j_details.setFont(QFont("Consolas", 9))
-        self.txt_dm_j_details.setStyleSheet("background-color: #0A0A0A; border: 1px solid #1F2937; color: #D1D5DB; border-radius: 4px;")
-        self.txt_dm_j_details.setMaximumHeight(130)
-        self.txt_dm_j_details.setText("No quantitative proposal active. Select an instrument to evaluate.")
-        j_lay.addWidget(self.txt_dm_j_details)
-        comp_split.addWidget(jarvis_card, stretch=1)
+        self.lbl_cc_updated = QLabel("Updated: —")
+        self.lbl_cc_updated.setFont(QFont("Consolas", 8))
+        self.lbl_cc_updated.setStyleSheet("color: #A0A0A0; border: none;")
+        top_row.addWidget(self.lbl_cc_updated)
 
-        # Right Column: DualMind Independent Cognitive Critique
-        dm_card = QFrame()
-        dm_card.setStyleSheet("QFrame { background-color: #141414; border: 1px solid #2B2B2B; border-radius: 6px; }")
-        dm_lay = QVBoxLayout(dm_card)
-        dm_lay.setContentsMargins(12, 10, 12, 10)
-        dm_lay.setSpacing(8)
-
-        lbl_dm_title = QLabel("DUALMIND COGNITIVE CRITIQUE (INDEPENDENT ADVISORY)")
-        lbl_dm_title.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-        lbl_dm_title.setStyleSheet("color: #C084FC; border: none;")
-        dm_lay.addWidget(lbl_dm_title)
-
-        dm_res_row = QHBoxLayout()
-        self.lbl_dm_verdict = QLabel("VERDICT: NO CRITIQUE")
-        self.lbl_dm_verdict.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
-        self.lbl_dm_verdict.setStyleSheet("color: #94A3B8; border: none;")
-        dm_res_row.addWidget(self.lbl_dm_verdict)
-        dm_res_row.addStretch()
-
-        self.lbl_dm_multiplier = QLabel("ADVISORY SIZING: —")
-        self.lbl_dm_multiplier.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        self.lbl_dm_multiplier.setStyleSheet("background-color: #1E293B; color: #94A3B8; padding: 2px 8px; border-radius: 4px;")
-        dm_res_row.addWidget(self.lbl_dm_multiplier)
-        dm_lay.addLayout(dm_res_row)
-
-        self.lbl_dm_recom = QLabel("NO CRITIQUE REQUESTED — Select an instrument and request a critique.")
-        self.lbl_dm_recom.setFont(QFont("Segoe UI", 9))
-        self.lbl_dm_recom.setStyleSheet("color: #9CA3AF; border: none;")
-        dm_lay.addWidget(self.lbl_dm_recom)
-
-        self.txt_dm_summary = QTextEdit()
-        self.txt_dm_summary.setReadOnly(True)
-        self.txt_dm_summary.setFont(QFont("Consolas", 9))
-        self.txt_dm_summary.setStyleSheet("background-color: #0A0A0A; border: 1px solid #1F2937; color: #D1D5DB; border-radius: 4px;")
-        self.txt_dm_summary.setMaximumHeight(130)
-        self.txt_dm_summary.setText(
-            "DualMind cognitive critique engine is idle.\n\n"
-            "Click 'Request DualMind Critique' above to perform an independent qualitative review of the active instrument proposal."
+        self.btn_cc_refresh_top = QPushButton("⟳ Refresh")
+        self.btn_cc_refresh_top.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+        self.btn_cc_refresh_top.setStyleSheet(
+            "QPushButton { background-color: #1B1B1B; color: #3987FF; border: 1px solid #3987FF; "
+            "border-radius: 4px; padding: 3px 10px; }"
+            "QPushButton:hover { background-color: #3987FF; color: #FFFFFF; }"
         )
-        dm_lay.addWidget(self.txt_dm_summary)
-        comp_split.addWidget(dm_card, stretch=1)
+        self.btn_cc_refresh_top.clicked.connect(self._refresh_command_center)
+        top_row.addWidget(self.btn_cc_refresh_top)
+        hdr_lay.addLayout(top_row)
 
-        layout.addLayout(comp_split)
+        self.cc_safety_grid = QGridLayout()
+        self.cc_safety_grid.setContentsMargins(0, 0, 0, 0)
+        self.cc_safety_grid.setHorizontalSpacing(6)
+        self.cc_safety_grid.setVerticalSpacing(4)
+        self._cc_safety_labels: dict[str, QLabel] = {}
+        hdr_lay.addLayout(self.cc_safety_grid)
+        layout.addWidget(hdr_frame)
 
-        # 3. Bottom Deep-Dive Tabs (4 subtabs: Supporting Arguments, Objections, Hypotheses, Audit)
-        self.dm_deepdive_tabs = QTabWidget()
-        self.dm_deepdive_tabs.setStyleSheet(
-            "QTabWidget::pane { border: 1px solid #2B2B2B; background-color: #0D0D0D; border-radius: 4px; }"
-            "QTabBar::tab { background: #141414; color: #A0A0A0; padding: 6px 14px; border: 1px solid #2B2B2B; "
-            "margin-right: 2px; border-top-left-radius: 4px; border-top-right-radius: 4px; font-weight: bold; font-size: 11px; }"
-            "QTabBar::tab:selected { background: #1B1B1B; color: #F5F5F5; border-bottom: 2px solid #6366F1; }"
+        # -----------------------------------------------------------------
+        # 2. Multi-Market Intelligence Matrix
+        # -----------------------------------------------------------------
+        mkt_box = QGroupBox("Multi-Market Intelligence Matrix  (NSE/BSE • Forex • Crypto • Quotex)")
+        mkt_box.setStyleSheet(
+            "QGroupBox { background-color: #141414; color: #F2F2F2; border: 1px solid #2B2B2B; "
+            "border-radius: 6px; margin-top: 6px; padding-top: 10px; font-weight: bold; font-size: 10px; }"
+            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #3987FF; }"
         )
+        mkt_lay = QVBoxLayout(mkt_box)
+        mkt_lay.setContentsMargins(8, 5, 8, 6)
+        mkt_lay.setSpacing(3)
 
-        # Subtab 1: Supporting Arguments
-        tab_supp = QWidget()
-        s_lay = QVBoxLayout(tab_supp)
-        self.txt_dm_supporting = QTextEdit()
-        self.txt_dm_supporting.setReadOnly(True)
-        self.txt_dm_supporting.setFont(QFont("Consolas", 9))
-        self.txt_dm_supporting.setStyleSheet("background-color: #0A0A0A; border: none; color: #E5E7EB;")
-        self.txt_dm_supporting.setText("No critique active.")
-        s_lay.addWidget(self.txt_dm_supporting)
-        self.dm_deepdive_tabs.addTab(tab_supp, "  Supporting Arguments  ")
+        self.table_cc_markets = QTableWidget(4, 8)
+        self.table_cc_markets.setHorizontalHeaderLabels([
+            "Market",
+            "Availability",
+            "Freshness",
+            "Market Regime",
+            "Governed Decision",
+            "Risk Gate",
+            "ExecPerm",
+            "Provenance / Notes",
+        ])
+        m_hdr = self.table_cc_markets.horizontalHeader()
+        m_hdr.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        m_hdr.setStretchLastSection(True)
+        m_hdr.setFixedHeight(26)
+        for col, w in enumerate((68, 188, 70, 146, 198, 146, 80)):
+            self.table_cc_markets.setColumnWidth(col, w)
+        self.table_cc_markets.verticalHeader().setVisible(False)
+        self.table_cc_markets.verticalHeader().setDefaultSectionSize(23)
+        self.table_cc_markets.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table_cc_markets.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table_cc_markets.setFixedHeight(122)
+        mkt_lay.addWidget(self.table_cc_markets)
+        layout.addWidget(mkt_box)
 
-        # Subtab 2: Objections & Counter-Evidence
-        tab_obj = QWidget()
-        o_lay = QVBoxLayout(tab_obj)
-        self.table_dm_objections = QTableWidget(0, 3)
-        self.table_dm_objections.setHorizontalHeaderLabels(["Severity", "Objection Description", "Grounding Evidence / Data"])
-        self.table_dm_objections.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self.table_dm_objections.horizontalHeader().setStretchLastSection(True)
-        self.table_dm_objections.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        o_lay.addWidget(self.table_dm_objections)
-        self.dm_deepdive_tabs.addTab(tab_obj, "  Objections & Counter-Arguments  ")
+        # -----------------------------------------------------------------
+        # 3. Middle Split: Governance & Outcomes (Left) | Risk & Recovery (Right)
+        # -----------------------------------------------------------------
+        mid_split = QHBoxLayout()
+        mid_split.setSpacing(10)
 
-        # Subtab 3: Alternative Hypotheses
-        tab_hyp = QWidget()
-        h_lay = QVBoxLayout(tab_hyp)
-        self.table_dm_hypotheses = QTableWidget(0, 3)
-        self.table_dm_hypotheses.setHorizontalHeaderLabels(["Alternative Scenario", "Probability %", "Invalidation Condition"])
-        self.table_dm_hypotheses.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        self.table_dm_hypotheses.horizontalHeader().setStretchLastSection(True)
-        self.table_dm_hypotheses.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        h_lay.addWidget(self.table_dm_hypotheses)
-        self.dm_deepdive_tabs.addTab(tab_hyp, "  Alternative Hypotheses  ")
+        # Left Panel: Unified Decision Governance & Outcome Intelligence
+        out_box = QGroupBox("Unified Decision Governance && Outcome Intelligence")
+        out_box.setStyleSheet(
+            "QGroupBox { background-color: #141414; color: #F2F2F2; border: 1px solid #2B2B2B; "
+            "border-radius: 6px; margin-top: 6px; padding-top: 10px; font-weight: bold; font-size: 10px; }"
+            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #3987FF; }"
+        )
+        out_lay = QVBoxLayout(out_box)
+        out_lay.setContentsMargins(8, 5, 8, 6)
+        out_lay.setSpacing(4)
 
-        # Subtab 4: Critique Audit Trail
-        tab_aud = QWidget()
-        a_lay = QVBoxLayout(tab_aud)
-        self.txt_dm_audit = QTextEdit()
-        self.txt_dm_audit.setReadOnly(True)
-        self.txt_dm_audit.setFont(QFont("Consolas", 9))
-        self.txt_dm_audit.setStyleSheet("background-color: #0A0A0A; border: none; color: #9CA3AF;")
-        import json
-        self.txt_dm_audit.setText(json.dumps({"status": "IDLE", "message": "No critique requested yet."}, indent=2))
-        a_lay.addWidget(self.txt_dm_audit)
-        self.dm_deepdive_tabs.addTab(tab_aud, "  Critique Audit Trail & Cryptographic Proof  ")
+        kpi_row = QHBoxLayout()
+        kpi_row.setSpacing(6)
 
-        layout.addWidget(self.dm_deepdive_tabs, stretch=1)
+        def _make_cc_kpi(title: str, default: str, color: str) -> QLabel:
+            card = QFrame()
+            card.setStyleSheet(
+                "QFrame { background-color: #0D0D0D; border: 1px solid #2B2B2B; border-radius: 5px; }"
+            )
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(7, 4, 7, 4)
+            cl.setSpacing(1)
+            t = QLabel(title.upper())
+            t.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+            t.setStyleSheet("color: #707070; border: none;")
+            v = QLabel(default)
+            v.setFont(QFont("Consolas", 12, QFont.Weight.Bold))
+            v.setStyleSheet(f"color: {color}; border: none;")
+            cl.addWidget(t)
+            cl.addWidget(v)
+            kpi_row.addWidget(card, stretch=1)
+            return v
 
-    def _on_request_dualmind_critique(self) -> None:
-        sym = self.active_symbol
-        tf = self.combo_dm_timeframe.currentText() if hasattr(self, "combo_dm_timeframe") else "5m"
-        hz = self.combo_dm_horizon.currentText() if hasattr(self, "combo_dm_horizon") else "1h"
-        self.btn_dm_request.setEnabled(False)
-        self.btn_dm_request.setText("🧠 Critiquing...")
+        self.lbl_cc_dec_total = _make_cc_kpi("Decisions", "—", "#3987FF")
+        self.lbl_cc_dec_resolved = _make_cc_kpi("Resolved", "—", "#22C55E")
+        self.lbl_cc_dec_pending = _make_cc_kpi("Pending", "—", "#D6A84B")
+        self.lbl_cc_dec_unresolved = _make_cc_kpi("Unresolved", "—", "#EF4444")
+        self.lbl_cc_out_source = _make_cc_kpi("Source", "—", "#A0A0A0")
+        self.lbl_cc_out_source.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
+        out_lay.addLayout(kpi_row)
 
-        if self._force_quit:
+        # Hypothetical Abstention Box (strictly separated from execution P&L)
+        hyp_frame = QFrame()
+        hyp_frame.setStyleSheet(
+            "QFrame { background-color: #1A140A; border: 1px solid #4D381B; border-radius: 5px; }"
+        )
+        hyp_lay = QVBoxLayout(hyp_frame)
+        hyp_lay.setContentsMargins(8, 5, 8, 5)
+        hyp_lay.setSpacing(2)
+        self.lbl_cc_hyp_header = QLabel("HYPOTHETICAL — NOT EXECUTION P&L  (counterfactual_is_hypothetical=True • mixed_with_execution_pnl=False)")
+        self.lbl_cc_hyp_header.setWordWrap(True)
+        self.lbl_cc_hyp_header.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+        self.lbl_cc_hyp_header.setStyleSheet("color: #D6A84B; border: none;")
+        hyp_lay.addWidget(self.lbl_cc_hyp_header)
+        self.lbl_cc_hyp_stats = QLabel("Saved Losses: —  |  Missed Opps: —  |  Neutral: —  |  Precision: —")
+        self.lbl_cc_hyp_stats.setWordWrap(True)
+        self.lbl_cc_hyp_stats.setFont(QFont("Consolas", 8))
+        self.lbl_cc_hyp_stats.setStyleSheet("color: #FDE68A; border: none;")
+        hyp_lay.addWidget(self.lbl_cc_hyp_stats)
+        out_lay.addWidget(hyp_frame)
+
+        lbl_reg_t = QLabel("REGIME OUTCOME SUMMARY")
+        lbl_reg_t.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+        lbl_reg_t.setStyleSheet("color: #707070; border: none;")
+        out_lay.addWidget(lbl_reg_t)
+
+        self.table_cc_regimes = QTableWidget(0, 5)
+        self.table_cc_regimes.setHorizontalHeaderLabels([
+            "Regime", "Resolved", "Accuracy %", "Mean Net bps", "Cal Bias bps"
+        ])
+        r_hdr = self.table_cc_regimes.horizontalHeader()
+        r_hdr.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        r_hdr.setStretchLastSection(True)
+        r_hdr.setFixedHeight(26)
+        for col, w in enumerate((136, 66, 78, 92)):
+            self.table_cc_regimes.setColumnWidth(col, w)
+        self.table_cc_regimes.verticalHeader().setVisible(False)
+        self.table_cc_regimes.verticalHeader().setDefaultSectionSize(20)
+        self.table_cc_regimes.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerItem)
+        self.table_cc_regimes.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table_cc_regimes.setFixedHeight(130)
+        out_lay.addWidget(self.table_cc_regimes)
+
+        # Three-Pillar Advisory Feedback Flags
+        p_row = QHBoxLayout()
+        p_row.setSpacing(6)
+
+        def _make_pillar_card(title: str) -> QLabel:
+            pf = QFrame()
+            pf.setStyleSheet("QFrame { background-color: #0D0D0D; border: 1px solid #2B2B2B; border-radius: 5px; }")
+            pl = QVBoxLayout(pf)
+            pl.setContentsMargins(6, 4, 6, 4)
+            pl.setSpacing(2)
+            pt = QLabel(title)
+            pt.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+            pt.setStyleSheet("color: #A855F7; border: none;")
+            pv = QLabel("—")
+            pv.setWordWrap(True)
+            pv.setFont(QFont("Consolas", 7))
+            pv.setStyleSheet("color: #CBD5E1; border: none;")
+            pl.addWidget(pt)
+            pl.addWidget(pv)
+            p_row.addWidget(pf, stretch=1)
+            return pv
+
+        self.lbl_cc_pillar_sup = _make_pillar_card("SUPERVISED FEEDBACK")
+        self.lbl_cc_pillar_unsup = _make_pillar_card("UNSUPERVISED FEEDBACK")
+        self.lbl_cc_pillar_rl = _make_pillar_card("RL ADVISORY FEEDBACK")
+        out_lay.addLayout(p_row)
+
+        self.lbl_cc_autolock = QLabel("auto_retrain=False  •  auto_promotion=False  •  rl.advisory_only=True  •  unsup.cluster_alpha_weight=0.0")
+        self.lbl_cc_autolock.setWordWrap(True)
+        self.lbl_cc_autolock.setFont(QFont("Consolas", 7, QFont.Weight.Bold))
+        self.lbl_cc_autolock.setStyleSheet("color: #C084FC; border: none;")
+        out_lay.addWidget(self.lbl_cc_autolock)
+
+        mid_split.addWidget(out_box, stretch=56)
+
+        # Right Panel: Risk Governance & Operator Recovery
+        risk_box = QGroupBox("Risk Governance && Explicit Operator Recovery")
+        risk_box.setStyleSheet(
+            "QGroupBox { background-color: #141414; color: #F2F2F2; border: 1px solid #2B2B2B; "
+            "border-radius: 6px; margin-top: 6px; padding-top: 10px; font-weight: bold; font-size: 10px; }"
+            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #EF4444; }"
+        )
+        risk_lay = QVBoxLayout(risk_box)
+        risk_lay.setContentsMargins(8, 5, 8, 6)
+        risk_lay.setSpacing(4)
+
+        r_top = QHBoxLayout()
+        r_top.setSpacing(8)
+        self.lbl_cc_risk_status = QLabel("CHECKING...")
+        self.lbl_cc_risk_status.setStyleSheet(get_badge_stylesheet("CACHED"))
+        r_top.addWidget(self.lbl_cc_risk_status)
+        self.lbl_cc_halted_ccys = QLabel("Halted: —")
+        self.lbl_cc_halted_ccys.setFont(QFont("Consolas", 8, QFont.Weight.Bold))
+        self.lbl_cc_halted_ccys.setStyleSheet("color: #F2F2F2; border: none;")
+        r_top.addWidget(self.lbl_cc_halted_ccys)
+        r_top.addStretch()
+        self.lbl_cc_risk_audit = QLabel("Audit: 0")
+        self.lbl_cc_risk_audit.setFont(QFont("Consolas", 8))
+        self.lbl_cc_risk_audit.setStyleSheet("color: #A0A0A0; border: none;")
+        r_top.addWidget(self.lbl_cc_risk_audit)
+        risk_lay.addLayout(r_top)
+
+        self.lbl_cc_risk_reasons = QLabel("Actual Halt Reasons: —")
+        self.lbl_cc_risk_reasons.setWordWrap(True)
+        self.lbl_cc_risk_reasons.setFont(QFont("Consolas", 8))
+        self.lbl_cc_risk_reasons.setStyleSheet(
+            "background-color: #0D0D0D; color: #FCA5A5; border: 1px solid #2B2B2B; border-radius: 4px; padding: 6px;"
+        )
+        risk_lay.addWidget(self.lbl_cc_risk_reasons)
+
+        self.table_cc_risk = QTableWidget(0, 7)
+        self.table_cc_risk.setHorizontalHeaderLabels([
+            "Ccy", "Status", "Halted", "Risk", "Equity", "Limit", "Headroom"
+        ])
+        rk_hdr = self.table_cc_risk.horizontalHeader()
+        rk_hdr.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        rk_hdr.setStretchLastSection(True)
+        for col, w in enumerate((42, 126, 46, 62, 78, 62)):
+            self.table_cc_risk.setColumnWidth(col, w)
+        self.table_cc_risk.verticalHeader().setVisible(False)
+        self.table_cc_risk.verticalHeader().setDefaultSectionSize(22)
+        self.table_cc_risk.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table_cc_risk.setFixedHeight(74)
+        risk_lay.addWidget(self.table_cc_risk)
+
+        self.lbl_cc_risk_limits = QLabel("Limits (Read-Only): —")
+        self.lbl_cc_risk_limits.setWordWrap(True)
+        self.lbl_cc_risk_limits.setFont(QFont("Consolas", 7))
+        self.lbl_cc_risk_limits.setStyleSheet("color: #A0A0A0; border: none;")
+        risk_lay.addWidget(self.lbl_cc_risk_limits)
+
+        self.lbl_cc_risk_reqs = QLabel("Recovery Preconditions: —")
+        self.lbl_cc_risk_reqs.setWordWrap(True)
+        self.lbl_cc_risk_reqs.setFont(QFont("Segoe UI", 8))
+        self.lbl_cc_risk_reqs.setStyleSheet(
+            "background-color: #0D0D0D; color: #CBD5E1; border: 1px solid #2B2B2B; border-radius: 4px; padding: 5px;"
+        )
+        risk_lay.addWidget(self.lbl_cc_risk_reqs)
+
+        self.lbl_cc_risk_updated = QLabel("State Updated: —  |  Live Trading: False  |  Risk Tokens Enforced: True")
+        self.lbl_cc_risk_updated.setFont(QFont("Consolas", 7))
+        self.lbl_cc_risk_updated.setStyleSheet("color: #707070; border: none;")
+        risk_lay.addWidget(self.lbl_cc_risk_updated)
+
+        r_btn_row = QHBoxLayout()
+        r_btn_row.setSpacing(8)
+        self.btn_cc_authorize_recovery = QPushButton("Authorize Paper-Risk Recovery...")
+        self.btn_cc_authorize_recovery.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+        self.btn_cc_authorize_recovery.setStyleSheet(
+            "QPushButton { background-color: #2A0E0E; color: #FECACA; border: 1px solid #EF4444; "
+            "border-radius: 4px; padding: 6px 12px; }"
+            "QPushButton:hover { background-color: #EF4444; color: #FFFFFF; }"
+        )
+        self.btn_cc_authorize_recovery.clicked.connect(self._on_cc_authorize_recovery_clicked)
+        r_btn_row.addWidget(self.btn_cc_authorize_recovery)
+
+        self.lbl_cc_recovery_feedback = QLabel("Explicit operator phrase required (never auto-resets).")
+        self.lbl_cc_recovery_feedback.setWordWrap(True)
+        self.lbl_cc_recovery_feedback.setFont(QFont("Segoe UI", 8))
+        self.lbl_cc_recovery_feedback.setStyleSheet("color: #A0A0A0; border: none;")
+        r_btn_row.addWidget(self.lbl_cc_recovery_feedback, stretch=1)
+        risk_lay.addLayout(r_btn_row)
+        risk_lay.addStretch()
+
+        mid_split.addWidget(risk_box, stretch=44)
+        layout.addLayout(mid_split)
+
+        # -----------------------------------------------------------------
+        # 4. Background Collector & Services Bar
+        # -----------------------------------------------------------------
+        coll_box = QGroupBox("Background Collector && Native Services")
+        coll_box.setStyleSheet(
+            "QGroupBox { background-color: #141414; color: #F2F2F2; border: 1px solid #2B2B2B; "
+            "border-radius: 6px; margin-top: 6px; padding-top: 10px; font-weight: bold; font-size: 10px; }"
+            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #22C55E; }"
+        )
+        coll_lay = QVBoxLayout(coll_box)
+        coll_lay.setContentsMargins(8, 5, 8, 6)
+        coll_lay.setSpacing(4)
+
+        self.lbl_cc_collector = QLabel(
+            "State=— | Running=False | Paused=False | LastOK=— | Backoff=NONE | Gaps=0 | Fails=0 | ProviderHealth=—"
+        )
+        self.lbl_cc_collector.setWordWrap(True)
+        self.lbl_cc_collector.setFont(QFont("Consolas", 8))
+        self.lbl_cc_collector.setStyleSheet(
+            "background-color: #0D0D0D; color: #FDE68A; border: 1px solid #2B2B2B; border-radius: 4px; padding: 5px;"
+        )
+        coll_lay.addWidget(self.lbl_cc_collector)
+
+        self.cc_services_grid = QGridLayout()
+        self.cc_services_grid.setContentsMargins(0, 0, 0, 0)
+        self.cc_services_grid.setHorizontalSpacing(6)
+        self.cc_services_grid.setVerticalSpacing(4)
+        self._cc_service_labels: dict[str, QLabel] = {}
+        coll_lay.addLayout(self.cc_services_grid)
+
+        btn_bar = QHBoxLayout()
+        btn_bar.setSpacing(6)
+        self.btn_cc_refresh = QPushButton("Refresh")
+        self.btn_cc_collect_tick = QPushButton("Collect Tick")
+        self.btn_cc_start = QPushButton("Start")
+        self.btn_cc_pause = QPushButton("Pause")
+        self.btn_cc_resume = QPushButton("Resume")
+        self.btn_cc_stop = QPushButton("Stop")
+
+        for b in (
+            self.btn_cc_refresh,
+            self.btn_cc_collect_tick,
+            self.btn_cc_start,
+            self.btn_cc_pause,
+            self.btn_cc_resume,
+            self.btn_cc_stop,
+        ):
+            b.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+            b.setStyleSheet(
+                "QPushButton { background-color: #1B1B1B; color: #F2F2F2; border: 1px solid #2B2B2B; "
+                "border-radius: 4px; padding: 4px 12px; }"
+                "QPushButton:hover { background-color: #242424; border-color: #3987FF; color: #55A9FF; }"
+            )
+            btn_bar.addWidget(b)
+
+        self.btn_cc_refresh.clicked.connect(self._refresh_command_center)
+        self.btn_cc_collect_tick.clicked.connect(self._on_cc_collect_tick_clicked)
+        self.btn_cc_start.clicked.connect(lambda: self._on_cc_collector_action("start"))
+        self.btn_cc_pause.clicked.connect(lambda: self._on_cc_collector_action("pause"))
+        self.btn_cc_resume.clicked.connect(lambda: self._on_cc_collector_action("resume"))
+        self.btn_cc_stop.clicked.connect(lambda: self._on_cc_collector_action("stop"))
+
+        self.lbl_cc_collector_feedback = QLabel("Idle (single-flight, non-blocking).")
+        self.lbl_cc_collector_feedback.setWordWrap(True)
+        self.lbl_cc_collector_feedback.setFont(QFont("Consolas", 8))
+        self.lbl_cc_collector_feedback.setStyleSheet("color: #93C5FD; border: none; padding-left: 8px;")
+        btn_bar.addWidget(self.lbl_cc_collector_feedback, stretch=1)
+        coll_lay.addLayout(btn_bar)
+        layout.addWidget(coll_box)
+
+        layout.addStretch()
+        scroll.setWidget(container)
+        outer.addWidget(scroll)
+
+        # Populate initial read-only telemetry without starting background workers
+        self._refresh_command_center()
+
+    def _refresh_command_center(self) -> None:
+        """Read-only refresh of the Command Center tab from controller snapshot."""
+        if not hasattr(self, "table_cc_markets"):
             return
-        self._retire_worker(self._dm_worker)
-        self._dm_worker = DualMindCritiqueWorker(self.controller, sym, tf, hz, parent=self)
-        self._dm_worker.critique_ready.connect(self._on_dualmind_critique_ready)
-        self._dm_worker.start()
-
-    def _on_dualmind_critique_ready(self, payload: Any) -> None:
-        self.btn_dm_request.setEnabled(True)
-        self.btn_dm_request.setText("🧠 Request DualMind Critique")
-        if isinstance(payload, dict):
-            self._populate_dualmind_critique_screen(payload)
-
-    def _refresh_dualmind_screen(self) -> None:
-        if hasattr(self, "lbl_dm_active_sym"):
-            self.lbl_dm_active_sym.setText(f"ACTIVE INSTRUMENT: {self.active_symbol}")
-            self._on_request_dualmind_critique()
-
-    def _populate_dualmind_critique_screen(self, data: dict[str, Any]) -> None:
+        if not hasattr(self.controller, "get_command_center_snapshot"):
+            self.lbl_cc_updated.setText("Snapshot unavailable on controller")
+            return
         try:
-            jp = data.get("jarvis_proposal") or data.get("quantitative_proposal") or {}
-            dm = data.get("dualmind_critique") or data.get("critique") or {}
-            meta = data.get("bridge_metadata") or data.get("integration_status") or {}
+            snap = self.controller.get_command_center_snapshot()
+        except Exception as exc:
+            self.lbl_cc_updated.setText(f"Snapshot error: {exc}")
+            return
+        if isinstance(snap, dict):
+            self._last_cc_snapshot = snap
+            self._populate_command_center(snap)
 
-            # Classify Provenance strictly from trusted execution evidence
-            # (Phase 11B.2 Anti-Forgery & Trusted Inference Boundary)
-            status_token = str(data.get("status") or "").upper()
-            raw_prov = str(
-                data.get("provenance")
-                or dm.get("provenance")
-                or meta.get("critique_source")
-                or ""
-            ).strip().upper()
+    def _populate_command_center(self, snap: dict[str, Any]) -> None:
+        gov = snap.get("governance") if isinstance(snap.get("governance"), dict) else {}
+        risk = snap.get("risk") if isinstance(snap.get("risk"), dict) else {}
+        outcomes = snap.get("outcomes") if isinstance(snap.get("outcomes"), dict) else {}
+        coll = snap.get("collector") if isinstance(snap.get("collector"), dict) else {}
+        services = snap.get("services") if isinstance(snap.get("services"), dict) else {}
+        safety = snap.get("safety_flags") if isinstance(snap.get("safety_flags"), dict) else {}
+        markets = snap.get("markets") if isinstance(snap.get("markets"), list) else []
 
-            telem = data.get("telemetry") or dm.get("telemetry") or {}
-            if not isinstance(telem, dict):
-                telem = {}
+        # 1. Header & Safety Flags
+        app_ver = str(snap.get("app_version") or APP_VERSION)
+        if hasattr(self, "lbl_badge"):
+            self.lbl_badge.setText(f"INSTITUTIONAL v{app_ver}")
+        if hasattr(self, "lbl_sys_runtime"):
+            self.lbl_sys_runtime.setText(
+                f"JARVIS Desktop v{app_ver} (Windows Native Edition)  |  "
+                f"Python: {sys.version.split()[0]}  |  "
+                f"PySide6 (Qt 6): Active  |  "
+                f"Process ID: {os.getpid()}  |  "
+                f"Single-Instance Lock: {DESKTOP_LOCK_PATH}  |  "
+                f"Log Output: {DESKTOP_LOG_PATH}"
+            )
+        gv = gov.get("governance_version") or "UNAVAILABLE"
+        cyc = gov.get("cycle_count")
+        cyc_s = f"#{cyc}" if cyc is not None else "—"
+        self.lbl_cc_gov_badge.setText(f"GOV: {gv}  |  CYCLE: {cyc_s}  |  {gov.get('research_status') or 'IDLE'}")
+        exec_perm = bool(gov.get("execution_permitted", False))
+        self.lbl_cc_readonly_badge.setText(f"READ-ONLY  •  ExecPerm={exec_perm}")
+        ts = str(snap.get("generated_at_utc") or "—")
+        if len(ts) > 19:
+            ts = ts[:19].replace("T", " ") + " UTC"
+        self.lbl_cc_updated.setText(f"Updated: {ts}")
 
-            tokens = telem.get("tokens_consumed", 0) or 0
-            rounds = telem.get("rounds_executed", 0) or 0
-            model_id = str(telem.get("primary_model_id") or "").lower()
-            is_llm_exec = bool(
-                data.get("is_llm_execution") is True
-                or dm.get("is_llm_execution") is True
-                or telem.get("is_llm_execution") is True
+        if safety:
+            for idx, (fk, fv) in enumerate(safety.items()):
+                lbl = self._cc_safety_labels.get(fk)
+                if lbl is None:
+                    lbl = QLabel()
+                    lbl.setFont(QFont("Consolas", 7, QFont.Weight.Bold))
+                    self.cc_safety_grid.addWidget(lbl, idx // 3, idx % 3)
+                    self._cc_safety_labels[fk] = lbl
+                bval = bool(fv)
+                lbl.setText(f"{fk}={bval}")
+                is_safe = bval if "ENFORCE_" in fk else (not bval)
+                if is_safe:
+                    lbl.setStyleSheet(
+                        "background-color: #142918; color: #22C55E; border: 1px solid #1B4D27; "
+                        "border-radius: 3px; padding: 2px 6px;"
+                    )
+                else:
+                    lbl.setStyleSheet(
+                        "background-color: #2A0E0E; color: #EF4444; border: 1px solid #7F1D1D; "
+                        "border-radius: 3px; padding: 2px 6px;"
+                    )
+
+        # 2. Multi-Market Intelligence Matrix
+        self.table_cc_markets.setRowCount(len(markets))
+        for r_idx, row in enumerate(markets):
+            mkt = str(row.get("market", "—"))
+            avail = str(row.get("availability", "UNAVAILABLE"))
+            fresh = str(row.get("freshness", "UNAVAILABLE")).upper()
+            regime = str(row.get("regime", "—"))
+            dec = str(row.get("governed_decision", "—"))
+            rgate = str(row.get("risk_gate", "—"))
+            ex_p = str(bool(row.get("execution_permitted", False)))
+            prov = str(row.get("provenance", "—"))
+            details = row.get("details") if isinstance(row.get("details"), dict) else {}
+            if mkt.upper() == "QUOTEX" and "OTC" not in prov.upper():
+                prov = f"OTC ISOLATED • {prov}"
+            tip = json.dumps(details, indent=2, default=str) if details else prov
+            vals = [mkt, avail, fresh, regime, dec, rgate, ex_p, prov]
+            for c_idx, val in enumerate(vals):
+                it = QTableWidgetItem(val)
+                it.setToolTip(tip)
+                if c_idx == 0:
+                    f = it.font()
+                    f.setBold(True)
+                    it.setFont(f)
+                    it.setForeground(QColor("#F87171" if mkt.upper() == "QUOTEX" else "#3987FF"))
+                elif c_idx == 2:
+                    clr = (
+                        "#22C55E" if fresh == "LIVE"
+                        else ("#3987FF" if fresh == "CACHED"
+                              else ("#D6A84B" if fresh in ("DELAYED", "STALE") else "#EF4444"))
+                    )
+                    it.setForeground(QColor(clr))
+                elif c_idx == 4:
+                    u_dec = dec.upper()
+                    clr = (
+                        "#22C55E" if u_dec == "BUY"
+                        else ("#EF4444" if u_dec == "SELL" else "#D6A84B")
+                    )
+                    it.setForeground(QColor(clr))
+                elif c_idx == 5:
+                    u_rg = rgate.upper()
+                    clr = (
+                        "#EF4444" if ("HALT" in u_rg or "BLOCK" in u_rg or "QUAR" in u_rg or "OVER_LIMIT" in u_rg)
+                        else ("#22C55E" if u_rg in ("CLEAR", "PASS", "OK", "ALLOWED") else "#D6A84B")
+                    )
+                    it.setForeground(QColor(clr))
+                elif c_idx == 6:
+                    it.setForeground(QColor("#EF4444" if ex_p == "True" else "#A0A0A0"))
+                self.table_cc_markets.setItem(r_idx, c_idx, it)
+
+        # 3A. Decision Governance & Outcome Intelligence
+        self.lbl_cc_dec_total.setText(str(outcomes.get("decisions_total", 0)))
+        self.lbl_cc_dec_resolved.setText(str(outcomes.get("resolved", 0)))
+        self.lbl_cc_dec_pending.setText(str(outcomes.get("pending", 0)))
+        self.lbl_cc_dec_unresolved.setText(str(outcomes.get("unresolved", 0)))
+        self.lbl_cc_out_source.setText(str(outcomes.get("source") or "UNAVAILABLE"))
+
+        hyp = outcomes.get("hypothetical_abstention") if isinstance(outcomes.get("hypothetical_abstention"), dict) else {}
+        hyp_label = str(hyp.get("label") or "HYPOTHETICAL — NOT EXECUTION P&L")
+        is_hyp = bool(outcomes.get("counterfactual_is_hypothetical", hyp.get("counterfactual_is_hypothetical", True)))
+        mixed = bool(outcomes.get("mixed_with_execution_pnl", hyp.get("mixed_with_execution_pnl", False)))
+        self.lbl_cc_hyp_header.setText(
+            f"{hyp_label}  (counterfactual_is_hypothetical={is_hyp} • mixed_with_execution_pnl={mixed})"
+        )
+        saved_n = hyp.get("saved_loss_count", 0)
+        saved_bps = float(hyp.get("hypothetical_saved_loss_bps_total", 0.0) or 0.0)
+        miss_n = hyp.get("missed_opportunity_count", 0)
+        miss_bps = float(hyp.get("hypothetical_missed_regret_bps_total", 0.0) or 0.0)
+        neut_n = hyp.get("neutral_abstention_count", 0)
+        prec = hyp.get("abstention_saved_loss_precision_pct")
+        prec_s = f"{float(prec):.1f}%" if prec is not None else "N/A"
+        self.lbl_cc_hyp_stats.setText(
+            f"Saved Losses: {saved_n} ({saved_bps:+.2f} bps)  |  "
+            f"Missed Opps: {miss_n} ({miss_bps:.2f} bps)  |  "
+            f"Neutral: {neut_n}  |  Saved-Loss Precision: {prec_s}"
+        )
+
+        reg_map = outcomes.get("regime_outcomes") if isinstance(outcomes.get("regime_outcomes"), dict) else {}
+        reg_items = sorted(
+            reg_map.items(),
+            key=lambda kv: (-int((kv[1] or {}).get("resolved_count", 0) or 0), str(kv[0])),
+        )
+        self.table_cc_regimes.setRowCount(len(reg_items))
+        for r_idx, (r_name, r_data) in enumerate(reg_items):
+            rd = r_data if isinstance(r_data, dict) else {}
+            acc = rd.get("accuracy_pct")
+            net = rd.get("mean_actual_net_bps")
+            cb = rd.get("cal_bias_bps")
+            vals = [
+                str(r_name),
+                str(rd.get("resolved_count", 0)),
+                f"{float(acc):.1f}%" if acc is not None else "—",
+                f"{float(net):+.2f}" if net is not None else "—",
+                f"{float(cb):+.2f}" if cb is not None else "—",
+            ]
+            for c_idx, val in enumerate(vals):
+                it = QTableWidgetItem(val)
+                if c_idx == 3 and net is not None:
+                    it.setForeground(QColor("#22C55E" if float(net) > 0 else "#EF4444"))
+                self.table_cc_regimes.setItem(r_idx, c_idx, it)
+
+        tp = outcomes.get("three_pillar_feedback") if isinstance(outcomes.get("three_pillar_feedback"), dict) else {}
+        sup = tp.get("supervised") if isinstance(tp.get("supervised"), dict) else {}
+        uns = tp.get("unsupervised") if isinstance(tp.get("unsupervised"), dict) else {}
+        rl = tp.get("reinforcement_learning") if isinstance(tp.get("reinforcement_learning"), dict) else (tp.get("rl") if isinstance(tp.get("rl"), dict) else {})
+        auto_ret = bool(outcomes.get("auto_retrain", tp.get("auto_retrain_enabled", False)))
+        auto_pro = bool(outcomes.get("auto_promotion", tp.get("auto_promotion_enabled", False)))
+        self.lbl_cc_pillar_sup.setText(
+            f"rows={sup.get('eligible_resolved_rows', 0)} • ready={sup.get('ready_for_research_dataset', False)}\n"
+            f"cal_bias={sup.get('calibration_bias_bps', '—')}bps • auto_retrain={sup.get('auto_retrain_enabled', auto_ret)}"
+        )
+        warn_units = list(uns.get("regime_collapse_warning_units") or [])
+        self.lbl_cc_pillar_unsup.setText(
+            f"regimes={uns.get('observed_regimes_count', 0)} • alpha_w={uns.get('cluster_alpha_weight', 0.0)}\n"
+            f"collapse_warn={len(warn_units)} ({','.join(warn_units) if warn_units else 'none'})"
+        )
+        rl_adv = bool(rl.get("advisory_only", True))
+        self.lbl_cc_pillar_rl.setText(
+            f"advisory_only={rl_adv} • exec_auth={rl.get('execution_authority', False)}\n"
+            f"promo_auth={rl.get('model_promotion_authority', False)} • auto_promotion={auto_pro}"
+        )
+        self.lbl_cc_autolock.setText(
+            f"Governance Locks: auto_retrain={auto_ret}  •  auto_promotion={auto_pro}  •  "
+            f"rl.advisory_only={rl_adv}  •  unsup.cluster_alpha_weight={uns.get('cluster_alpha_weight', 0.0)}"
+        )
+
+        # 3B. Risk Governance & Operator Recovery
+        is_halted = bool(risk.get("is_halted", False))
+        halted_ccys = list(risk.get("halted_currency_list") or [])
+        status_map = risk.get("status_by_currency") if isinstance(risk.get("status_by_currency"), dict) else {}
+        if not risk.get("available", False):
+            r_badge_txt = "UNAVAILABLE"
+            r_badge_style = get_badge_stylesheet("CACHED")
+        elif is_halted:
+            r_badge_txt = "OVER_LIMIT_HALTED"
+            r_badge_style = get_badge_stylesheet("ERROR")
+        elif any("OPERATOR_CLEARED" in str(v) for v in status_map.values()):
+            r_badge_txt = "OPERATOR_CLEARED_MONITOR"
+            r_badge_style = get_badge_stylesheet("STALE")
+        else:
+            r_badge_txt = "CLEAR"
+            r_badge_style = get_badge_stylesheet("LIVE")
+        self.lbl_cc_risk_status.setText(r_badge_txt)
+        self.lbl_cc_risk_status.setStyleSheet(r_badge_style)
+        self.lbl_cc_halted_ccys.setText(f"Halted: {', '.join(halted_ccys) if halted_ccys else 'NONE'}")
+        self.lbl_cc_risk_audit.setText(f"Audit Records: {risk.get('audit_records_count', 0)}")
+
+        reasons = list(risk.get("halt_reasons") or [])
+        breaches = list(risk.get("active_breaches") or [])
+        r_lines: list[str] = []
+        if risk.get("error"):
+            r_lines.append(f"Error: {risk.get('error')}")
+        if reasons:
+            r_lines.append("Halt Reasons: " + " | ".join(str(x) for x in reasons))
+        if breaches:
+            r_lines.append("Active Breaches: " + " | ".join(str(x) for x in breaches))
+        if not r_lines:
+            r_lines.append("Halt Reasons: None recorded (monitoring active).")
+        self.lbl_cc_risk_reasons.setText("\n".join(r_lines))
+
+        risk_map = risk.get("risk_by_currency") if isinstance(risk.get("risk_by_currency"), dict) else {}
+        eq_map = risk.get("equity_by_currency") if isinstance(risk.get("equity_by_currency"), dict) else {}
+        lim_map = risk.get("limits_by_currency") if isinstance(risk.get("limits_by_currency"), dict) else {}
+        halted_map = risk.get("halted_currencies") if isinstance(risk.get("halted_currencies"), dict) else {}
+        all_ccys = sorted(set(status_map) | set(risk_map) | set(eq_map) | set(lim_map) | set(halted_map))
+        self.table_cc_risk.setRowCount(len(all_ccys))
+        for r_idx, ccy in enumerate(all_ccys):
+            st_c = str(status_map.get(ccy, "UNKNOWN"))
+            h_c = bool(halted_map.get(ccy, False))
+            rk_v = float(risk_map.get(ccy, 0.0) or 0.0)
+            eq_v = float(eq_map.get(ccy, 0.0) or 0.0)
+            lm_v = float(lim_map.get(ccy, 0.0) or 0.0)
+            hd_v = lm_v - rk_v
+            vals = [ccy, st_c, "YES" if h_c else "NO", f"{rk_v:,.2f}", f"{eq_v:,.2f}", f"{lm_v:,.2f}", f"{hd_v:+,.2f}"]
+            for c_idx, val in enumerate(vals):
+                it = QTableWidgetItem(val)
+                if c_idx == 1:
+                    it.setForeground(QColor("#EF4444" if "HALT" in st_c else ("#D6A84B" if "MONITOR" in st_c else "#22C55E")))
+                elif c_idx == 2:
+                    it.setForeground(QColor("#EF4444" if h_c else "#22C55E"))
+                elif c_idx == 6:
+                    it.setForeground(QColor("#22C55E" if hd_v >= 0 else "#EF4444"))
+                self.table_cc_risk.setItem(r_idx, c_idx, it)
+
+        l_ro = risk.get("limits_readonly") if isinstance(risk.get("limits_readonly"), dict) else {}
+        if l_ro:
+            self.lbl_cc_risk_limits.setText(
+                f"Limits (Read-Only): risk/trade={float(l_ro.get('max_risk_per_trade_pct', 0))*100:.1f}% • "
+                f"max_pos={l_ro.get('max_open_positions', '—')} • lev={l_ro.get('max_portfolio_leverage', '—')}x • "
+                f"daily_dd={float(l_ro.get('daily_drawdown_limit_pct', 0))*100:.1f}% • "
+                f"max_dd={float(l_ro.get('max_drawdown_limit_pct', 0))*100:.1f}% • "
+                f"min_rr={l_ro.get('min_risk_reward_ratio', '—')} • sector={float(l_ro.get('max_sector_exposure_pct', 0))*100:.0f}%"
+            )
+        reqs = list(risk.get("recovery_requirements") or [])
+        self.lbl_cc_risk_reqs.setText(
+            "Recovery Preconditions:\n" + "\n".join(f"• {q}" for q in reqs[:4])
+            if reqs else "Recovery Preconditions: Operator name, reason >= 8 chars, exact phrase required."
+        )
+        self.lbl_cc_risk_updated.setText(
+            f"State Updated: {risk.get('updated_at') or '—'}  |  "
+            f"live_trading_enabled={bool(risk.get('live_trading_enabled', False))}  |  "
+            f"risk_tokens_enforced={bool(risk.get('risk_tokens_enforced', True))}"
+        )
+
+        # 4. Background Collector & Services Bar
+        p_hlth = coll.get("provider_health") if isinstance(coll.get("provider_health"), dict) else {}
+        p_str = " | ".join(f"{k}:{v}" for k, v in p_hlth.items()) if p_hlth else "—"
+        last_ok = str(coll.get("last_successful_collection_utc") or "NEVER")
+        if len(last_ok) > 19:
+            last_ok = last_ok[:19].replace("T", " ") + " UTC"
+        bo = str(coll.get("backoff_until_utc") or "NONE")
+        lbl_cc_prov_str = (
+            f"State={coll.get('freshness_state', 'UNAVAILABLE')} | Running={bool(coll.get('running', False))} | "
+            f"Paused={bool(coll.get('paused', False))} | LastOK={last_ok} | Backoff={bo} | "
+            f"Gaps={coll.get('missing_intervals', 0)} | Fails={coll.get('consecutive_failures', 0)} | "
+            f"ProviderHealth=[{p_str}]"
+        )
+        self.lbl_cc_collector.setText(lbl_cc_prov_str)
+
+        for idx, (sk, sv) in enumerate(services.items()):
+            lbl = self._cc_service_labels.get(sk)
+            if lbl is None:
+                lbl = QLabel()
+                lbl.setFont(QFont("Consolas", 7, QFont.Weight.Bold))
+                self.cc_services_grid.addWidget(lbl, idx // 3, idx % 3)
+                self._cc_service_labels[sk] = lbl
+            sv_s = str(sv).upper()
+            lbl.setText(f"{sk}={sv_s}")
+            is_run = sv_s in ("RUNNING", "ACTIVE", "HEALTHY")
+            lbl.setStyleSheet(
+                "background-color: #142918; color: #22C55E; border: 1px solid #1B4D27; border-radius: 3px; padding: 2px 6px;"
+                if is_run else
+                "background-color: #0D0D0D; color: #A0A0A0; border: 1px solid #2B2B2B; border-radius: 3px; padding: 2px 6px;"
             )
 
-            # Check for contradictory provenance declarations across payload layers
-            declared_provs = {
-                str(p).strip().upper()
-                for p in [data.get("provenance"), dm.get("provenance"), meta.get("critique_source")]
-                if p
-            }
-            has_contradictory_provenance = len(declared_provs) > 1
+    def _on_cc_authorize_recovery_clicked(self) -> None:
+        """Open explicit confirmation dialog before invoking authorize_paper_risk_recovery()."""
+        if not hasattr(self.controller, "get_paper_risk_diagnostics"):
+            QMessageBox.warning(self, "Unavailable", "Risk diagnostics service is unavailable.")
+            return
+        try:
+            diag = self.controller.get_paper_risk_diagnostics() or {}
+        except Exception as exc:
+            QMessageBox.warning(self, "Diagnostics Error", f"Could not read paper-risk diagnostics:\n{exc}")
+            return
 
-            # Strict verification:
-            # Genuine LLM evidence requires: explicit is_llm_execution flag, non-zero tokens, at least 1 round, and non-heuristic model
-            has_genuine_llm_evidence = (
-                is_llm_exec
-                and tokens > 0
-                and rounds >= 1
-                and model_id != ""
-                and "heuristic" not in model_id
+        dlg = PaperRiskRecoveryDialog(diag, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            self.lbl_cc_recovery_feedback.setText("Recovery cancelled by operator (no state changed).")
+            return
+
+        vals = dlg.payload()
+        try:
+            res = self.controller.authorize_paper_risk_recovery(
+                operator_name=vals["operator_name"],
+                confirmation_phrase=vals["confirmation_phrase"],
+                reason=vals["reason"],
+                currencies=vals["currencies"] or None,
             )
+        except Exception as exc:
+            self.lbl_cc_recovery_feedback.setText(f"Recovery blocked: {exc}")
+            self.lbl_cc_recovery_feedback.setStyleSheet("color: #EF4444; border: none;")
+            QMessageBox.warning(self, "Recovery Blocked", str(exc))
+            return
 
-            if status_token in ("ERROR", "TIMEOUT", "UNAVAILABLE", "DISCONNECTED") or has_contradictory_provenance:
-                prov_state = "CRITIQUE_UNAVAILABLE"
-            elif raw_prov == "LLM_CRITIQUE" and has_genuine_llm_evidence:
-                prov_state = "LLM_CRITIQUE"
-            elif (
-                raw_prov in ("HEURISTIC_CRITIQUE", "HEURISTIC")
-                or (raw_prov == "LLM_CRITIQUE" and not has_genuine_llm_evidence)
-            ):
-                # When heuristic or demoted from false/unverified LLM claim:
-                # Must NOT claim LLM_CRITIQUE.
-                # If valid critique body/verdict exists, display as HEURISTIC_CRITIQUE.
-                # If critique body is absent, fail closed to CRITIQUE_UNAVAILABLE.
-                if dm.get("advisory_verdict") or dm.get("verdict"):
-                    prov_state = "HEURISTIC_CRITIQUE"
-                else:
-                    prov_state = "CRITIQUE_UNAVAILABLE"
-            else:
-                # Missing, invalid, or unknown provenance fails closed
-                prov_state = "CRITIQUE_UNAVAILABLE"
+        ok = bool(res.get("ok", False))
+        status = str(res.get("result_status", "UNKNOWN"))
+        if ok:
+            cleared = ", ".join(res.get("currencies_cleared") or [])
+            self.lbl_cc_recovery_feedback.setText(f"{status}: cleared [{cleared}] (live trading remains False).")
+            self.lbl_cc_recovery_feedback.setStyleSheet("color: #22C55E; border: none;")
+            QMessageBox.information(
+                self,
+                "Paper-Risk Recovery Recorded",
+                f"Status: {status}\nCleared: {cleared or 'None'}\nLive Trading Enabled: {res.get('live_trading_enabled', False)}",
+            )
+        else:
+            rej = "; ".join(str(x) for x in (res.get("rejection_reasons") or [res.get("error") or status]))
+            self.lbl_cc_recovery_feedback.setText(f"{status}: {rej}")
+            self.lbl_cc_recovery_feedback.setStyleSheet("color: #EF4444; border: none;")
+            QMessageBox.warning(self, "Recovery Rejected", f"Status: {status}\nReason: {rej}")
+        self._refresh_command_center()
 
-            # 1. Update Provenance Badge
-            if hasattr(self, "lbl_dm_provenance"):
-                if prov_state == "LLM_CRITIQUE":
-                    self.lbl_dm_provenance.setText("[PROVENANCE: LLM_CRITIQUE]")
-                    self.lbl_dm_provenance.setStyleSheet(
-                        "background-color: #3B0764; color: #D8B4FE; border: 1px solid #A855F7; padding: 2px 8px; border-radius: 4px; font-weight: bold;"
-                    )
-                elif prov_state == "HEURISTIC_CRITIQUE":
-                    self.lbl_dm_provenance.setText("[PROVENANCE: HEURISTIC_CRITIQUE]")
-                    self.lbl_dm_provenance.setStyleSheet(
-                        "background-color: #0C4A6E; color: #38BDF8; border: 1px solid #0284C7; padding: 2px 8px; border-radius: 4px; font-weight: bold;"
-                    )
-                else:
-                    self.lbl_dm_provenance.setText("[PROVENANCE: CRITIQUE_UNAVAILABLE]")
-                    self.lbl_dm_provenance.setStyleSheet(
-                        "background-color: #334155; color: #94A3B8; border: 1px solid #64748B; padding: 2px 8px; border-radius: 4px; font-weight: bold;"
-                    )
+    def _on_cc_collect_tick_clicked(self) -> None:
+        if not hasattr(self.controller, "run_microstructure_tick_now"):
+            self.lbl_cc_collector_feedback.setText("Collector tick method unavailable.")
+            return
+        if self._cc_worker is not None and self._cc_worker.isRunning():
+            self.lbl_cc_collector_feedback.setText("Tick already running (single-flight).")
+            return
+        self.btn_cc_collect_tick.setEnabled(False)
+        self.lbl_cc_collector_feedback.setText("Collecting microstructure tick asynchronously...")
+        self._retire_worker(self._cc_worker)
+        self._cc_worker = CommandCenterTaskWorker(
+            "collect_tick",
+            self.controller.run_microstructure_tick_now,
+            parent=self,
+            min_interval_sec=60.0,
+        )
+        self._cc_worker.task_finished.connect(self._on_cc_task_finished)
+        self._cc_worker.start()
 
-            # 2. Update Bridge Connection Status Badge
-            if hasattr(self, "lbl_dm_bridge_status"):
-                bridge_online = meta.get("bridge_active", False)
-                cb_status = str(meta.get("circuit_breaker_status", ""))
-                if bridge_online and "CLOSED" in cb_status:
-                    self.lbl_dm_bridge_status.setText(f"BRIDGE: CONNECTED (PORT {settings.BRIDGE_PORT})")
-                    self.lbl_dm_bridge_status.setStyleSheet(
-                        "background-color: #064E3B; color: #10B981; border: 1px solid #059669; padding: 2px 8px; border-radius: 4px;"
-                    )
-                elif bridge_online:
-                    self.lbl_dm_bridge_status.setText("BRIDGE: DEGRADED")
-                    self.lbl_dm_bridge_status.setStyleSheet(
-                        "background-color: #451A03; color: #F59E0B; border: 1px solid #D97706; padding: 2px 8px; border-radius: 4px;"
-                    )
-                else:
-                    self.lbl_dm_bridge_status.setText("BRIDGE: DISCONNECTED")
-                    self.lbl_dm_bridge_status.setStyleSheet(
-                        "background-color: #450A0A; color: #F87171; border: 1px solid #DC2626; padding: 2px 8px; border-radius: 4px;"
-                    )
+    def _on_cc_task_finished(self, label: str, payload: Any) -> None:
+        self.btn_cc_collect_tick.setEnabled(True)
+        if isinstance(payload, dict) and payload.get("ok"):
+            self.lbl_cc_collector_feedback.setText(f"Completed {label}.")
+        else:
+            err = payload.get("error", "unknown error") if isinstance(payload, dict) else "unknown error"
+            self.lbl_cc_collector_feedback.setText(f"{label} failed: {err}")
+        self._refresh_command_center()
 
-            # Left column: JARVIS
-            sig = jp.get("action") or jp.get("signal", "HOLD")
-            conf = jp.get("confidence_pct", 50)
-            self.lbl_dm_j_signal.setText(f"{sig}  ({conf}% Confidence)")
-            self.lbl_dm_j_signal.setStyleSheet(f"color: {'#22C55E' if sig=='BUY' else ('#EF4444' if sig=='SELL' else '#D6A84B')}; border: none;")
-            regime = jp.get("market_regime", "BALANCED")
-            self.lbl_dm_j_regime.setText(f"REGIME: {regime}")
-
-            ep = float(jp.get("entry_price", 0.0) or 0.0)
-            sl = float(jp.get("stop_loss", 0.0) or 0.0)
-            tp = float(jp.get("take_profit", 0.0) or 0.0)
-            lp = float(jp.get("last_price", ep) or ep)
-            self.lbl_dm_j_levels.setText(f"Price: ₹{lp:,.2f}  |  Entry: ₹{ep:,.2f}  |  Stop: ₹{sl:,.2f}  |  Target: ₹{tp:,.2f}")
-
-            why = jp.get("why_bullets", [])
-            self.txt_dm_j_details.setText("\n".join(f"• {w}" for w in why) if why else "• Quantitative features calculated.")
-
-            # Right column: DualMind
-            verdict = dm.get("verdict") or dm.get("advisory_verdict", "CONCUR")
-            self.lbl_dm_verdict.setText(f"VERDICT: {verdict}")
-            v_color = "#22C55E" if "CONCUR" in verdict or "CONFIRMED" in verdict else ("#D6A84B" if "CAUTION" in verdict or "DOWNSCALE" in verdict else ("#EF4444" if "DISSENT" in verdict else "#A0A0A0"))
-            self.lbl_dm_verdict.setStyleSheet(f"color: {v_color}; border: none;")
-
-            mult = float(dm.get("advisory_sizing_multiplier", 1.0) or 1.0)
-            self.lbl_dm_multiplier.setText(f"ADVISORY SIZING: {mult:.2f}x")
-
-            recom = dm.get("recommendation") or dm.get("synthesis_summary", "Independent review complete.")
-            self.lbl_dm_recom.setText(f"Recommendation: {recom}")
-
-            unc = dm.get("epistemic_uncertainty", "LOW")
-            unc_score = float(dm.get("uncertainty_score", 0.20) if isinstance(dm.get("uncertainty_score"), (int, float)) else 0.20)
-            self.lbl_dm_uncertainty.setText(f"UNCERTAINTY: {unc} ({unc_score:.2f})")
-
-            # Subtab 1: Supporting arguments
-            supp = dm.get("supporting_arguments", [])
-            self.txt_dm_supporting.setText("\n".join(f"• {s}" for s in supp) if supp else "No supporting arguments provided.")
-
-            # Subtab 2: Objections
-            objs = dm.get("objections", [])
-            self.table_dm_objections.setRowCount(len(objs))
-            for r_idx, o in enumerate(objs):
-                sev = o.get("severity", "LOW")
-                it_sev = QTableWidgetItem(sev)
-                it_sev.setForeground(QColor("#EF4444" if sev in ("HIGH", "CRITICAL") else ("#D6A84B" if sev == "MEDIUM" else "#22C55E")))
-                self.table_dm_objections.setItem(r_idx, 0, it_sev)
-                self.table_dm_objections.setItem(r_idx, 1, QTableWidgetItem(o.get("description", "")))
-                evid = o.get("evidence") or o.get("attribution") or o.get("code", "Verified telemetry")
-                self.table_dm_objections.setItem(r_idx, 2, QTableWidgetItem(evid))
-
-            # Subtab 3: Hypotheses
-            hyps = dm.get("alternative_hypotheses", [])
-            self.table_dm_hypotheses.setRowCount(len(hyps))
-            for r_idx, h in enumerate(hyps):
-                if isinstance(h, str):
-                    self.table_dm_hypotheses.setItem(r_idx, 0, QTableWidgetItem(h))
-                    self.table_dm_hypotheses.setItem(r_idx, 1, QTableWidgetItem("25%"))
-                    self.table_dm_hypotheses.setItem(r_idx, 2, QTableWidgetItem("BOS Invalidation"))
-                else:
-                    self.table_dm_hypotheses.setItem(r_idx, 0, QTableWidgetItem(h.get("scenario", "")))
-                    self.table_dm_hypotheses.setItem(r_idx, 1, QTableWidgetItem(f"{h.get('probability_pct', 0)}%"))
-                    self.table_dm_hypotheses.setItem(r_idx, 2, QTableWidgetItem(h.get("invalidation", "")))
-
-            # Subtab 4: Audit
-            import json
-            audit_dict = {
-                "instrument": data.get("symbol"),
-                "timeframe": data.get("timeframe"),
-                "horizon": data.get("horizon"),
-                "verdict": verdict,
-                "sizing_multiplier": mult,
-                "provenance": prov_state,
-                "bridge_metadata": meta,
-                "verified_read_only": True,
-            }
-            self.txt_dm_audit.setText(json.dumps(audit_dict, indent=2))
-        except Exception:
-            pass
+    def _on_cc_collector_action(self, action: str) -> None:
+        fn_map = {
+            "start": ("start_microstructure_collector", {"interval_sec": 300.0}),
+            "pause": ("pause_microstructure_collector", {}),
+            "resume": ("resume_microstructure_collector", {}),
+            "stop": ("stop_microstructure_collector", {}),
+        }
+        entry = fn_map.get(action)
+        if not entry:
+            return
+        method_name, kwargs = entry
+        fn = getattr(self.controller, method_name, None)
+        if fn is None:
+            self.lbl_cc_collector_feedback.setText(f"{method_name} unavailable.")
+            return
+        try:
+            fn(**kwargs)
+            self.lbl_cc_collector_feedback.setText(f"Collector action '{action}' completed.")
+        except Exception as exc:
+            self.lbl_cc_collector_feedback.setText(f"Collector '{action}' error: {exc}")
+        self._refresh_command_center()
 
     # =========================================================================
     # DEDICATED SCREEN: PORTFOLIO & RISK ENGINE
@@ -1991,12 +2581,12 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             s_lay.addLayout(box, row, col)
             return v
 
-        self.lbl_port_equity = _make_port_card(0, 0, "Total Equity (INR)", "₹10,24,500", "#3987FF")
-        self.lbl_port_equity_usd = _make_port_card(0, 1, "Total Equity (USD)", "$12,450", "#55A9FF")
-        self.lbl_port_realized = _make_port_card(0, 2, "Realized P&L", "+₹64,300", "#22C55E")
-        self.lbl_port_unrealized = _make_port_card(1, 0, "Unrealized P&L", "+₹12,450", "#22C55E")
-        self.lbl_port_margin = _make_port_card(1, 1, "Margin Used", "14.2% / 50% Max", "#D6A84B")
-        self.lbl_port_dd = _make_port_card(1, 2, "Current Drawdown", "1.8% / 10.0% Limit", "#A0A0A0")
+        self.lbl_port_equity = _make_port_card(0, 0, "Total Equity (INR)", "—", "#3987FF")
+        self.lbl_port_equity_usd = _make_port_card(0, 1, "Total Equity (USD)", "—", "#55A9FF")
+        self.lbl_port_realized = _make_port_card(0, 2, "Realized P&L", "—", "#A0A0A0")
+        self.lbl_port_unrealized = _make_port_card(1, 0, "Unrealized P&L", "—", "#A0A0A0")
+        self.lbl_port_margin = _make_port_card(1, 1, "Margin Used", "—", "#A0A0A0")
+        self.lbl_port_dd = _make_port_card(1, 2, "Current Drawdown", "—", "#A0A0A0")
         layout.addWidget(summary_frame)
 
         # Middle Split: Asset Allocation Table & Risk Management Controls
@@ -2490,170 +3080,30 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
 
         layout.addLayout(grid)
 
-        # DualMind Local Read-Only Bridge Box (Phase 1)
-        bridge_box = QGroupBox("DualMind Local Bridge (Read-Only Foundation)")
-        br_lay = QVBoxLayout(bridge_box)
-        br_lay.setSpacing(6)
-
-        self.chk_bridge_enabled = QCheckBox("Enable Local Read-Only Bridge (Default: OFF)")
-        self.chk_bridge_enabled.setChecked(bool(settings.ENABLE_LOCAL_BRIDGE))
-        self.chk_bridge_enabled.toggled.connect(self._on_bridge_enabled_toggled)
-        br_lay.addWidget(self.chk_bridge_enabled)
-
-        self.lbl_bridge_status = QLabel("Status: STOPPED (Loopback-Only, Read-Only Phase 1)")
-        self.lbl_bridge_status.setStyleSheet("color: #A0A0A0; font-weight: bold;")
-        br_lay.addWidget(self.lbl_bridge_status)
-
-        self.lbl_bridge_endpoint = QLabel(
-            f"Loopback Endpoint: http://{settings.BRIDGE_HOST}:{settings.BRIDGE_PORT}  |  Methods: GET-Only  |  Trading: DISABLED"
-        )
-        self.lbl_bridge_endpoint.setStyleSheet("color: #707070; font-family: 'Consolas', monospace; font-size: 11px;")
-        br_lay.addWidget(self.lbl_bridge_endpoint)
-
-        self.lbl_bridge_token_meta = QLabel("Token Metadata: None active")
-        self.lbl_bridge_token_meta.setStyleSheet("color: #A0A0A0; font-size: 11px;")
-        br_lay.addWidget(self.lbl_bridge_token_meta)
-
-        self.lbl_bridge_feedback = QLabel("")
-        self.lbl_bridge_feedback.setStyleSheet("color: #3987FF; font-size: 11px;")
-        br_lay.addWidget(self.lbl_bridge_feedback)
-
-        br_btn_row = QHBoxLayout()
-        br_btn_row.setSpacing(8)
-        self.btn_bridge_toggle_server = QPushButton("Start Bridge")
-        self.btn_bridge_toggle_server.clicked.connect(self._on_bridge_toggle_server)
-        self.btn_bridge_generate_token = QPushButton("Generate / Rotate Token")
-        self.btn_bridge_generate_token.clicked.connect(self._on_bridge_generate_token)
-        self.btn_bridge_copy_token = QPushButton("Copy Token")
-        self.btn_bridge_copy_token.clicked.connect(self._on_bridge_copy_token)
-        self.btn_bridge_revoke_token = QPushButton("Revoke Token")
-        self.btn_bridge_revoke_token.clicked.connect(self._on_bridge_revoke_token)
-        br_btn_row.addWidget(self.btn_bridge_toggle_server)
-        br_btn_row.addWidget(self.btn_bridge_generate_token)
-        br_btn_row.addWidget(self.btn_bridge_copy_token)
-        br_btn_row.addWidget(self.btn_bridge_revoke_token)
-        br_btn_row.addStretch()
-        br_lay.addLayout(br_btn_row)
-        layout.addWidget(bridge_box)
-
         # System Runtime Info Box
         sys_box = QGroupBox("Desktop Runtime & Platform Telemetry")
         s_lay = QVBoxLayout(sys_box)
         s_lay.setSpacing(4)
         info_str = (
-            f"JARVIS Desktop v2.4.0 (Windows Native Edition)  |  "
+            f"JARVIS Desktop v{APP_VERSION} (Windows Native Edition)  |  "
             f"Python: {sys.version.split()[0]}  |  "
             f"PySide6 (Qt 6): Active  |  "
             f"Process ID: {os.getpid()}  |  "
             f"Single-Instance Lock: {DESKTOP_LOCK_PATH}  |  "
             f"Log Output: {DESKTOP_LOG_PATH}"
         )
-        lbl_sys = QLabel(info_str)
-        lbl_sys.setStyleSheet("color: #707070; font-family: 'Consolas', monospace; font-size: 11px;")
-        s_lay.addWidget(lbl_sys)
+        self.lbl_sys_runtime = QLabel(info_str)
+        self.lbl_sys_runtime.setStyleSheet("color: #707070; font-family: 'Consolas', monospace; font-size: 11px;")
+        s_lay.addWidget(self.lbl_sys_runtime)
         layout.addWidget(sys_box)
         layout.addStretch()
 
         scroll.setWidget(container)
         outer_layout.addWidget(scroll)
-        self._refresh_bridge_settings_panel()
-
-    def _refresh_bridge_settings_panel(self) -> None:
-        if not hasattr(self, "lbl_bridge_status"):
-            return
-        try:
-            st = self.controller.get_bridge_status()
-        except Exception as exc:
-            self.lbl_bridge_status.setText(f"Status: Error ({exc})")
-            self.lbl_bridge_status.setStyleSheet("color: #EF4444; font-weight: bold;")
-            return
-
-        enabled = bool(st.get("enabled", False))
-        running = bool(st.get("running", False))
-        self.chk_bridge_enabled.blockSignals(True)
-        self.chk_bridge_enabled.setChecked(enabled)
-        self.chk_bridge_enabled.blockSignals(False)
-
-        if running and enabled:
-            self.lbl_bridge_status.setText("Status: LISTENING (Read-Only Loopback Active)")
-            self.lbl_bridge_status.setStyleSheet("color: #22C55E; font-weight: bold;")
-            self.btn_bridge_toggle_server.setText("Stop Bridge")
-        else:
-            self.lbl_bridge_status.setText("Status: OFF / STOPPED (Read-Only Foundation)")
-            self.lbl_bridge_status.setStyleSheet("color: #A0A0A0; font-weight: bold;")
-            self.btn_bridge_toggle_server.setText("Start Bridge")
-
-        self.lbl_bridge_endpoint.setText(
-            f"Loopback Endpoint: {st.get('base_url', 'http://127.0.0.1:8765')}  |  Methods: GET-Only  |  Auth Required: {st.get('require_auth', True)}"
-        )
-        if st.get("has_active_token"):
-            scopes_str = ", ".join(st.get("token_scopes", []))
-            self.lbl_bridge_token_meta.setText(
-                f"Active Token ID: {st.get('token_id')}  |  Scopes: [{scopes_str}]  |  Secret: Protected in Windows Store"
-            )
-            self.btn_bridge_copy_token.setEnabled(True)
-            self.btn_bridge_revoke_token.setEnabled(True)
-        else:
-            self.lbl_bridge_token_meta.setText("Token Metadata: No active bearer token (click Generate / Rotate Token)")
-            self.btn_bridge_copy_token.setEnabled(False)
-            self.btn_bridge_revoke_token.setEnabled(False)
-
-    def _on_bridge_enabled_toggled(self, checked: bool) -> None:
-        try:
-            self.controller.set_bridge_enabled(checked)
-            self.lbl_bridge_feedback.setText(
-                "Local read-only bridge started on loopback." if checked else "Local read-only bridge stopped."
-            )
-        except Exception as exc:
-            self.lbl_bridge_feedback.setText(f"Bridge toggle error: {exc}")
-        self._refresh_bridge_settings_panel()
-
-    def _on_bridge_toggle_server(self) -> None:
-        try:
-            st = self.controller.get_bridge_status()
-            if st.get("running") and st.get("enabled"):
-                self.controller.stop_local_bridge()
-                self.lbl_bridge_feedback.setText("Bridge stopped safely.")
-            else:
-                self.controller.start_local_bridge()
-                self.lbl_bridge_feedback.setText("Bridge started safely on loopback.")
-        except Exception as exc:
-            self.lbl_bridge_feedback.setText(f"Bridge control error: {exc}")
-        self._refresh_bridge_settings_panel()
-
-    def _on_bridge_generate_token(self) -> None:
-        try:
-            meta = self.controller.generate_or_rotate_bridge_token()
-            self.lbl_bridge_feedback.setText(
-                f"Issued read-only token {meta['token_id']}. Click 'Copy Token' to copy secret for DualMind."
-            )
-        except Exception as exc:
-            self.lbl_bridge_feedback.setText(f"Token generation error: {exc}")
-        self._refresh_bridge_settings_panel()
-
-    def _on_bridge_copy_token(self) -> None:
-        try:
-            secret = self.controller.reveal_bridge_token_once()
-            if secret:
-                cb = QApplication.clipboard()
-                if cb is not None:
-                    cb.setText(secret)
-                self.lbl_bridge_feedback.setText("Bridge bearer token copied to clipboard (hidden).")
-            else:
-                self.lbl_bridge_feedback.setText("No active bearer token available; generate a token first.")
-        except Exception as exc:
-            self.lbl_bridge_feedback.setText(f"Copy token error: {exc}")
-
-    def _on_bridge_revoke_token(self) -> None:
-        try:
-            cnt = self.controller.revoke_bridge_token()
-            self.lbl_bridge_feedback.setText(f"Revoked {cnt} active bridge token(s).")
-        except Exception as exc:
-            self.lbl_bridge_feedback.setText(f"Token revocation error: {exc}")
-        self._refresh_bridge_settings_panel()
 
     def _populate_settings_screen(self) -> None:
-        self._refresh_bridge_settings_panel()
+        """Refresh read-only desktop settings view."""
+        pass
 
     # =========================================================================
     # TAB 1: SIMPLE BEGINNER DASHBOARD (Section 4)
@@ -2673,8 +3123,8 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         container = QWidget()
         container.setStyleSheet("background: transparent;")
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(8)
+        layout.setContentsMargins(10, 6, 10, 6)
+        layout.setSpacing(6)
 
         # ---------------------------------------------------------------------
         # 0. Institutional Macro Observability Strip (Screen 1 Requirements)
@@ -3378,12 +3828,12 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             b_lay.addWidget(lbl_v)
             return box, lbl_v
 
-        b_prv, self.lbl_mon_providers = _make_mon_card("Data Providers", "NSE: OK • BSE: OK • QX: QUAR", "#22C55E")
-        b_api, self.lbl_mon_apis = _make_mon_card("APIs & Stream", "REST :8000 • WS :8000 • Bridge :8001", "#3987FF")
-        b_db, self.lbl_mon_db = _make_mon_card("Database & Pools", "SQLite WAL • Pool 10/10 • Cache 0ms", "#22C55E")
-        b_led, self.lbl_mon_ledgers = _make_mon_card("Ledger & Storage", "3 Ledgers OK • SHA-256 Valid", "#38BDF8")
-        b_hst, self.lbl_mon_host = _make_mon_card("Host Telemetry", "CPU 12% • RAM 35% • 14 Threads", "#D6A84B")
-        b_rec, self.lbl_mon_recovery = _make_mon_card("Circuit & Recovery", "Snapshot FRESH • Breakers NORMAL", "#22C55E")
+        b_prv, self.lbl_mon_providers = _make_mon_card("Data Providers", "Awaiting telemetry", "#A0A0A0")
+        b_api, self.lbl_mon_apis = _make_mon_card("APIs & Stream", "REST: — • WS: —", "#3987FF")
+        b_db, self.lbl_mon_db = _make_mon_card("Database & Pools", "Awaiting telemetry", "#A0A0A0")
+        b_led, self.lbl_mon_ledgers = _make_mon_card("Ledger & Storage", "Awaiting telemetry", "#A0A0A0")
+        b_hst, self.lbl_mon_host = _make_mon_card("Host Telemetry", "Awaiting telemetry", "#A0A0A0")
+        b_rec, self.lbl_mon_recovery = _make_mon_card("Circuit & Recovery", "Awaiting telemetry", "#A0A0A0")
 
         for b in (b_prv, b_api, b_db, b_led, b_hst, b_rec):
             deck_lay.addWidget(b)
@@ -3438,13 +3888,13 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             b_lay.addWidget(lbl_v)
             return box, lbl_v
 
-        b_tot, self.lbl_stat_total = _make_stat_box("Total Instruments", "9,336", "#3987FF")
-        b_nse, self.lbl_stat_nse = _make_stat_box("NSE Equities/ETFs", "3,594", "#22C55E")
-        b_bse, self.lbl_stat_bse = _make_stat_box("BSE Equities", "5,587", "#3987FF")
-        b_fx, self.lbl_stat_forex = _make_stat_box("Forex Currency Pairs", "50", "#D6A84B")
-        b_cr, self.lbl_stat_crypto = _make_stat_box("Crypto Spot Pairs", "66", "#A855F7")
-        b_qx, self.lbl_stat_quotex = _make_stat_box("Quotex (Quarantined)", "39", "#EF4444")
-        b_xl, self.lbl_stat_cross = _make_stat_box("Cross-Listed (ISIN)", "2,772", "#38BDF8")
+        b_tot, self.lbl_stat_total = _make_stat_box("Total Instruments", "—", "#3987FF")
+        b_nse, self.lbl_stat_nse = _make_stat_box("NSE Equities/ETFs", "—", "#22C55E")
+        b_bse, self.lbl_stat_bse = _make_stat_box("BSE Equities", "—", "#3987FF")
+        b_fx, self.lbl_stat_forex = _make_stat_box("Forex Currency Pairs", "—", "#D6A84B")
+        b_cr, self.lbl_stat_crypto = _make_stat_box("Crypto Spot Pairs", "—", "#A855F7")
+        b_qx, self.lbl_stat_quotex = _make_stat_box("Quotex (Quarantined)", "—", "#EF4444")
+        b_xl, self.lbl_stat_cross = _make_stat_box("Cross-Listed (ISIN)", "—", "#38BDF8")
 
         for b in (b_tot, b_nse, b_bse, b_fx, b_cr, b_qx, b_xl):
             kpi_lay.addWidget(b)
@@ -3678,7 +4128,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             self.lbl_mon_providers.setText(f"NSE: {p_nse} • BSE: {p_bse} • QX: {p_qx}")
 
             apis = data.get("api_websocket", {})
-            self.lbl_mon_apis.setText(f"REST: {apis.get('rest_status', 'STANDBY')} • WS: {apis.get('websocket_stream', 'STANDBY')} • Bridge: {apis.get('bridge_status', 'STANDBY')}")
+            self.lbl_mon_apis.setText(f"REST: {apis.get('rest_status', 'STANDBY')} • WS: {apis.get('websocket_stream', 'STANDBY')}")
 
             db = data.get("database_pool", {})
             self.lbl_mon_db.setText(f"SQLite {db.get('mode', 'UNKNOWN')} • Pool {db.get('pool_available', 0)}/{db.get('pool_size', 0)}")
@@ -4092,7 +4542,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         self.controller.stop_background_services()
         self._stop_and_wait_worker(self._eval_worker, timeout_ms=10000)
         self._stop_and_wait_worker(self._scanner_worker, timeout_ms=10000)
-        self._stop_and_wait_worker(self._dm_worker, timeout_ms=10000)
+        self._stop_and_wait_worker(self._cc_worker, timeout_ms=5000)
         for rw in list(getattr(self, "_retired_workers", [])):
             self._stop_and_wait_worker(rw, timeout_ms=10000)
         self._retired_workers = [w for w in self._retired_workers if w is not None and w.isRunning()]
@@ -4663,7 +5113,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         elif self.tabs.currentIndex() == 3:
             self._update_predictions_inspector(payload)
         elif self.tabs.currentIndex() == 4:
-            self._refresh_dualmind_screen()
+            self._refresh_command_center()
 
         # Always update inspector and overview macro bar if available
         self._update_predictions_inspector(payload)
@@ -5552,7 +6002,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         elif index == 3:
             self._populate_predictions_screen()
         elif index == 4:
-            self._refresh_dualmind_screen()
+            self._refresh_command_center()
         elif index == 5:
             self._refresh_paper_trading_tab()
         elif index == 6:
