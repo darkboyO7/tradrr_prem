@@ -4,7 +4,7 @@ title Trading Intelligence Platform Desktop
 cd /d "%~dp0"
 
 echo ==============================================================================
-echo Launching JARVIS Trading Intelligence Desktop Application v2.2.0...
+echo Launching JARVIS Trading Intelligence Desktop Application v2.3.0...
 echo Architecture: Independent Standalone JARVIS (DualMind-Free)
 echo Target Scope: NSE, BSE, Quotex Research, External FX/Crypto Research
 echo Safety Mode: Paper/Research Only (Live Trading Disabled)

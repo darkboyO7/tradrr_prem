@@ -13,7 +13,7 @@ from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 APP_NAME = "JARVIS — Trading Intelligence Platform"
-APP_VERSION = "2.2.0"
+APP_VERSION = "2.3.0"
 
 
 def _default_base_dir() -> Path:

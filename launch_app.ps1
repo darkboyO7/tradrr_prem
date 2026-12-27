@@ -5,7 +5,7 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $ScriptDir
 
 Write-Host "==============================================================================" -ForegroundColor Cyan
-Write-Host "Launching JARVIS Trading Intelligence Desktop Application v2.2.0..." -ForegroundColor Green
+Write-Host "Launching JARVIS Trading Intelligence Desktop Application v2.3.0..." -ForegroundColor Green
 Write-Host "Architecture: Independent Standalone JARVIS (DualMind-Free)" -ForegroundColor Cyan
 Write-Host "Target Scope: NSE, BSE, Quotex Research, External FX/Crypto Research" -ForegroundColor Yellow
 Write-Host "Safety Mode: Paper/Research Only (Live Trading Disabled)" -ForegroundColor Yellow

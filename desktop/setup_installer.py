@@ -23,7 +23,7 @@ import sys
 try:
     from core.config import APP_VERSION
 except Exception:
-    APP_VERSION = "2.2.0"
+    APP_VERSION = "2.3.0"
 
 _REQUIRED_RUNTIME_DIRS = (
     "data/ledger",

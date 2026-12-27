@@ -1653,6 +1653,78 @@ def _load_eligible_realized_outcomes(ext_dir: Path) -> dict[str, Any]:
     }
 
 
+def _load_feature_provenance_api() -> tuple[str, Any, Any] | tuple[str, None, None]:
+    """Load Stage-35 feature-provenance contract helpers lazily with honest fallback."""
+    try:
+        from neural_intelligence.candidate_lifecycle import (
+            FEATURE_PROVENANCE_CONTRACT_VERSION,
+            build_feature_provenance_record,
+            validate_feature_provenance_record,
+        )
+        return (
+            str(FEATURE_PROVENANCE_CONTRACT_VERSION),
+            build_feature_provenance_record,
+            validate_feature_provenance_record,
+        )
+    except Exception:
+        return "FEAT-PROV-v1.0", None, None
+
+
+def _append_feature_vector_record(
+    ext_dir: Path,
+    prov_rec: dict[str, Any],
+    feature_values: dict[str, Any] | list[float] | np.ndarray,
+) -> dict[str, Any]:
+    """Bounded, atomic-line, deduplicated companion store writer for versioned feature vectors."""
+    store_path = ext_dir / "feature_vectors_store.jsonl"
+    assert_isolated_storage_write(store_path)
+
+    fv_id = str(prov_rec.get("feature_vector_id") or "").strip()
+    fv_sha = str(prov_rec.get("feature_vector_sha256") or "").strip()
+    if not fv_id or not fv_sha:
+        raise ValueError("feature_provenance record missing feature_vector_id or feature_vector_sha256")
+
+    _cver, _build_fn, validate_fn = _load_feature_provenance_api()
+    if isinstance(feature_values, dict):
+        vals_payload: dict[str, float] | list[float] = {str(k): float(v) for k, v in feature_values.items()}
+    else:
+        vals_payload = [float(x) for x in feature_values]
+
+    if validate_fn is not None:
+        v_chk = validate_fn(prov_rec, vector_values=vals_payload)
+        if not bool(v_chk.get("ok", False)):
+            raise ValueError(f"Feature provenance validation failed: {v_chk.get('reason')}")
+
+    existing_ids: set[str] = set()
+    if store_path.exists():
+        rows, _ = _read_jsonl_bounded(store_path, max_lines=50000)
+        for r in rows:
+            existing_ids.add(str(r.get("feature_vector_id", "")))
+    if fv_id in existing_ids:
+        return {"written": False, "duplicate": True, "feature_vector_id": fv_id, "store_file": store_path.name}
+
+    store_rec = {
+        "feature_vector_id": fv_id,
+        "feature_vector_sha256": fv_sha,
+        "feature_contract_version": prov_rec.get("feature_contract_version", "FEAT-PROV-v1.0"),
+        "feature_schema_version": prov_rec.get("feature_schema_version"),
+        "unit_id": prov_rec.get("unit_id"),
+        "symbol": prov_rec.get("symbol"),
+        "timeframe": prov_rec.get("timeframe"),
+        "horizon_minutes": prov_rec.get("horizon_minutes"),
+        "feature_timestamp_utc": prov_rec.get("feature_timestamp_utc"),
+        "observation_timestamp_utc": prov_rec.get("observation_timestamp_utc"),
+        "provenance": prov_rec.get("provenance"),
+        "feature_names": prov_rec.get("feature_names"),
+        "feature_values": vals_payload,
+        "stored_at_utc": datetime.now(UTC).isoformat(),
+    }
+    store_path.parent.mkdir(parents=True, exist_ok=True)
+    with store_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(store_rec, sort_keys=True) + "\n")
+    return {"written": True, "duplicate": False, "feature_vector_id": fv_id, "store_file": store_path.name}
+
+
 def _append_realized_outcomes_ledger(
     *,
     ext_dir: Path,
@@ -1666,8 +1738,10 @@ def _append_realized_outcomes_ledger(
     dis_p85: float,
     best_specialist: str | None,
     max_rows: int = 30,
+    feature_provenance_by_idx: dict[int, dict[str, Any]] | None = None,
+    feature_values_by_idx: dict[int, dict[str, Any] | list[float] | np.ndarray] | None = None,
 ) -> int:
-    """Persist immutable prediction-time fields separated from resolved outcomes (deduplicated; never fabricates unresolved labels)."""
+    """Persist immutable prediction-time fields separated from resolved outcomes (deduplicated; never fabricates features or labels)."""
     if df_split.empty:
         return 0
     ledger_path = ext_dir / "realized_outcomes_ledger.jsonl"
@@ -1683,6 +1757,7 @@ def _append_realized_outcomes_ledger(
         except Exception:
             pass
 
+    contract_ver, _build_fn, validate_fn = _load_feature_provenance_api()
     reg_labels, reg_conf = _classify_10_state_causal_regimes(df_split, dis_arr, dis_p85)
     denom = np.clip(probas[:, 2] + probas[:, 0], 1e-9, None)
     p_up = probas[:, 2] / denom
@@ -1697,33 +1772,86 @@ def _append_realized_outcomes_ledger(
     new_lines: list[str] = []
     for i in sorted(set(tail_idx.tolist())):
         sym = str(df_split.iloc[i]["canonical_symbol"]) if "canonical_symbol" in df_split.columns else "UNKNOWN"
-        ts_iso = ts_all.iloc[i].isoformat()
+        ts_dt = ts_all.iloc[i]
+        ts_iso = ts_dt.isoformat()
         rk = f"{unit_id}|{sym}|{ts_iso}|{policy_version}"
         if rk in existing_keys:
             continue
+
+        prov_in = (feature_provenance_by_idx or {}).get(int(i))
+        vals_in = (feature_values_by_idx or {}).get(int(i))
+        feat_meta: dict[str, Any] = {
+            "feature_schema_version": None,
+            "feature_contract_version": None,
+            "feature_vector_id": None,
+            "feature_vector_sha256": None,
+            "feature_timestamp_utc": None,
+            "feature_names": None,
+            "timeframe": str(df_split.iloc[i]["timeframe"]) if "timeframe" in df_split.columns else None,
+            "horizon_minutes": int(_UNIT_HORIZON_MINUTES.get(unit_id, 240)),
+        }
+        prov_link_obj: dict[str, Any] | None = None
+        if isinstance(prov_in, dict):
+            if validate_fn is not None:
+                v_chk = validate_fn(prov_in, vector_values=vals_in)
+                if not bool(v_chk.get("ok", False)):
+                    # Fail closed on leakage, bad hash, or incompatible schema rather than appending tainted row
+                    continue
+            ft_s = prov_in.get("feature_timestamp_utc")
+            if ft_s:
+                try:
+                    if pd.to_datetime(ft_s, utc=True) > ts_dt:
+                        # Strict point-in-time invariant: feature timestamp cannot exceed observation timestamp
+                        continue
+                except Exception:
+                    continue
+            if vals_in is not None:
+                _append_feature_vector_record(ext_dir, prov_in, vals_in)
+            prov_link_obj = {
+                **prov_in,
+                "vector_store_ref": prov_in.get("vector_store_ref") or "feature_vectors_store.jsonl",
+            }
+            feat_meta = {
+                "feature_schema_version": prov_in.get("feature_schema_version"),
+                "feature_contract_version": prov_in.get("feature_contract_version", contract_ver),
+                "feature_vector_id": prov_in.get("feature_vector_id"),
+                "feature_vector_sha256": prov_in.get("feature_vector_sha256"),
+                "feature_timestamp_utc": ft_s,
+                "feature_names": prov_in.get("feature_names"),
+                "timeframe": prov_in.get("timeframe") or feat_meta["timeframe"],
+                "horizon_minutes": prov_in.get("horizon_minutes") or feat_meta["horizon_minutes"],
+            }
+
         is_res = bool(np.isfinite(gross_all[i]))
         d_cost = float(net_split["dynamic_cost_bps"][i])
         g_real = float(gross_all[i]) if is_res else None
         net_real = (float(g_real if pred_up[i] else -g_real) - d_cost) if (is_res and g_real is not None) else None
-        entry = {
+        pred_time: dict[str, Any] = {
+            "unit_id": unit_id,
+            "policy_version": policy_version,
+            "symbol": sym,
+            "timestamp_utc": ts_iso,
+            "signal": "BUY" if bool(pred_up[i]) else "SELL",
+            "directional_probability": round(float(p_dir[i]), 4),
+            "predicted_gross_bps": round(float(net_split["expected_gross_move_bps"][i]), 2),
+            "predicted_dynamic_cost_bps": round(d_cost, 2),
+            "predicted_raw_net_bps": round(float(net_split["expected_net_return_bps"][i]), 2),
+            "predicted_cal_net_bps": round(float(net_split.get("calibrated_net_return_bps", net_split["expected_net_return_bps"])[i]), 2),
+            "market_regime": str(reg_labels[i]),
+            "regime_confidence": round(float(reg_conf[i]), 3),
+            "best_specialist": best_specialist,
+            **feat_meta,
+        }
+        entry: dict[str, Any] = {
             "record_key": rk,
             "data_class": data_class,
             "provenance": "EXTERNAL_PUBLIC_OHLCV_HISTORICAL",
-            "prediction_time": {
-                "unit_id": unit_id,
-                "policy_version": policy_version,
-                "symbol": sym,
-                "timestamp_utc": ts_iso,
-                "signal": "BUY" if bool(pred_up[i]) else "SELL",
-                "directional_probability": round(float(p_dir[i]), 4),
-                "predicted_gross_bps": round(float(net_split["expected_gross_move_bps"][i]), 2),
-                "predicted_dynamic_cost_bps": round(d_cost, 2),
-                "predicted_raw_net_bps": round(float(net_split["expected_net_return_bps"][i]), 2),
-                "predicted_cal_net_bps": round(float(net_split.get("calibrated_net_return_bps", net_split["expected_net_return_bps"])[i]), 2),
-                "market_regime": str(reg_labels[i]),
-                "regime_confidence": round(float(reg_conf[i]), 3),
-                "best_specialist": best_specialist,
-            },
+            "feature_schema_version": feat_meta["feature_schema_version"],
+            "feature_contract_version": feat_meta["feature_contract_version"],
+            "feature_vector_id": feat_meta["feature_vector_id"],
+            "feature_vector_sha256": feat_meta["feature_vector_sha256"],
+            "feature_timestamp_utc": feat_meta["feature_timestamp_utc"],
+            "prediction_time": pred_time,
             "realized_outcome": {
                 "resolved": is_res,
                 "actual_direction": ("UP" if g_real >= 0 else "DOWN") if (is_res and g_real is not None) else None,
@@ -1731,11 +1859,20 @@ def _append_realized_outcomes_ledger(
                 "actual_net_bps": round(net_real, 2) if net_real is not None else None,
             },
         }
+        if prov_link_obj is not None:
+            entry["feature_provenance"] = prov_link_obj
+            # Emit flat canonical alias fields on NEW V2-linked entries so prepare_eligible_neural_dataset() links cleanly
+            entry["timestamp_utc"] = ts_iso
+            entry["resolved"] = is_res
+            entry["realized_return_bps_net"] = round(net_real, 2) if net_real is not None else None
+            entry["realized_return_bps_gross"] = round(g_real, 2) if g_real is not None else None
+            entry["true_class"] = (2 if g_real >= 0 else 0) if (is_res and g_real is not None) else None
         new_lines.append(json.dumps(entry))
         existing_keys.add(rk)
         written += 1
 
     if new_lines:
+        ledger_path.parent.mkdir(parents=True, exist_ok=True)
         with ledger_path.open("a", encoding="utf-8") as fh:
             for ln in new_lines:
                 fh.write(ln + "\n")
@@ -1996,6 +2133,19 @@ def _append_unified_decisions_ledger(
             continue
         seen.add(dkey)
         dec_s = str(ug.get("unified_decision", ""))
+        fp_src = u.get("feature_provenance") if isinstance(u.get("feature_provenance"), dict) else {}
+        f_schema = fp_src.get("feature_schema_version") or u.get("feature_schema_version")
+        f_contract = fp_src.get("feature_contract_version") or u.get("feature_contract_version")
+        f_vec_id = fp_src.get("feature_vector_id") or u.get("feature_vector_id")
+        f_vec_sha = fp_src.get("feature_vector_sha256") or u.get("feature_vector_sha256")
+        f_ts_utc = fp_src.get("feature_timestamp_utc") or u.get("feature_timestamp_utc")
+        # Strict point-in-time check when feature timestamp is supplied
+        if f_ts_utc and ug.get("observation_timestamp"):
+            try:
+                if pd.to_datetime(f_ts_utc, utc=True) > pd.to_datetime(ug.get("observation_timestamp"), utc=True):
+                    continue
+            except Exception:
+                continue
         entry = {
             "decision_key": dkey,
             "governance_version": ug.get("governance_version"),
@@ -2014,6 +2164,11 @@ def _append_unified_decisions_ledger(
             "active_collapsed_regime": bool(ug.get("active_collapsed_regime", False)),
             "extrapolation_blocked_ho": int(ug.get("extrapolation_blocked_ho", 0) or 0),
             "pillar_agreement_status": (ug.get("pillar_integration_summary") or {}).get("pillar_agreement_status"),
+            "feature_schema_version": f_schema,
+            "feature_contract_version": f_contract,
+            "feature_vector_id": f_vec_id,
+            "feature_vector_sha256": f_vec_sha,
+            "feature_timestamp_utc": f_ts_utc,
         }
         new_lines.append(json.dumps(entry, sort_keys=True))
         appended += 1
@@ -2235,7 +2390,36 @@ def evaluate_decision_to_outcome_intelligence(
             horizon_elapsed = False
 
         matched_raw = _unique_sym_outcomes(by_unit_ts.get((uid, obs_ts_s), []))
-        if not horizon_elapsed:
+        f_schema_lnk = d.get("feature_schema_version")
+        f_contract_lnk = d.get("feature_contract_version")
+        f_vec_id_lnk = d.get("feature_vector_id")
+        f_vec_sha_lnk = d.get("feature_vector_sha256")
+        f_ts_lnk = d.get("feature_timestamp_utc")
+        if not f_vec_id_lnk and matched_raw:
+            m0 = matched_raw[0]
+            mp = m0.get("prediction_time") or {}
+            f_schema_lnk = f_schema_lnk or m0.get("feature_schema_version") or mp.get("feature_schema_version")
+            f_contract_lnk = f_contract_lnk or m0.get("feature_contract_version") or mp.get("feature_contract_version")
+            f_vec_id_lnk = m0.get("feature_vector_id") or mp.get("feature_vector_id")
+            f_vec_sha_lnk = f_vec_sha_lnk or m0.get("feature_vector_sha256") or mp.get("feature_vector_sha256")
+            f_ts_lnk = f_ts_lnk or m0.get("feature_timestamp_utc") or mp.get("feature_timestamp_utc")
+        pit_violation = False
+        if f_ts_lnk and obs_ts_s:
+            try:
+                if pd.to_datetime(f_ts_lnk, utc=True) > pd.to_datetime(obs_ts_s, utc=True):
+                    pit_violation = True
+            except Exception:
+                pit_violation = True
+
+        if pit_violation:
+            link_status = "UNRESOLVED_MISSING_OUTCOME"
+            cf_label = None
+            mean_net = None
+            mean_pred_cal = None
+            sym_list = []
+            f_vec_id_lnk = None
+            f_vec_sha_lnk = None
+        elif not horizon_elapsed:
             link_status = "PENDING_HORIZON"
             cf_label = None
             mean_net = None
@@ -2289,6 +2473,11 @@ def evaluate_decision_to_outcome_intelligence(
             "counterfactual_label": cf_label,
             "hypothetical_mean_actual_net_bps": mean_net,
             "hypothetical_mean_pred_cal_bps": mean_pred_cal,
+            "feature_schema_version": f_schema_lnk,
+            "feature_contract_version": f_contract_lnk,
+            "feature_vector_id": f_vec_id_lnk,
+            "feature_vector_sha256": f_vec_sha_lnk,
+            "feature_timestamp_utc": f_ts_lnk,
             "linked_at_utc": now_dt.isoformat(),
         }
         linked_preview.append(link_rec)
@@ -4085,6 +4274,994 @@ def get_external_research_telemetry(*, intelligence_root: Path | str | None = No
     }
 
 
+_STAGE33_TF_ORDER: dict[str, int] = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "4h": 240, "1d": 1440}
+_PIPELINE_STAGE_ORDER: tuple[str, ...] = (
+    "INGESTION",
+    "VALIDATION",
+    "UNDERSTANDING",
+    "REGIME",
+    "FEATURES",
+    "PREDICTION",
+    "CALIBRATION",
+    "GOVERNANCE",
+    "OUTCOMES",
+    "LEARNING",
+)
+
+
+def compute_multi_timeframe_alignment(units_map: dict[str, Any] | None) -> dict[str, Any]:
+    """Detect cross-timeframe directional agreement vs conflict per external market track."""
+    units_src = units_map if isinstance(units_map, dict) else {}
+    by_track: dict[str, dict[str, Any]] = {}
+    any_conflict = False
+    tracks_compared = 0
+
+    for data_class in ("EXTERNAL_FOREX", "EXTERNAL_CRYPTO"):
+        expected_market = "FOREX" if data_class == "EXTERNAL_FOREX" else "CRYPTO"
+        t_units: list[dict[str, Any]] = []
+        for uid, u in sorted(units_src.items()):
+            if not isinstance(u, dict):
+                continue
+            dc = str(u.get("data_class") or ("EXTERNAL_FOREX" if u.get("market") == "FOREX" else ("EXTERNAL_CRYPTO" if u.get("market") == "CRYPTO" else "")))
+            if dc != data_class and str(u.get("market") or "") != expected_market:
+                continue
+            if u.get("status") == "INSUFFICIENT_OR_UNAVAILABLE":
+                continue
+            opp = u.get("opportunity_intelligence_holdout") if isinstance(u.get("opportunity_intelligence_holdout"), dict) else {}
+            lex = opp.get("latest_decision_explanation") if isinstance(opp.get("latest_decision_explanation"), dict) else {}
+            udg = u.get("unified_decision_governance") if isinstance(u.get("unified_decision_governance"), dict) else {}
+            p_sup = ((udg.get("pillar_integration_summary") or {}).get("supervised") or {}) if isinstance(udg.get("pillar_integration_summary"), dict) else {}
+            raw_sig = str(lex.get("signal") or p_sup.get("signal") or u.get("signal") or "NEUTRAL").upper()
+            norm_sig = raw_sig if raw_sig in ("BUY", "SELL") else "NEUTRAL"
+            tf = str(u.get("bar_timeframe") or "unknown")
+            t_units.append(
+                {
+                    "unit_id": str(u.get("unit_id") or uid),
+                    "bar_timeframe": tf,
+                    "forecast_horizon_label": u.get("forecast_horizon_label"),
+                    "signal": norm_sig,
+                    "directional_probability": lex.get("directional_probability", p_sup.get("p_dir")),
+                    "tf_rank": _STAGE33_TF_ORDER.get(tf.lower(), 9999),
+                }
+            )
+
+        t_units.sort(key=lambda r: (r["tf_rank"], r["unit_id"]))
+        if not t_units:
+            by_track[data_class] = {
+                "data_class": data_class,
+                "alignment_state": "UNAVAILABLE",
+                "timeframes_compared": [],
+                "signals_by_timeframe": {},
+                "conflicting_pairs": [],
+                "confidence_penalty": 1.0,
+            }
+            continue
+
+        tracks_compared += 1
+        tfs_compared = [r["bar_timeframe"] for r in t_units]
+        sig_by_tf = {
+            r["bar_timeframe"]: {
+                "unit_id": r["unit_id"],
+                "signal": r["signal"],
+                "directional_probability": r["directional_probability"],
+                "horizon": r["forecast_horizon_label"],
+            }
+            for r in t_units
+        }
+        directional = [r for r in t_units if r["signal"] in ("BUY", "SELL")]
+        buys = [r for r in directional if r["signal"] == "BUY"]
+        sells = [r for r in directional if r["signal"] == "SELL"]
+        conflicting_pairs: list[dict[str, Any]] = []
+        for b in buys:
+            for s in sells:
+                conflicting_pairs.append(
+                    {
+                        "unit_a": b["unit_id"],
+                        "tf_a": b["bar_timeframe"],
+                        "sig_a": "BUY",
+                        "unit_b": s["unit_id"],
+                        "tf_b": s["bar_timeframe"],
+                        "sig_b": "SELL",
+                    }
+                )
+
+        if conflicting_pairs:
+            state_lbl = "CONFLICTING_SIGNALS"
+            penalty = round(min(0.60, 0.25 + 0.15 * len(conflicting_pairs)), 3)
+            any_conflict = True
+        elif len(directional) >= 2 and len(buys) == len(directional):
+            state_lbl = "ALIGNED_BULLISH"
+            penalty = 0.0
+        elif len(directional) >= 2 and len(sells) == len(directional):
+            state_lbl = "ALIGNED_BEARISH"
+            penalty = 0.0
+        elif len(directional) == 1:
+            state_lbl = "MIXED_NEUTRAL"
+            penalty = 0.25
+        else:
+            state_lbl = "MIXED_NEUTRAL"
+            penalty = 0.50
+
+        by_track[data_class] = {
+            "data_class": data_class,
+            "alignment_state": state_lbl,
+            "timeframes_compared": tfs_compared,
+            "signals_by_timeframe": sig_by_tf,
+            "conflicting_pairs": conflicting_pairs,
+            "confidence_penalty": penalty,
+        }
+
+    return {
+        "by_track": by_track,
+        "any_conflict": any_conflict,
+        "tracks_compared": tracks_compared,
+    }
+
+
+def _n_eff_reliability_tier(n_eff: float, *, high_thr: float = 1000.0, mod_thr: float = 250.0, small_thr: float = 30.0) -> str:
+    if n_eff >= high_thr:
+        return "HIGH_RELIABILITY"
+    if n_eff >= mod_thr:
+        return "MODERATE"
+    if n_eff >= small_thr:
+        return "SMALL_SAMPLE"
+    return "INSUFFICIENT"
+
+
+def evaluate_economic_viability_matrix(
+    units_map: dict[str, Any] | None,
+    outcome_summary: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Honest post-cost economic viability matrix across units and realized regimes (never fabricates edge)."""
+    units_src = units_map if isinstance(units_map, dict) else {}
+    out_src = outcome_summary if isinstance(outcome_summary, dict) else {}
+
+    by_unit: dict[str, dict[str, Any]] = {}
+    tag_counts: dict[str, int] = {}
+    drawdown_warning_units: list[str] = []
+    viable_units_count = 0
+
+    for uid, u in sorted(units_src.items()):
+        if not isinstance(u, dict) or u.get("status") == "INSUFFICIENT_OR_UNAVAILABLE":
+            continue
+        unit_id = str(u.get("unit_id") or uid)
+        opp = u.get("opportunity_intelligence_holdout") if isinstance(u.get("opportunity_intelligence_holdout"), dict) else {}
+        lex = opp.get("latest_decision_explanation") if isinstance(opp.get("latest_decision_explanation"), dict) else {}
+        di = opp.get("directional_integrity") if isinstance(opp.get("directional_integrity"), dict) else {}
+        rcm = u.get("realized_net_calibration_meta") if isinstance(u.get("realized_net_calibration_meta"), dict) else {}
+        rnr = u.get("realistic_net_return_holdout") if isinstance(u.get("realistic_net_return_holdout"), dict) else {}
+        udg = u.get("unified_decision_governance") if isinstance(u.get("unified_decision_governance"), dict) else {}
+
+        net_1x = float(u["net_expectancy_bps"]) if u.get("net_expectancy_bps") is not None else None
+        net_1_5x = float(u["net_expectancy_1_5x_bps"]) if u.get("net_expectancy_1_5x_bps") is not None else None
+        net_2x = float(u["net_expectancy_2x_bps"]) if u.get("net_expectancy_2x_bps") is not None else None
+        n_eff = float(u.get("effective_independent_n", 0.0) or 0.0)
+        res_dir = int(u.get("resolved_directional", 0) or 0)
+        rel_tier = _n_eff_reliability_tier(n_eff)
+
+        max_dd = float(u["max_drawdown_pct"]) if u.get("max_drawdown_pct") is not None else None
+        pf = float(u["profit_factor"]) if u.get("profit_factor") is not None else None
+        adv_bps = float(rnr["mean_expected_adverse_move_bps"]) if rnr.get("mean_expected_adverse_move_bps") is not None else None
+        gross_bps = float(rnr["mean_expected_gross_move_bps"]) if rnr.get("mean_expected_gross_move_bps") is not None else None
+        dd_warn = bool(max_dd is not None and max_dd >= 50.0)
+        if dd_warn:
+            drawdown_warning_units.append(unit_id)
+
+        hz_suit = str(lex.get("horizon_suitability") or rnr.get("horizon_suitability") or "UNKNOWN")
+        cal_fb = bool(rcm.get("fallback_applied", udg.get("calibration_fallback_applied", False)))
+        di_status = str(di.get("status") or udg.get("directional_integrity_status") or "UNKNOWN")
+        di_ok = bool(di.get("integrity_ok", di_status not in ("COLLAPSE_RISK_DETECTED",)))
+        collapsed_regs = list(di.get("collapsed_regimes") or udg.get("collapsed_regimes") or [])
+        active_col = bool(lex.get("active_collapsed_regime", udg.get("active_collapsed_regime", False)))
+        di_warn = bool(di_status in ("REGIME_COLLAPSE_WARNING", "COLLAPSE_RISK_DETECTED") or collapsed_regs)
+
+        reg_bd = u.get("regime_breakdown") if isinstance(u.get("regime_breakdown"), dict) else {}
+        reg_exps = [
+            float(rv["net_expectancy_bps"])
+            for rv in reg_bd.values()
+            if isinstance(rv, dict) and rv.get("net_expectancy_bps") is not None and int(rv.get("resolved_directional", 0) or 0) >= 30
+        ]
+        reg_neg_cnt = sum(1 for v in reg_exps if v <= 0.0)
+        reg_spread = round(max(reg_exps) - min(reg_exps), 2) if len(reg_exps) >= 2 else None
+        reg_unstable = bool((reg_spread is not None and reg_spread >= 20.0) or di_warn)
+
+        if n_eff < 30.0:
+            viability_tag = "INSUFFICIENT_SAMPLE"
+        elif (not di_ok) or active_col:
+            viability_tag = "DIRECTION_COLLAPSED"
+        elif cal_fb:
+            viability_tag = "CALIBRATION_FALLBACK"
+        elif hz_suit == "COST_DOMINATED_HORIZON":
+            viability_tag = "COST_DOMINATED"
+        elif net_1x is None or net_1x <= 0.0:
+            viability_tag = "NEGATIVE_EXPECTANCY"
+        elif reg_unstable:
+            viability_tag = "REGIME_UNSTABLE"
+        elif net_1_5x is not None and net_1_5x <= 0.0:
+            viability_tag = "COST_DOMINATED"
+        else:
+            viability_tag = "VIABLE_RESEARCH_CANDIDATE"
+            viable_units_count += 1
+
+        tag_counts[viability_tag] = tag_counts.get(viability_tag, 0) + 1
+        by_unit[unit_id] = {
+            "unit_id": unit_id,
+            "data_class": u.get("data_class"),
+            "viability_tag": viability_tag,
+            "execution_permitted": False,
+            "horizon_suitability": hz_suit,
+            "n_eff": round(n_eff, 2),
+            "resolved_directional": res_dir,
+            "reliability_tier": rel_tier,
+            "slippage_stress": {
+                "1x_bps": net_1x,
+                "1_5x_bps": net_1_5x,
+                "2x_bps": net_2x,
+                "survives_1_5x": bool(net_1_5x is not None and net_1_5x > 0.0),
+                "survives_2x": bool(net_2x is not None and net_2x > 0.0),
+                "mean_dynamic_cost_bps": rnr.get("mean_dynamic_cost_bps"),
+                "mean_breakeven_cost_mult": rnr.get("mean_breakeven_cost_mult"),
+            },
+            "tail_risk": {
+                "max_drawdown_pct": max_dd,
+                "profit_factor": pf,
+                "expected_adverse_move_bps": adv_bps,
+                "expected_gross_move_bps": gross_bps,
+                "adverse_to_gross_ratio": round(adv_bps / gross_bps, 2) if (adv_bps is not None and gross_bps is not None and gross_bps > 0.0) else None,
+                "cvar_proxy_bps": round(-abs(adv_bps), 2) if adv_bps is not None else None,
+                "cvar_is_proxy": True,
+                "drawdown_warning": dd_warn,
+            },
+            "regime_stability": {
+                "regimes_evaluated": len(reg_exps),
+                "negative_regimes": reg_neg_cnt,
+                "regime_expectancy_spread_bps": reg_spread,
+                "collapsed_regimes": collapsed_regs,
+                "unstable": reg_unstable,
+            },
+        }
+
+    by_regime: dict[str, dict[str, Any]] = {}
+    reg_outcomes = out_src.get("regime_outcomes") if isinstance(out_src.get("regime_outcomes"), dict) else {}
+    for reg_name, rv in sorted(reg_outcomes.items()):
+        if not isinstance(rv, dict):
+            continue
+        cnt = int(rv.get("resolved_count", 0) or 0)
+        mean_net = float(rv["mean_actual_net_bps"]) if rv.get("mean_actual_net_bps") is not None else None
+        rel_r = _n_eff_reliability_tier(float(cnt), high_thr=250.0, mod_thr=100.0, small_thr=30.0)
+        if cnt < 30:
+            r_tag = "INSUFFICIENT_SAMPLE"
+        elif mean_net is None or mean_net <= 0.0:
+            r_tag = "NEGATIVE_EXPECTANCY"
+        else:
+            r_tag = "VIABLE_RESEARCH_CANDIDATE"
+        by_regime[str(reg_name)] = {
+            "resolved_count": cnt,
+            "accuracy_pct": rv.get("accuracy_pct"),
+            "mean_actual_net_bps": mean_net,
+            "cal_bias_bps": rv.get("cal_bias_bps"),
+            "reliability_tier": rel_r,
+            "viability_tag": r_tag,
+        }
+
+    if not by_unit:
+        overall = "UNAVAILABLE"
+    elif viable_units_count > 0:
+        overall = "RESEARCH_CANDIDATES_AVAILABLE"
+    else:
+        overall = "NO_VIABLE_UNITS"
+
+    return {
+        "overall_status": overall,
+        "execution_permitted": False,
+        "units_evaluated": len(by_unit),
+        "viable_units_count": viable_units_count,
+        "tag_counts": tag_counts,
+        "drawdown_warning_units": drawdown_warning_units,
+        "by_unit": by_unit,
+        "by_regime": by_regime,
+    }
+
+
+def evaluate_cluster_lifecycle(pillars_map: dict[str, Any] | None) -> dict[str, Any]:
+    """Classify discovered unsupervised clusters cleanly (retiring non-predictive clusters at alpha_weight=0.0)."""
+    p_src = pillars_map if isinstance(pillars_map, dict) else {}
+    by_track: dict[str, dict[str, Any]] = {}
+    statuses: list[str] = []
+
+    for data_class in ("EXTERNAL_FOREX", "EXTERNAL_CRYPTO"):
+        p_blk = p_src.get(data_class) if isinstance(p_src.get(data_class), dict) else {}
+        unsup = p_blk.get("unsupervised") if isinstance(p_blk.get("unsupervised"), dict) else {}
+        if not unsup or not bool(unsup.get("available", False)):
+            by_track[data_class] = {
+                "data_class": data_class,
+                "lifecycle_status": "UNAVAILABLE",
+                "raw_status": "UNAVAILABLE",
+                "alpha_weight": 0.0,
+                "clusters_treated_as_profitable": False,
+                "promotion_approved": False,
+                "selected_k": None,
+                "silhouette_score": None,
+                "max_cluster_delta_pp": None,
+                "structural_drift_score": None,
+                "structural_change_detected": False,
+                "vs_causal_regime_status": None,
+                "novelty_unknown_val": 0,
+                "retirement_reason": None,
+            }
+            statuses.append("UNAVAILABLE")
+            continue
+
+        raw_st = str(unsup.get("status") or "UNKNOWN")
+        verified = bool(unsup.get("cluster_predictive_utility_verified", False))
+        retained = bool(unsup.get("clusters_retained_for_supervised", False))
+        notes = list(unsup.get("utility_gate_notes") or [])
+        if raw_st == "UTILITY_VERIFIED" and verified and retained:
+            lc_status = "ACTIVE_VERIFIED"
+            ret_reason = None
+        elif raw_st == "NON_PREDICTIVE_DISCARDED" or ((not verified) and (notes or raw_st != "EXPERIMENTAL")):
+            lc_status = "RETIRED_NON_PREDICTIVE"
+            ret_reason = "; ".join(str(n) for n in notes[:3]) or str(unsup.get("vs_causal_regime_status") or raw_st)
+        else:
+            lc_status = "EXPERIMENTAL"
+            ret_reason = None
+
+        statuses.append(lc_status)
+        em = unsup.get("emerging_unknown_counts") if isinstance(unsup.get("emerging_unknown_counts"), dict) else {}
+        by_track[data_class] = {
+            "data_class": data_class,
+            "lifecycle_status": lc_status,
+            "raw_status": raw_st,
+            "alpha_weight": 0.0,
+            "clusters_treated_as_profitable": False,
+            "promotion_approved": False,
+            "selected_k": unsup.get("selected_k"),
+            "silhouette_score": unsup.get("silhouette_score"),
+            "max_cluster_delta_pp": unsup.get("max_cluster_delta_pp"),
+            "train_val_rate_corr": unsup.get("train_val_rate_corr"),
+            "structural_drift_score": unsup.get("structural_drift_score"),
+            "structural_change_detected": bool(unsup.get("structural_change_detected", False)),
+            "vs_causal_regime_status": unsup.get("vs_causal_regime_status"),
+            "novelty_unknown_val": int(em.get("combined_unknown_val", 0) or 0),
+            "retirement_reason": ret_reason,
+        }
+
+    if "ACTIVE_VERIFIED" in statuses:
+        overall = "ACTIVE_VERIFIED"
+    elif "RETIRED_NON_PREDICTIVE" in statuses:
+        overall = "RETIRED_NON_PREDICTIVE"
+    elif "EXPERIMENTAL" in statuses:
+        overall = "EXPERIMENTAL"
+    else:
+        overall = "UNAVAILABLE"
+
+    return {
+        "overall_status": overall,
+        "alpha_weight": 0.0,
+        "clusters_treated_as_profitable": False,
+        "by_track": by_track,
+    }
+
+
+def evaluate_rl_advisory_economics(outcome_summary: dict[str, Any] | None) -> dict[str, Any]:
+    """Compute realistic hypothetical RL advisory reward penalized by tail losses and missed-opportunity regret."""
+    out_src = outcome_summary if isinstance(outcome_summary, dict) else {}
+    abst = out_src.get("hypothetical_abstention")
+    if not isinstance(abst, dict):
+        abst = out_src.get("abstention_evaluation") if isinstance(out_src.get("abstention_evaluation"), dict) else {}
+
+    resolved_abst = int(abst.get("resolved_abstentions", 0) or 0)
+    saved_loss = float(abst.get("hypothetical_saved_loss_bps_total", 0.0) or 0.0)
+    missed_regret = float(abst.get("hypothetical_missed_regret_bps_total", 0.0) or 0.0)
+    regret_penalty = round(1.0 * missed_regret, 2)
+
+    unit_outcomes = out_src.get("unit_outcomes") if isinstance(out_src.get("unit_outcomes"), dict) else {}
+    neg_unit_means = [
+        float(v["mean_actual_net_bps"])
+        for v in unit_outcomes.values()
+        if isinstance(v, dict) and v.get("mean_actual_net_bps") is not None and float(v["mean_actual_net_bps"]) < 0.0
+    ]
+    tail_loss_proxy_bps = round(min(neg_unit_means), 2) if neg_unit_means else 0.0
+    tail_penalty_bps = round(0.25 * abs(tail_loss_proxy_bps), 2)
+
+    raw_hyp_net = round(saved_loss - missed_regret, 2)
+    risk_adj_reward = round(saved_loss - regret_penalty - tail_penalty_bps, 2)
+    per_abst_reward = round(risk_adj_reward / float(resolved_abst), 2) if resolved_abst > 0 else None
+
+    if resolved_abst == 0:
+        status = "NO_RESOLVED_ABSTENTIONS"
+    elif risk_adj_reward > 0.0:
+        status = "POSITIVE_HYPOTHETICAL_ADVISORY"
+    else:
+        status = "NEGATIVE_HYPOTHETICAL_ADVISORY"
+
+    return {
+        "status": status,
+        "advisory_only": True,
+        "execution_authority": False,
+        "risk_control_authority": False,
+        "model_promotion_authority": False,
+        "counterfactual_is_hypothetical": True,
+        "mixed_with_execution_pnl": False,
+        "label": "HYPOTHETICAL — ADVISORY ONLY (NOT EXECUTION P&L)",
+        "resolved_abstentions": resolved_abst,
+        "saved_loss_bps_total": round(saved_loss, 2),
+        "missed_regret_bps_total": round(missed_regret, 2),
+        "regret_penalty_bps": regret_penalty,
+        "tail_loss_proxy_bps": tail_loss_proxy_bps,
+        "tail_penalty_bps": tail_penalty_bps,
+        "raw_hypothetical_net_bps": raw_hyp_net,
+        "risk_adjusted_advisory_reward_bps": risk_adj_reward,
+        "per_abstention_reward_bps": per_abst_reward,
+    }
+
+
+def build_research_edge_attribution(
+    units_map: dict[str, Any] | None,
+    outcome_summary: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Honest post-cost economic edge attribution per unit, regime, and instrument.
+
+    Never fabricates positive edge. A subgroup is only included in ``viable_subgroups``
+    when BOTH effective sample size >= 30 AND realized post-cost net expectancy > 0.
+    """
+    units_src = units_map if isinstance(units_map, dict) else {}
+    out_src = outcome_summary if isinstance(outcome_summary, dict) else {}
+
+    by_unit: dict[str, dict[str, Any]] = {}
+    by_regime: dict[str, dict[str, Any]] = {}
+    by_instrument: dict[str, dict[str, Any]] = {}
+    viable_subgroups: list[dict[str, Any]] = []
+    drag_counts: dict[str, int] = {}
+
+    for uid, u in sorted(units_src.items()):
+        if not isinstance(u, dict) or u.get("status") == "INSUFFICIENT_OR_UNAVAILABLE":
+            continue
+        unit_id = str(u.get("unit_id") or uid)
+        opp = u.get("opportunity_intelligence_holdout") if isinstance(u.get("opportunity_intelligence_holdout"), dict) else {}
+        lex = opp.get("latest_decision_explanation") if isinstance(opp.get("latest_decision_explanation"), dict) else {}
+        di = opp.get("directional_integrity") if isinstance(opp.get("directional_integrity"), dict) else {}
+        rcm = u.get("realized_net_calibration_meta") if isinstance(u.get("realized_net_calibration_meta"), dict) else {}
+        rnr = u.get("realistic_net_return_holdout") if isinstance(u.get("realistic_net_return_holdout"), dict) else {}
+        udg = u.get("unified_decision_governance") if isinstance(u.get("unified_decision_governance"), dict) else {}
+
+        net_1x = float(u["net_expectancy_bps"]) if u.get("net_expectancy_bps") is not None else None
+        gross_bps = float(rnr["mean_expected_gross_move_bps"]) if rnr.get("mean_expected_gross_move_bps") is not None else None
+        cost_bps = float(rnr["mean_dynamic_cost_bps"]) if rnr.get("mean_dynamic_cost_bps") is not None else None
+        adv_bps = float(rnr["mean_expected_adverse_move_bps"]) if rnr.get("mean_expected_adverse_move_bps") is not None else None
+        be_mult = float(rnr["mean_breakeven_cost_mult"]) if rnr.get("mean_breakeven_cost_mult") is not None else None
+        n_eff = float(u.get("effective_independent_n", 0.0) or 0.0)
+        res_dir = int(u.get("resolved_directional", 0) or 0)
+        acc_pct = float(u["holdout_accuracy_pct"]) if u.get("holdout_accuracy_pct") is not None else None
+        pf = float(u["profit_factor"]) if u.get("profit_factor") is not None else None
+
+        # Exact breakeven cost allowed before net expectancy hits 0 bps
+        if net_1x is not None and cost_bps is not None:
+            breakeven_cost_bps = round(max(0.0, cost_bps + net_1x), 2)
+        elif gross_bps is not None:
+            breakeven_cost_bps = round(max(0.0, gross_bps), 2)
+        else:
+            breakeven_cost_bps = None
+
+        spread_to_gross = (
+            round(cost_bps / gross_bps, 3)
+            if (cost_bps is not None and gross_bps is not None and gross_bps > 0.0)
+            else None
+        )
+
+        # Estimate required directional win rate at symmetric gross move + cost friction
+        if gross_bps is not None and cost_bps is not None and gross_bps > 0.0:
+            wr_needed = min(100.0, max(0.0, (0.5 + cost_bps / (2.0 * gross_bps)) * 100.0))
+            if acc_pct is not None:
+                gap_pp = round(wr_needed - acc_pct, 1)
+                win_rate_note = f"~{wr_needed:.1f}% win rate needed (observed {acc_pct:.1f}%, gap {gap_pp:+.1f}pp)"
+            else:
+                win_rate_note = f"~{wr_needed:.1f}% win rate needed at gross={gross_bps:.1f}bps, cost={cost_bps:.1f}bps"
+        elif be_mult is not None:
+            win_rate_note = f"breakeven_cost_mult={be_mult:.2f}x (requires >1.0x for positive post-cost edge)"
+        else:
+            win_rate_note = "Insufficient gross/cost data for breakeven win-rate estimate"
+
+        hz_suit = str(lex.get("horizon_suitability") or rnr.get("horizon_suitability") or "UNKNOWN")
+        cal_fb = bool(rcm.get("fallback_applied", udg.get("calibration_fallback_applied", False)))
+        di_status = str(di.get("status") or udg.get("directional_integrity_status") or "UNKNOWN")
+        di_ok = bool(di.get("integrity_ok", di_status != "COLLAPSE_RISK_DETECTED"))
+        collapsed_regs = list(di.get("collapsed_regimes") or udg.get("collapsed_regimes") or [])
+        active_col = bool(lex.get("active_collapsed_regime", udg.get("active_collapsed_regime", False)))
+        raw_implied = (net_1x + cost_bps) if (net_1x is not None and cost_bps is not None) else None
+
+        reg_bd = u.get("regime_breakdown") if isinstance(u.get("regime_breakdown"), dict) else {}
+        reg_exps = [
+            float(rv["net_expectancy_bps"])
+            for rv in reg_bd.values()
+            if isinstance(rv, dict) and rv.get("net_expectancy_bps") is not None and int(rv.get("resolved_directional", 0) or 0) >= 30
+        ]
+        reg_spread = round(max(reg_exps) - min(reg_exps), 2) if len(reg_exps) >= 2 else None
+        reg_unstable = bool((reg_spread is not None and reg_spread >= 20.0) or collapsed_regs)
+
+        if n_eff < 30.0:
+            dom_drag = "INSUFFICIENT_SAMPLE"
+        elif (not di_ok) or active_col:
+            dom_drag = "DIRECTION_COLLAPSE"
+        elif cal_fb:
+            dom_drag = "CALIBRATION_FALLBACK"
+        elif hz_suit == "COST_DOMINATED_HORIZON" or (spread_to_gross is not None and spread_to_gross >= 0.40):
+            dom_drag = "COST_DOMINATED"
+        elif raw_implied is not None and raw_implied <= 0.0:
+            dom_drag = "NEGATIVE_RAW_EDGE"
+        elif net_1x is not None and net_1x <= 0.0 and cost_bps is not None and (net_1x + cost_bps) > 0.0:
+            dom_drag = "COST_DOMINATED"
+        elif reg_unstable and (net_1x is None or net_1x <= 0.0):
+            dom_drag = "REGIME_INSTABILITY"
+        elif net_1x is None or net_1x <= 0.0:
+            dom_drag = "NEGATIVE_RAW_EDGE"
+        else:
+            dom_drag = "NONE"
+
+        drag_counts[dom_drag] = drag_counts.get(dom_drag, 0) + 1
+
+        noise_parts: list[str] = []
+        signal_parts: list[str] = []
+        if cost_bps is not None and cost_bps > 0.0:
+            noise_parts.append(f"dynamic_cost={cost_bps:.2f}bps")
+        if spread_to_gross is not None and spread_to_gross >= 0.30:
+            noise_parts.append(f"spread_to_gross={spread_to_gross:.2f}")
+        if adv_bps is not None and gross_bps is not None and gross_bps > 0.0 and adv_bps > gross_bps:
+            noise_parts.append(f"adverse_excursion={adv_bps:.1f}bps ({adv_bps / gross_bps:.2f}x gross)")
+        if cal_fb:
+            noise_parts.append("calibration_fallback_no_gain")
+        if collapsed_regs:
+            noise_parts.append(f"collapsed_regimes={','.join(collapsed_regs)}")
+        if reg_spread is not None and reg_spread >= 20.0:
+            noise_parts.append(f"regime_spread={reg_spread:.1f}bps")
+        if acc_pct is not None and acc_pct <= 50.0:
+            noise_parts.append(f"sub_50_accuracy={acc_pct:.1f}%")
+
+        if gross_bps is not None and cost_bps is not None and gross_bps > 2.0 * cost_bps:
+            signal_parts.append(f"gross_gt_2x_cost ({gross_bps:.1f} vs {cost_bps:.1f}bps)")
+        if acc_pct is not None and acc_pct > 50.0:
+            signal_parts.append(f"above_coinflip_accuracy={acc_pct:.1f}%")
+        if n_eff >= 1000.0:
+            signal_parts.append(f"high_n_eff={n_eff:.0f}")
+        if net_1x is not None and net_1x > 0.0:
+            signal_parts.append(f"positive_net_1x={net_1x:+.2f}bps")
+        if di_ok and not collapsed_regs:
+            signal_parts.append("directional_integrity_ok")
+        if not cal_fb and str(rcm.get("independent_cal_eval_status") or "") == "VALIDATED_IMPROVED":
+            signal_parts.append("calibration_validated_improved")
+
+        if n_eff >= 30.0 and net_1x is not None and net_1x > 0.0:
+            viable_subgroups.append(
+                {
+                    "scope": "UNIT",
+                    "id": unit_id,
+                    "n_eff": round(n_eff, 2),
+                    "net_expectancy_bps": round(net_1x, 3),
+                }
+            )
+
+        by_unit[unit_id] = {
+            "unit_id": unit_id,
+            "data_class": u.get("data_class"),
+            "net_expectancy_bps": net_1x,
+            "implied_raw_gross_edge_bps": round(raw_implied, 3) if raw_implied is not None else None,
+            "mean_expected_gross_move_bps": gross_bps,
+            "mean_dynamic_cost_bps": cost_bps,
+            "breakeven_cost_bps": breakeven_cost_bps,
+            "spread_to_gross_ratio": spread_to_gross,
+            "profit_factor": pf,
+            "n_eff": round(n_eff, 2),
+            "resolved_directional": res_dir,
+            "win_rate_needed_note": win_rate_note,
+            "dominant_drag_source": dom_drag,
+            "noise_components": noise_parts,
+            "signal_components": signal_parts,
+        }
+
+        # Unit-level instrument breakdown attribution (strictly n_eff-scaled conservative check)
+        inst_bd = u.get("instrument_breakdown") if isinstance(u.get("instrument_breakdown"), dict) else {}
+        overlap_ratio = (n_eff / float(res_dir)) if (res_dir > 0 and n_eff > 0.0) else 0.0
+        for sym, iv in sorted(inst_bd.items()):
+            if not isinstance(iv, dict):
+                continue
+            i_dir = int(iv.get("directional", 0) or 0)
+            i_neff = round(i_dir * overlap_ratio, 2) if overlap_ratio > 0.0 else float(i_dir)
+            i_net = float(iv["net_expectancy_bps"]) if iv.get("net_expectancy_bps") is not None else None
+            i_acc = float(iv["accuracy_pct"]) if iv.get("accuracy_pct") is not None else None
+            i_drag = "INSUFFICIENT_SAMPLE" if i_neff < 30.0 else ("NONE" if (i_net is not None and i_net > 0.0) else ("COST_DOMINATED" if (cost_bps is not None and i_net is not None and i_net + cost_bps > 0.0) else "NEGATIVE_RAW_EDGE"))
+            key = f"{unit_id}|{sym}"
+            by_instrument[key] = {
+                "unit_id": unit_id,
+                "symbol": str(sym),
+                "directional_count": i_dir,
+                "estimated_n_eff": i_neff,
+                "accuracy_pct": i_acc,
+                "net_expectancy_bps": i_net,
+                "breakeven_cost_bps": round(max(0.0, (cost_bps or 0.0) + i_net), 2) if (cost_bps is not None and i_net is not None) else None,
+                "dominant_drag_source": i_drag,
+                "viable": bool(i_neff >= 30.0 and i_net is not None and i_net > 0.0),
+            }
+            if i_neff >= 30.0 and i_net is not None and i_net > 0.0:
+                viable_subgroups.append(
+                    {
+                        "scope": "INSTRUMENT",
+                        "id": key,
+                        "n_eff": i_neff,
+                        "net_expectancy_bps": round(i_net, 3),
+                    }
+                )
+
+    # Realized outcome regime attribution
+    reg_out = out_src.get("regime_outcomes") if isinstance(out_src.get("regime_outcomes"), dict) else {}
+    for reg_name, rv in sorted(reg_out.items()):
+        if not isinstance(rv, dict):
+            continue
+        cnt = int(rv.get("resolved_count", 0) or 0)
+        r_net = float(rv["mean_actual_net_bps"]) if rv.get("mean_actual_net_bps") is not None else None
+        r_acc = float(rv["accuracy_pct"]) if rv.get("accuracy_pct") is not None else None
+        r_bias = float(rv["cal_bias_bps"]) if rv.get("cal_bias_bps") is not None else None
+        if cnt < 30:
+            r_drag = "INSUFFICIENT_SAMPLE"
+        elif r_net is not None and r_net > 0.0:
+            r_drag = "NONE"
+        elif r_bias is not None and r_bias > 10.0:
+            r_drag = "CALIBRATION_FALLBACK"
+        else:
+            r_drag = "NEGATIVE_RAW_EDGE"
+        by_regime[str(reg_name)] = {
+            "resolved_count": cnt,
+            "accuracy_pct": r_acc,
+            "mean_actual_net_bps": r_net,
+            "cal_bias_bps": r_bias,
+            "dominant_drag_source": r_drag,
+            "viable": bool(cnt >= 30 and r_net is not None and r_net > 0.0),
+        }
+        if cnt >= 30 and r_net is not None and r_net > 0.0:
+            viable_subgroups.append(
+                {
+                    "scope": "REGIME",
+                    "id": str(reg_name),
+                    "n_eff": float(cnt),
+                    "net_expectancy_bps": round(r_net, 3),
+                }
+            )
+
+    if drag_counts:
+        top_drag = sorted(drag_counts.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+    else:
+        top_drag = "INSUFFICIENT_SAMPLE"
+
+    return {
+        "available": bool(by_unit or by_regime),
+        "execution_permitted": False,
+        "dominant_drag_source": top_drag,
+        "drag_counts": drag_counts,
+        "viable_subgroups_count": len(viable_subgroups),
+        "viable_subgroups": viable_subgroups,
+        "by_unit": by_unit,
+        "by_regime": by_regime,
+        "by_instrument": by_instrument,
+    }
+
+
+def build_pipeline_stage_health(digest: dict[str, Any] | None) -> dict[str, Any]:
+    """Build explicit 10-stage operational pipeline health vector with blocker codes & remediation hints."""
+    d = digest if isinstance(digest, dict) else {}
+    tracks = d.get("tracks") if isinstance(d.get("tracks"), dict) else {}
+    fx = tracks.get("EXTERNAL_FOREX") if isinstance(tracks.get("EXTERNAL_FOREX"), dict) else {}
+    cr = tracks.get("EXTERNAL_CRYPTO") if isinstance(tracks.get("EXTERNAL_CRYPTO"), dict) else {}
+    has_fx = bool(fx.get("available", False))
+    has_cr = bool(cr.get("available", False))
+    has_any_track = has_fx or has_cr
+
+    col = d.get("collector") if isinstance(d.get("collector"), dict) else {}
+    col_fresh = str(col.get("freshness_state") or "UNAVAILABLE").upper()
+    col_paused = bool(col.get("paused", False))
+    col_missing = int(col.get("missing_intervals", 0) or 0)
+    col_fails = int(col.get("consecutive_failures", 0) or 0)
+
+    oi = d.get("outcome_intelligence") if isinstance(d.get("outcome_intelligence"), dict) else {}
+    dq = oi.get("data_quality_impact") if isinstance(oi.get("data_quality_impact"), dict) else {}
+    pq = oi.get("prediction_quality") if isinstance(oi.get("prediction_quality"), dict) else {}
+    dec_total = int(oi.get("decisions_total", 0) or 0)
+    oi_pending = int(oi.get("pending", 0) or 0)
+    oi_unres = int(oi.get("unresolved", 0) or 0)
+    oi_mean_net = pq.get("mean_actual_net_bps")
+
+    rg = d.get("risk_governance_snapshot") if isinstance(d.get("risk_governance_snapshot"), dict) else {}
+    risk_status = str(rg.get("risk_gate_status") or "UNAVAILABLE")
+    risk_reason = str(rg.get("risk_gate_reason") or "")
+
+    s33 = d.get("stage33_intelligence") if isinstance(d.get("stage33_intelligence"), dict) else {}
+    mtf = s33.get("multi_timeframe_alignment") if isinstance(s33.get("multi_timeframe_alignment"), dict) else {}
+    econ = s33.get("economic_viability") if isinstance(s33.get("economic_viability"), dict) else {}
+    cl_lc = s33.get("cluster_lifecycle") if isinstance(s33.get("cluster_lifecycle"), dict) else {}
+    n_lc = s33.get("neural_lifecycle") if isinstance(s33.get("neural_lifecycle"), dict) else {}
+
+    def _entry(
+        stage: str,
+        status: str,
+        reason: str,
+        *,
+        blocker_code: str = "NONE",
+        remediation_hint: str = "No action required.",
+        ready_for_inference: bool | None = None,
+    ) -> dict[str, Any]:
+        is_ready = (status == "HEALTHY") if ready_for_inference is None else bool(ready_for_inference)
+        return {
+            "stage": stage,
+            "status": status,
+            "reason": reason,
+            "blocker_code": blocker_code,
+            "remediation_hint": remediation_hint,
+            "ready_for_inference": is_ready,
+        }
+
+    stages: dict[str, dict[str, Any]] = {}
+
+    # 1. INGESTION
+    if col_fresh == "UNAVAILABLE":
+        stages["INGESTION"] = _entry(
+            "INGESTION", "UNAVAILABLE", "Collector freshness UNAVAILABLE",
+            blocker_code="COLLECTOR_NO_DATA",
+            remediation_hint="Run a manual Collect Tick or start the background microstructure collector.",
+        )
+    elif col_paused:
+        stages["INGESTION"] = _entry(
+            "INGESTION", "STALE", f"Collector paused (freshness={col_fresh})",
+            blocker_code="COLLECTOR_PAUSED",
+            remediation_hint="Resume the microstructure collector and collect a fresh snapshot tick.",
+        )
+    elif col_fresh == "STALE":
+        stages["INGESTION"] = _entry(
+            "INGESTION", "STALE", f"Collector STALE (missing={col_missing}, fails={col_fails})",
+            blocker_code="FEED_STALE",
+            remediation_hint="Run Collect Tick / Recover Gaps to refresh public Crypto & FX feeds and close missing intervals.",
+        )
+    elif col_missing > 0 or col_fails > 0 or col_fresh in ("DELAYED", "CACHED"):
+        stages["INGESTION"] = _entry(
+            "INGESTION", "DEGRADED", f"freshness={col_fresh}, missing={col_missing}, fails={col_fails}",
+            blocker_code="FEED_DEGRADED_OR_GAPS",
+            remediation_hint="Run Recover Gaps to inspect/backfill missing OHLCV intervals and monitor provider health.",
+            ready_for_inference=col_fresh in ("DELAYED", "CACHED") and col_fails == 0,
+        )
+    else:
+        stages["INGESTION"] = _entry("INGESTION", "HEALTHY", f"Collector LIVE (missing={col_missing})")
+
+    # 2. VALIDATION
+    bad_rows = (
+        int(dq.get("decision_malformed_skipped", 0) or 0)
+        + int(dq.get("outcome_malformed_skipped", 0) or 0)
+        + int(dq.get("outcome_synthetic_rejected", 0) or 0)
+    )
+    if (not has_any_track) and dec_total == 0:
+        stages["VALIDATION"] = _entry(
+            "VALIDATION", "UNAVAILABLE", "No market tracks or decision ledgers present",
+            blocker_code="NO_DATASETS",
+            remediation_hint="Acquire public datasets before running validation.",
+        )
+    elif bad_rows > 0 or col_missing > 0:
+        stages["VALIDATION"] = _entry(
+            "VALIDATION", "DEGRADED", f"bad_or_synth_rejected={bad_rows}, missing_intervals={col_missing}",
+            blocker_code="DATA_QUALITY_GAPS",
+            remediation_hint="Inspect malformed/synthetic skips and run Recover Gaps to distinguish outages from market closures.",
+            ready_for_inference=bad_rows == 0,
+        )
+    else:
+        stages["VALIDATION"] = _entry("VALIDATION", "HEALTHY", "Zero malformed or synthetic records rejected")
+
+    # 3. UNDERSTANDING
+    any_conflict = bool(mtf.get("any_conflict", False))
+    any_di_warn = bool(fx.get("directional_integrity_warning", False) or cr.get("directional_integrity_warning", False))
+    if not has_any_track:
+        stages["UNDERSTANDING"] = _entry(
+            "UNDERSTANDING", "UNAVAILABLE", "No external tracks evaluated",
+            blocker_code="NO_TRACKS",
+            remediation_hint="Evaluate external public research tracks to produce cross-timeframe signals.",
+        )
+    elif any_conflict or any_di_warn:
+        stages["UNDERSTANDING"] = _entry(
+            "UNDERSTANDING", "DEGRADED", f"mtf_conflict={any_conflict}, dir_integrity_warn={any_di_warn}",
+            blocker_code="MTF_CONFLICT_OR_INTEGRITY_WARN",
+            remediation_hint="Review conflicting timeframe pairs and apply abstention/confidence penalties until signals align.",
+            ready_for_inference=False,
+        )
+    else:
+        stages["UNDERSTANDING"] = _entry("UNDERSTANDING", "HEALTHY", "Cross-timeframe signals aligned without warnings")
+
+    # 4. REGIME
+    any_active_col = bool(fx.get("active_collapse", False) or cr.get("active_collapse", False))
+    cl_overall = str(cl_lc.get("overall_status") or "UNAVAILABLE")
+    if not has_any_track:
+        stages["REGIME"] = _entry(
+            "REGIME", "UNAVAILABLE", "No external tracks evaluated",
+            blocker_code="NO_TRACKS",
+            remediation_hint="Evaluate external tracks to populate causal regime diagnostics.",
+        )
+    elif any_active_col:
+        stages["REGIME"] = _entry(
+            "REGIME", "BLOCKED", "Active collapsed regime detected",
+            blocker_code="ACTIVE_REGIME_COLLAPSE",
+            remediation_hint="Remain in abstention mode until the collapsed regime clears on fresh validated bars.",
+        )
+    elif any_di_warn or cl_overall == "RETIRED_NON_PREDICTIVE":
+        stages["REGIME"] = _entry(
+            "REGIME", "DEGRADED", f"dir_warn={any_di_warn}, clusters={cl_overall}",
+            blocker_code="REGIME_WARNING_OR_RETIRED_CLUSTERS",
+            remediation_hint="Keep unsupervised cluster alpha_weight=0.0 and accumulate higher-quality regime observations.",
+            ready_for_inference=not any_di_warn,
+        )
+    else:
+        stages["REGIME"] = _entry("REGIME", "HEALTHY", f"Regimes active (clusters={cl_overall})")
+
+    # 5. FEATURES
+    track_fresh = [str(t.get("freshness") or "UNAVAILABLE").upper() for t in (fx, cr) if t.get("available")]
+    if not has_any_track:
+        stages["FEATURES"] = _entry(
+            "FEATURES", "UNAVAILABLE", "No feature panels built; Quotex L2 UNAVAILABLE",
+            blocker_code="NO_FEATURE_PANELS",
+            remediation_hint="Collect external OHLCV/positioning data (keep Quotex OTC strictly isolated).",
+        )
+    elif all(f == "STALE" for f in track_fresh):
+        stages["FEATURES"] = _entry(
+            "FEATURES", "STALE", "All active tracks STALE; Quotex L2 UNAVAILABLE_NO_OFFICIAL_INTERFACE",
+            blocker_code="FEATURES_STALE",
+            remediation_hint="Refresh external Crypto/FX feeds; continue accumulating 1h positioning rows toward 3000 target.",
+        )
+    elif any(f in ("STALE", "DELAYED", "CACHED", "UNAVAILABLE") for f in track_fresh):
+        stages["FEATURES"] = _entry(
+            "FEATURES", "DEGRADED", f"freshness={track_fresh}; Quotex L2 UNAVAILABLE",
+            blocker_code="FEATURES_PARTIAL_FRESHNESS",
+            remediation_hint="Refresh stale external feeds; keep Quotex L2 flagged UNAVAILABLE_NO_OFFICIAL_INTERFACE.",
+            ready_for_inference=False,
+        )
+    else:
+        stages["FEATURES"] = _entry("FEATURES", "HEALTHY", "External features LIVE (Quotex L2 isolated/unavailable)")
+
+    # 6. PREDICTION
+    tag_counts = econ.get("tag_counts") if isinstance(econ.get("tag_counts"), dict) else {}
+    viable_cnt = int(econ.get("viable_units_count", 0) or 0)
+    if not has_any_track:
+        stages["PREDICTION"] = _entry(
+            "PREDICTION", "UNAVAILABLE", "No evaluated prediction units",
+            blocker_code="NO_PREDICTION_UNITS",
+            remediation_hint="Run research evaluation once eligible historical data is available.",
+        )
+    elif int(tag_counts.get("DIRECTION_COLLAPSED", 0) or 0) > 0:
+        stages["PREDICTION"] = _entry(
+            "PREDICTION", "BLOCKED", f"Collapsed units={tag_counts.get('DIRECTION_COLLAPSED')}, viable={viable_cnt}",
+            blocker_code="DIRECTION_COLLAPSED_OR_NO_EDGE",
+            remediation_hint="Abstain from directional calls; investigate directional skew/cost drag on longer horizons.",
+        )
+    elif viable_cnt == 0:
+        stages["PREDICTION"] = _entry(
+            "PREDICTION", "DEGRADED", f"viable=0/{econ.get('units_evaluated', 0)} (cost-dominated/negative/fallback)",
+            blocker_code="NO_VIABLE_POST_COST_EDGE",
+            remediation_hint="Do not trade negative-expectancy units; focus research on lower-cost horizons and cleaner features.",
+            ready_for_inference=False,
+        )
+    else:
+        stages["PREDICTION"] = _entry("PREDICTION", "HEALTHY", f"viable={viable_cnt}/{econ.get('units_evaluated', 0)} (research-only)")
+
+    # 7. CALIBRATION
+    fb_units = list(fx.get("calibration_fallback_units") or []) + list(cr.get("calibration_fallback_units") or [])
+    if not has_any_track:
+        stages["CALIBRATION"] = _entry(
+            "CALIBRATION", "UNAVAILABLE", "No calibration diagnostics available",
+            blocker_code="NO_CALIBRATION_DATA",
+            remediation_hint="Evaluate prediction units with out-of-sample calibration windows first.",
+        )
+    elif fb_units:
+        stages["CALIBRATION"] = _entry(
+            "CALIBRATION", "DEGRADED", f"Fallback applied: {','.join(fb_units)}",
+            blocker_code="CALIBRATION_FALLBACK_ACTIVE",
+            remediation_hint=f"Keep conservative raw/fallback bounds on {','.join(fb_units)} until independent calibration improves MAE/bias.",
+            ready_for_inference=False,
+        )
+    else:
+        stages["CALIBRATION"] = _entry("CALIBRATION", "HEALTHY", "Independent calibration validated without fallback")
+
+    # 8. GOVERNANCE
+    if risk_status.startswith("BLOCKED"):
+        stages["GOVERNANCE"] = _entry(
+            "GOVERNANCE", "BLOCKED", f"{risk_status}: {risk_reason}",
+            blocker_code="PAPER_RISK_HALTED",
+            remediation_hint="Review risk diagnostics; only clear via explicit Authorize Paper-Risk Recovery dialog after resolving breach.",
+        )
+    elif bool(d.get("execution_permitted", False)):
+        stages["GOVERNANCE"] = _entry(
+            "GOVERNANCE", "BLOCKED", "Unexpected execution_permitted=True invariant violation",
+            blocker_code="EXECUTION_POLICY_VIOLATION",
+            remediation_hint="Restore strict read-only research safety flags immediately.",
+        )
+    else:
+        stages["GOVERNANCE"] = _entry("GOVERNANCE", "HEALTHY", f"{risk_status} (ExecPerm=False)")
+
+    # 9. OUTCOMES
+    uniq_obs = int(pq.get("unique_resolved_observations", 0) or 0)
+    if dec_total == 0 and uniq_obs == 0:
+        stages["OUTCOMES"] = _entry(
+            "OUTCOMES", "UNAVAILABLE", "Zero governed decisions or resolved observations yet",
+            blocker_code="NO_OUTCOMES_YET",
+            remediation_hint="Accumulate governed decisions and resolve outcomes after horizons elapse.",
+        )
+    elif oi_unres > 0 or oi_pending > 0 or (oi_mean_net is not None and float(oi_mean_net) < 0.0):
+        stages["OUTCOMES"] = _entry(
+            "OUTCOMES", "DEGRADED",
+            f"res={oi.get('resolved', 0)}/{dec_total}, pend={oi_pending}, unres={oi_unres}, mean_net={oi_mean_net}bps",
+            blocker_code="NEGATIVE_OR_INCOMPLETE_OUTCOMES",
+            remediation_hint="Run Outcome Link after horizons elapse; investigate negative realized net expectancy before any research promotion.",
+            ready_for_inference=False,
+        )
+    else:
+        stages["OUTCOMES"] = _entry("OUTCOMES", "HEALTHY", f"res={oi.get('resolved', 0)}/{dec_total}, mean_net={oi_mean_net}bps")
+
+    # 10. LEARNING
+    n_avail = bool(n_lc.get("available", False))
+    n_blockers = list(n_lc.get("blockers") or [])
+    if bool(d.get("auto_retrain_enabled", False)) or bool(d.get("auto_promotion_enabled", False)):
+        stages["LEARNING"] = _entry(
+            "LEARNING", "BLOCKED", "Auto-retrain or auto-promotion unexpectedly enabled",
+            blocker_code="AUTO_PROMOTION_POLICY_VIOLATION",
+            remediation_hint="Reset auto_retrain_enabled=False and ENABLE_MODEL_AUTO_PROMOTION=False immediately.",
+        )
+    elif (not n_avail) and uniq_obs == 0:
+        stages["LEARNING"] = _entry(
+            "LEARNING", "UNAVAILABLE", "No eligible outcomes and neural candidate store empty",
+            blocker_code="NEURAL_STORE_EMPTY",
+            remediation_hint="Evaluate a real chronological research candidate via candidate_lifecycle (keeping shadow/auto-promo False).",
+        )
+    elif (not n_avail) or n_blockers or cl_overall == "RETIRED_NON_PREDICTIVE":
+        stages["LEARNING"] = _entry(
+            "LEARNING", "DEGRADED",
+            f"auto_retrain=False; auto_promo=False; clusters={cl_overall}; neural={'READY' if n_avail else 'UNAVAILABLE'}",
+            blocker_code="NEURAL_SHADOW_DISABLED_OR_CLUSTERS_RETIRED",
+            remediation_hint="Keep ENABLE_NEURAL_SHADOW=False & auto_promotion=False; accumulate positioning & genuine resolved outcomes manually.",
+            ready_for_inference=False,
+        )
+    else:
+        stages["LEARNING"] = _entry("LEARNING", "HEALTHY", "Governed manual research lifecycle ready (auto_promo=False)")
+
+    counts: dict[str, int] = {}
+    blocked_stages: list[str] = []
+    stale_stages: list[str] = []
+    top_hints: list[str] = []
+    for name in _PIPELINE_STAGE_ORDER:
+        st = stages[name]
+        k = st["status"]
+        counts[k] = counts.get(k, 0) + 1
+        if k == "BLOCKED":
+            blocked_stages.append(name)
+        elif k == "STALE":
+            stale_stages.append(name)
+        if k in ("BLOCKED", "STALE", "DEGRADED") and len(top_hints) < 4:
+            top_hints.append(f"[{name}] {st['remediation_hint']}")
+
+    if counts.get("BLOCKED", 0) > 0:
+        overall = "BLOCKED"
+    elif counts.get("STALE", 0) > 0:
+        overall = "STALE"
+    elif counts.get("DEGRADED", 0) > 0:
+        overall = "DEGRADED"
+    elif counts.get("UNAVAILABLE", 0) == len(_PIPELINE_STAGE_ORDER):
+        overall = "UNAVAILABLE"
+    elif counts.get("UNAVAILABLE", 0) > 0:
+        overall = "DEGRADED"
+    else:
+        overall = "HEALTHY"
+
+    return {
+        "order": list(_PIPELINE_STAGE_ORDER),
+        "stages": stages,
+        "counts": counts,
+        "overall_status": overall,
+        "ready_for_inference": (overall == "HEALTHY") and (not blocked_stages) and (not stale_stages),
+        "blocked_stages": blocked_stages,
+        "stale_stages": stale_stages,
+        "top_remediation_hints": top_hints,
+    }
+
+
 def build_external_command_center_digest(*, intelligence_root: Path | str | None = None) -> dict[str, Any]:
     """Read-only normalized Command Center digest over persisted Stage-29/30 external research state.
 
@@ -4340,7 +5517,7 @@ def build_external_command_center_digest(*, intelligence_root: Path | str | None
             "units": unit_summaries,
         }
 
-    return {
+    digest: dict[str, Any] = {
         "schema_version": "JARVIS-EXT-COMMAND-CENTER-v1.0",
         "governance_version": str(tel.get("governance_version", "STAGE29-UNIFIED-v1.1")),
         "outcome_intelligence_version": outcome_intelligence["outcome_intelligence_version"],
@@ -4359,6 +5536,410 @@ def build_external_command_center_digest(*, intelligence_root: Path | str | None
         "outcome_intelligence": outcome_intelligence,
         "collector": collector,
         "risk_governance_snapshot": risk_snap,
+    }
+
+    # Stage 33/34/35 operational intelligence & honest economic diagnostics (strictly read-only).
+    mtf_alignment = compute_multi_timeframe_alignment(units_map)
+    econ_viability = evaluate_economic_viability_matrix(units_map, outcome_intelligence)
+    edge_attribution = build_research_edge_attribution(units_map, outcome_intelligence)
+    failure_diag = diagnose_prediction_failure_categories(units_map, outcome_intelligence)
+    feature_linkage = get_feature_linkage_quality_summary(intelligence_root=intelligence_root)
+    cluster_lc = evaluate_cluster_lifecycle(pillars_map)
+    rl_econ = evaluate_rl_advisory_economics(outcome_intelligence)
+
+    try:
+        from neural_intelligence.candidate_lifecycle import get_neural_candidate_lifecycle_summary
+
+        neural_lc = get_neural_candidate_lifecycle_summary()
+        if not isinstance(neural_lc, dict):
+            raise TypeError("candidate lifecycle summary must be a dict")
+    except Exception as exc:
+        neural_lc = {
+            "available": False,
+            "neural_shadow_enabled": bool(getattr(settings, "ENABLE_NEURAL_SHADOW", False)),
+            "auto_promotion_enabled": bool(getattr(settings, "ENABLE_MODEL_AUTO_PROMOTION", False)),
+            "production_models_modified": False,
+            "blockers": [f"candidate_lifecycle unavailable: {type(exc).__name__}"],
+        }
+
+    digest["stage33_intelligence"] = {
+        "schema_version": "STAGE35-INTEL-v1.2",
+        "multi_timeframe_alignment": mtf_alignment,
+        "economic_viability": econ_viability,
+        "edge_attribution": edge_attribution,
+        "failure_category_diagnostics": failure_diag,
+        "feature_linkage_quality": feature_linkage,
+        "cluster_lifecycle": cluster_lc,
+        "rl_advisory_economics": rl_econ,
+        "neural_lifecycle": neural_lc,
+    }
+    pipeline_health = build_pipeline_stage_health(digest)
+    digest["stage33_intelligence"]["pipeline_health"] = pipeline_health
+
+    warnings: list[str] = []
+    if collector["freshness_state"] in ("STALE", "UNAVAILABLE"):
+        warnings.append(f"[FEED_{collector['freshness_state']}] Microstructure collector is {collector['freshness_state']} (missing_intervals={collector['missing_intervals']}).")
+    elif collector["missing_intervals"] > 0:
+        warnings.append(f"[DATA_GAPS] Collector reports {collector['missing_intervals']} missing intervals.")
+    if collector["paused"]:
+        warnings.append("[COLLECTOR_PAUSED] Microstructure collector is paused.")
+    if collector["consecutive_failures"] > 0:
+        warnings.append(f"[COLLECTOR_FAILURES] {collector['consecutive_failures']} consecutive collector failures.")
+    if str(risk_snap.get("risk_gate_status") or "").startswith("BLOCKED"):
+        warnings.append(f"[RISK_HALT] {risk_snap.get('risk_gate_status')}: {risk_snap.get('risk_gate_reason')}.")
+    for dc_k, mtf_r in sorted((mtf_alignment.get("by_track") or {}).items()):
+        if mtf_r.get("alignment_state") == "CONFLICTING_SIGNALS":
+            warnings.append(f"[MTF_CONFLICT] {dc_k} has conflicting timeframe signals (penalty={mtf_r.get('confidence_penalty')}).")
+    for uid, u_ev in sorted((econ_viability.get("by_unit") or {}).items()):
+        v_tag = u_ev.get("viability_tag")
+        n1 = (u_ev.get("slippage_stress") or {}).get("1x_bps")
+        if v_tag == "DIRECTION_COLLAPSED":
+            warnings.append(f"[COLLAPSE_RISK] {uid} flagged DIRECTION_COLLAPSED (net_1x={n1}bps).")
+        elif v_tag == "CALIBRATION_FALLBACK":
+            warnings.append(f"[CAL_FALLBACK] {uid} using calibration fallback (net_1x={n1}bps).")
+        elif v_tag in ("NEGATIVE_EXPECTANCY", "COST_DOMINATED"):
+            warnings.append(f"[NEGATIVE_EDGE] {uid} is {v_tag} (net_1x={n1}bps).")
+        elif v_tag == "INSUFFICIENT_SAMPLE":
+            warnings.append(f"[SMALL_SAMPLE] {uid} has insufficient N_eff={u_ev.get('n_eff')}.")
+        elif u_ev.get("reliability_tier") == "SMALL_SAMPLE":
+            warnings.append(f"[SMALL_SAMPLE] {uid} reliability is SMALL_SAMPLE (N_eff={u_ev.get('n_eff')}).")
+    for tc_k, tr in sorted(tracks.items()):
+        if tr.get("directional_integrity_warning"):
+            warnings.append(f"[DIR_INTEGRITY] {tc_k} warning on {','.join(tr.get('directional_integrity_warning_units') or [])}.")
+    if cluster_lc.get("overall_status") == "RETIRED_NON_PREDICTIVE":
+        warnings.append("[CLUSTERS_RETIRED] Unsupervised clusters retired as non-predictive (alpha_weight=0.0).")
+    for blk in (neural_lc.get("blockers") or [])[:3]:
+        warnings.append(f"[NEURAL_LIFECYCLE] {blk}")
+    digest["warnings"] = warnings
+    return digest
+
+
+def get_feature_linkage_quality_summary(*, intelligence_root: Path | str | None = None) -> dict[str, Any]:
+    """Strictly read-only Stage-35 feature-schema linkage quality audit (never creates dirs or mutates ledgers)."""
+    ext_dir = get_intelligence_root(intelligence_root) / "external_research"
+    out_path = ext_dir / "realized_outcomes_ledger.jsonl"
+    dec_path = ext_dir / "unified_decisions_ledger.jsonl"
+    lnk_path = ext_dir / "decision_outcome_links.jsonl"
+    vec_path = ext_dir / "feature_vectors_store.jsonl"
+    contract_ver, _build_fn, validate_fn = _load_feature_provenance_api()
+    expected_schema = str(FEATURE_SCHEMA_V2_VERSION) if "FEATURE_SCHEMA_V2_VERSION" in globals() else "FEATURES-v2.0.0"
+    try:
+        from neural_intelligence.contracts import FEATURE_SCHEMA_V2_VERSION as _fsv2
+        expected_schema = str(_fsv2)
+    except Exception:
+        pass
+
+    if not out_path.exists() and not dec_path.exists() and not vec_path.exists():
+        return {
+            "available": False,
+            "contract_version": contract_ver,
+            "expected_schema_version": expected_schema,
+            "total_outcome_rows": 0,
+            "legacy_unversioned_rows": 0,
+            "v2_linked_rows": 0,
+            "incompatible_schema_rows": 0,
+            "malformed_feature_rows": 0,
+            "duplicate_feature_rows": 0,
+            "future_leakage_rejected": 0,
+            "vector_store_records": 0,
+            "completeness_pct": 0.0,
+            "linkage_status": "UNAVAILABLE",
+            "decisions_v2_linked": 0,
+            "links_v2_linked": 0,
+            "historical_rows_preserved": True,
+        }
+
+    # Load companion vector store read-only
+    vec_map: dict[str, dict[str, Any]] = {}
+    if vec_path.exists():
+        v_rows, _ = _read_jsonl_bounded(vec_path, max_lines=50000)
+        for vr in v_rows:
+            vid = str(vr.get("feature_vector_id") or "")
+            if vid:
+                vec_map[vid] = vr
+
+    out_rows, out_bad = _read_jsonl_bounded(out_path, max_lines=50000) if out_path.exists() else ([], 0)
+    dec_rows, _ = _read_jsonl_bounded(dec_path, max_lines=50000) if dec_path.exists() else ([], 0)
+    lnk_rows, _ = _read_jsonl_bounded(lnk_path, max_lines=50000) if lnk_path.exists() else ([], 0)
+
+    legacy_unv = 0
+    v2_linked = 0
+    incompat = 0
+    malformed = int(out_bad)
+    dup_feat = 0
+    future_leak = 0
+    seen_vec_ids: set[str] = set()
+    seen_rks: set[str] = set()
+
+    for rec in out_rows:
+        rk = str(rec.get("record_key") or "")
+        if rk and rk in seen_rks:
+            dup_feat += 1
+            continue
+        if rk:
+            seen_rks.add(rk)
+        pt = rec.get("prediction_time") if isinstance(rec.get("prediction_time"), dict) else {}
+        fp = rec.get("feature_provenance") if isinstance(rec.get("feature_provenance"), dict) else None
+        f_schema = (fp or {}).get("feature_schema_version") or rec.get("feature_schema_version") or pt.get("feature_schema_version")
+        f_vec_id = (fp or {}).get("feature_vector_id") or rec.get("feature_vector_id") or pt.get("feature_vector_id")
+        f_ts = (fp or {}).get("feature_timestamp_utc") or rec.get("feature_timestamp_utc") or pt.get("feature_timestamp_utc")
+        obs_ts = pt.get("timestamp_utc")
+
+        if f_schema is None and fp is None and not f_vec_id:
+            legacy_unv += 1
+            continue
+        if str(f_schema) != expected_schema:
+            incompat += 1
+            continue
+        if f_ts and obs_ts:
+            try:
+                if pd.to_datetime(f_ts, utc=True) > pd.to_datetime(obs_ts, utc=True):
+                    future_leak += 1
+                    continue
+            except Exception:
+                malformed += 1
+                continue
+        if f_vec_id and f_vec_id in seen_vec_ids:
+            dup_feat += 1
+        vec_rec = vec_map.get(str(f_vec_id or ""))
+        vec_vals = vec_rec.get("feature_values") if isinstance(vec_rec, dict) else None
+        if fp is not None and validate_fn is not None:
+            v_chk = validate_fn(fp, vector_values=vec_vals)
+            if not bool(v_chk.get("ok", False)):
+                if not bool(v_chk.get("point_in_time_ok", True)):
+                    future_leak += 1
+                elif not bool(v_chk.get("schema_compatible", True)):
+                    incompat += 1
+                else:
+                    malformed += 1
+                continue
+        if not f_vec_id or (fp is not None and vec_vals is None and fp.get("vector_store_ref") == "feature_vectors_store.jsonl"):
+            malformed += 1
+            continue
+        v2_linked += 1
+        seen_vec_ids.add(str(f_vec_id))
+
+    total_out = len(out_rows)
+    completeness = round((v2_linked / float(total_out)) * 100.0, 2) if total_out > 0 else 0.0
+    if total_out == 0:
+        status = "UNAVAILABLE"
+    elif v2_linked == 0:
+        status = "LEGACY_ONLY_NO_V2_RECORDS"
+    elif v2_linked < total_out:
+        status = "PARTIAL_V2_LINKED"
+    else:
+        status = "COMPLETE_V2_LINKED"
+
+    dec_v2 = sum(1 for r in dec_rows if str(r.get("feature_schema_version") or "") == expected_schema and bool(r.get("feature_vector_id")))
+    lnk_v2 = sum(1 for r in lnk_rows if str(r.get("feature_schema_version") or "") == expected_schema and bool(r.get("feature_vector_id")))
+
+    return {
+        "available": True,
+        "contract_version": contract_ver,
+        "expected_schema_version": expected_schema,
+        "total_outcome_rows": total_out,
+        "legacy_unversioned_rows": legacy_unv,
+        "v2_linked_rows": v2_linked,
+        "incompatible_schema_rows": incompat,
+        "malformed_feature_rows": malformed,
+        "duplicate_feature_rows": dup_feat,
+        "future_leakage_rejected": future_leak,
+        "vector_store_records": len(vec_map),
+        "completeness_pct": completeness,
+        "linkage_status": status,
+        "decisions_v2_linked": dec_v2,
+        "links_v2_linked": lnk_v2,
+        "historical_rows_preserved": True,
+    }
+
+
+def diagnose_prediction_failure_categories(
+    units_map: dict[str, Any] | None,
+    outcome_summary: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Honest root-cause breakdown & mitigation status for COST_DOMINATED, CALIBRATION_FALLBACK, and DIRECTION_COLLAPSED."""
+    ea = build_research_edge_attribution(units_map, outcome_summary)
+    by_unit = ea.get("by_unit") or {}
+    units_src = units_map if isinstance(units_map, dict) else {}
+
+    buckets: dict[str, list[dict[str, Any]]] = {
+        "COST_DOMINATED": [],
+        "CALIBRATION_FALLBACK": [],
+        "DIRECTION_COLLAPSED": [],
+    }
+    for uid, row in sorted(by_unit.items()):
+        cat = str(row.get("dominant_drag_source") or "")
+        if cat == "DIRECTION_COLLAPSE":
+            cat = "DIRECTION_COLLAPSED"
+        if cat not in buckets:
+            continue
+        u_raw = units_src.get(uid) if isinstance(units_src.get(uid), dict) else {}
+        opp = u_raw.get("opportunity_intelligence_holdout") if isinstance(u_raw.get("opportunity_intelligence_holdout"), dict) else {}
+        di = opp.get("directional_integrity") if isinstance(opp.get("directional_integrity"), dict) else {}
+        rcm = u_raw.get("realized_net_calibration_meta") if isinstance(u_raw.get("realized_net_calibration_meta"), dict) else {}
+        if cat == "COST_DOMINATED":
+            root = (
+                f"Dynamic cost ({row.get('mean_dynamic_cost_bps')}bps) consumes "
+                f"{(row.get('spread_to_gross_ratio') or 0) * 100:.1f}% of expected gross move "
+                f"({row.get('mean_expected_gross_move_bps')}bps); {row.get('win_rate_needed_note')}."
+            )
+            mitigation = "ABSTAIN_ACTIVE — research longer lower-friction horizons or higher-conviction filtering; do not lower cost assumptions."
+        elif cat == "CALIBRATION_FALLBACK":
+            eval_m = rcm.get("independent_cal_eval_metrics") or {}
+            root = (
+                f"Independent calibration produced no MAE/bias gain over raw estimates "
+                f"(status={rcm.get('independent_cal_eval_status')}, raw_mae={eval_m.get('raw_mae_bps')}, cal_mae={eval_m.get('cal_mae_bps')})."
+            )
+            mitigation = "FALLBACK_TO_RAW_BOUNDS_ACTIVE — accumulate versioned FEATURES-v2.0.0 linked outcomes before re-evaluating calibrator."
+        else:
+            collapsed = list(di.get("collapsed_regimes") or [])
+            root = (
+                f"Directional skew/collapse detected (status={di.get('status')}, "
+                f"skew_ratio={di.get('skew_ratio')}, collapsed_regimes={collapsed})."
+            )
+            mitigation = "FAIL_CLOSED_ABSTAIN_ACTIVE — inspect class/regime balance; never relax directional integrity thresholds."
+        buckets[cat].append(
+            {
+                "unit_id": uid,
+                "net_expectancy_bps": row.get("net_expectancy_bps"),
+                "n_eff": row.get("n_eff"),
+                "root_cause": root,
+                "mitigation_status": mitigation,
+                "execution_permitted": False,
+            }
+        )
+
+    return {
+        "available": bool(by_unit),
+        "execution_permitted": False,
+        "labels_or_thresholds_relaxed": False,
+        "counts": {k: len(v) for k, v in buckets.items()},
+        "categories": buckets,
+        "summary_line": (
+            f"COST={len(buckets['COST_DOMINATED'])} • "
+            f"CAL_FB={len(buckets['CALIBRATION_FALLBACK'])} • "
+            f"COLLAPSE={len(buckets['DIRECTION_COLLAPSED'])}"
+        ),
+    }
+
+
+def run_operational_intelligence_pipeline(
+    *,
+    run_gap_recovery: bool = False,
+    run_outcome_link: bool = True,
+    run_neural_eval: bool = False,
+    intelligence_root: Path | str | None = None,
+) -> dict[str, Any]:
+    """Orchestrate bounded operational pipeline steps using existing engines (zero training/auto-promote/live-exec)."""
+    t0 = time.perf_counter()
+    steps: dict[str, dict[str, Any]] = {}
+    errors: list[str] = []
+
+    # 1. Optional bounded gap recovery (never touches QUOTEX/NSE; never fabricates L2)
+    if run_gap_recovery:
+        try:
+            from intelligence.data_sources import recover_missing_market_data_gaps
+
+            gr = recover_missing_market_data_gaps(intelligence_root=intelligence_root)
+            steps["gap_recovery"] = {
+                "executed": True,
+                "status": str(gr.get("status", "UNKNOWN")),
+                "recovered_bars_total": int(gr.get("recovered_bars_total", 0) or 0),
+                "gaps_remaining_total": int(gr.get("gaps_remaining_total", 0) or 0),
+                "quotex_isolated": bool(gr.get("quotex_isolated", True)),
+            }
+        except Exception as exc:
+            msg = f"gap_recovery: {type(exc).__name__}: {exc}"
+            errors.append(msg)
+            steps["gap_recovery"] = {"executed": True, "status": "FAILED", "error": msg, "quotex_isolated": True}
+    else:
+        steps["gap_recovery"] = {"executed": False, "status": "SKIPPED_DISABLED"}
+
+    # 2. Optional decision-to-outcome link refresh (persists only when enabled; read-only digest otherwise)
+    if run_outcome_link:
+        try:
+            oi_res = evaluate_decision_to_outcome_intelligence(
+                intelligence_root=intelligence_root,
+                persist=True,
+            )
+            lc = oi_res.get("link_status_counts") or {}
+            steps["outcome_link"] = {
+                "executed": True,
+                "status": "COMPLETED",
+                "decisions_total": int(oi_res.get("decisions_total", 0) or 0),
+                "resolved": int(lc.get("RESOLVED", 0) or 0),
+                "pending": int(lc.get("PENDING_HORIZON", 0) or 0),
+                "unresolved": int(lc.get("UNRESOLVED_MISSING_OUTCOME", 0) or 0),
+                "new_links_appended": int(oi_res.get("new_links_appended", 0) or 0),
+            }
+        except Exception as exc:
+            msg = f"outcome_link: {type(exc).__name__}: {exc}"
+            errors.append(msg)
+            steps["outcome_link"] = {"executed": True, "status": "FAILED", "error": msg}
+    else:
+        steps["outcome_link"] = {"executed": False, "status": "SKIPPED_DISABLED"}
+
+    # 3. Optional real research neural candidate evaluation (never enables shadow/auto-promote)
+    if run_neural_eval:
+        try:
+            from neural_intelligence.candidate_lifecycle import evaluate_real_research_neural_candidate
+
+            ne = evaluate_real_research_neural_candidate(intelligence_root=intelligence_root)
+            steps["neural_eval"] = {
+                "executed": True,
+                "status": str(ne.get("status", "UNKNOWN")) if isinstance(ne, dict) else "COMPLETED",
+                "candidate_id": ne.get("candidate_id") if isinstance(ne, dict) else None,
+                "auto_promotion_enabled": False,
+                "neural_shadow_enabled": False,
+            }
+        except Exception as exc:
+            msg = f"neural_eval: {type(exc).__name__}: {exc}"
+            errors.append(msg)
+            steps["neural_eval"] = {
+                "executed": True,
+                "status": "FAILED_OR_UNAVAILABLE",
+                "error": msg,
+                "auto_promotion_enabled": False,
+                "neural_shadow_enabled": False,
+            }
+    else:
+        steps["neural_eval"] = {"executed": False, "status": "SKIPPED_DISABLED"}
+
+    # 4. Always refresh strictly read-only digest & stage health
+    try:
+        digest = build_external_command_center_digest(intelligence_root=intelligence_root)
+        steps["digest"] = {"executed": True, "status": "COMPLETED"}
+    except Exception as exc:
+        msg = f"digest: {type(exc).__name__}: {exc}"
+        errors.append(msg)
+        digest = {}
+        steps["digest"] = {"executed": True, "status": "FAILED", "error": msg}
+
+    ph = ((digest.get("stage33_intelligence") or {}).get("pipeline_health")) or {}
+    if errors and not digest:
+        overall_status = "FAILED"
+    elif errors:
+        overall_status = "PARTIAL"
+    else:
+        overall_status = "COMPLETED"
+
+    return {
+        "schema_version": "STAGE34-PIPELINE-v1.0",
+        "status": overall_status,
+        "ran_at_utc": datetime.now(UTC).isoformat(),
+        "duration_s": round(time.perf_counter() - t0, 3),
+        "training_triggered": False,
+        "auto_retrain_enabled": False,
+        "auto_promotion_enabled": False,
+        "execution_permitted": False,
+        "quotex_isolated": True,
+        "steps": steps,
+        "errors": errors,
+        "pipeline_overall_status": ph.get("overall_status", "UNAVAILABLE"),
+        "ready_for_inference": bool(ph.get("ready_for_inference", False)),
+        "blocked_stages": list(ph.get("blocked_stages") or []),
+        "stale_stages": list(ph.get("stale_stages") or []),
+        "digest": digest,
     }
 
 

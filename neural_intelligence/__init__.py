@@ -7,6 +7,24 @@ extensions, and isolated shadow inference components.
 Preserves all existing V1 JARVIS pipelines, classes, and production boundaries.
 """
 
+from neural_intelligence.candidate_lifecycle import (
+    CANDIDATE_STATUS_ELIGIBLE,
+    CANDIDATE_STATUS_REJECTED_INSUFFICIENT,
+    CANDIDATE_STATUS_REJECTED_NEG_EDGE,
+    CANDIDATE_STATUS_REJECTED_SCHEMA,
+    CANDIDATE_STATUS_RETIRED,
+    FEATURE_PROVENANCE_CONTRACT_VERSION,
+    assemble_chronological_splits,
+    build_feature_provenance_record,
+    evaluate_real_research_neural_candidate,
+    get_neural_candidate_lifecycle_summary,
+    prepare_eligible_neural_dataset,
+    record_candidate_outcome_feedback,
+    register_and_evaluate_candidate,
+    retire_neural_candidate,
+    rollback_neural_candidate,
+    validate_feature_provenance_record,
+)
 from neural_intelligence.contracts import (
     CLASS_MAPPING_LEGACY_EVALUATOR,
     CLASS_MAPPING_V1_LIGHTGBM,
@@ -71,4 +89,20 @@ __all__ = [
     "NeuralModelRegistry",
     "NeuralShadowRunner",
     "observe_neural_shadow_hook",
+    "CANDIDATE_STATUS_ELIGIBLE",
+    "CANDIDATE_STATUS_REJECTED_NEG_EDGE",
+    "CANDIDATE_STATUS_REJECTED_SCHEMA",
+    "CANDIDATE_STATUS_REJECTED_INSUFFICIENT",
+    "CANDIDATE_STATUS_RETIRED",
+    "FEATURE_PROVENANCE_CONTRACT_VERSION",
+    "build_feature_provenance_record",
+    "validate_feature_provenance_record",
+    "prepare_eligible_neural_dataset",
+    "assemble_chronological_splits",
+    "register_and_evaluate_candidate",
+    "record_candidate_outcome_feedback",
+    "retire_neural_candidate",
+    "rollback_neural_candidate",
+    "evaluate_real_research_neural_candidate",
+    "get_neural_candidate_lifecycle_summary",
 ]

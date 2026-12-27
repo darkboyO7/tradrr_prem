@@ -133,6 +133,8 @@ class DesktopServiceController:
         self._scanner = MarketScannerService()
         self._latest_scan_report: dict[str, Any] | None = None
         self._recent_logs: list[str] = []
+        import threading
+        self._data_op_lock = threading.Lock()
         self._micro_collector_thread: Any = None
         self._micro_collector_stop: Any = None
         self._micro_collector_last_result: dict[str, Any] = {}
@@ -2612,24 +2614,33 @@ class DesktopServiceController:
         cancel_check: Any = None,
     ) -> dict[str, Any]:
         """Execute one single-flight cooldown/backoff-guarded microstructure collection tick."""
-        from intelligence.data_sources import collect_scheduled_microstructure_tick
+        if not self._data_op_lock.acquire(blocking=False):
+            return {
+                "status": "SKIPPED_ALREADY_RUNNING",
+                "reason": "Another data or operational pipeline task is currently running.",
+                "quotex_isolated": True,
+            }
+        try:
+            from intelligence.data_sources import collect_scheduled_microstructure_tick
 
-        if callable(progress_cb):
-            progress_cb(15, "Collecting single-flight microstructure snapshot tick...")
-        res = collect_scheduled_microstructure_tick(
-            min_interval_sec=min_interval_sec,
-            include_positioning=include_positioning,
-            include_trades=include_trades,
-        )
-        self._micro_collector_last_result = {
-            "status": res.get("status"),
-            "checked_at_utc": datetime.now(timezone.utc).isoformat(),
-            "detail": {k: v for k, v in res.items() if k != "state"},
-        }
-        self.log_event(f"Microstructure collector tick: status={res.get('status')}")
-        if callable(progress_cb):
-            progress_cb(100, f"Microstructure tick: {res.get('status')}")
-        return res
+            if callable(progress_cb):
+                progress_cb(15, "Collecting single-flight microstructure snapshot tick...")
+            res = collect_scheduled_microstructure_tick(
+                min_interval_sec=min_interval_sec,
+                include_positioning=include_positioning,
+                include_trades=include_trades,
+            )
+            self._micro_collector_last_result = {
+                "status": res.get("status"),
+                "checked_at_utc": datetime.now(timezone.utc).isoformat(),
+                "detail": {k: v for k, v in res.items() if k != "state"},
+            }
+            self.log_event(f"Microstructure collector tick: status={res.get('status')}")
+            if callable(progress_cb):
+                progress_cb(100, f"Microstructure tick: {res.get('status')}")
+            return res
+        finally:
+            self._data_op_lock.release()
 
     def start_microstructure_collector(self, *, interval_sec: float = 300.0) -> tuple[bool, str]:
         """Start the single-flight background microstructure scheduler daemon thread."""
@@ -3406,6 +3417,225 @@ class DesktopServiceController:
         except Exception:
             pass
 
+        # Stage 33 Operational Intelligence (backward-compatible additions)
+        s33_intel = ext_digest.get("stage33_intelligence") or {}
+        pipeline_health = s33_intel.get("pipeline_health") or {
+            "order": [
+                "INGESTION", "VALIDATION", "UNDERSTANDING", "REGIME", "FEATURES",
+                "PREDICTION", "CALIBRATION", "GOVERNANCE", "OUTCOMES", "LEARNING",
+            ],
+            "stages": [],
+            "counts": {},
+            "overall_status": "UNAVAILABLE",
+        }
+        multi_timeframe_alignment = s33_intel.get("multi_timeframe_alignment") or {
+            "by_track": {},
+            "any_conflict": False,
+            "tracks_compared": 0,
+        }
+        economic_viability = s33_intel.get("economic_viability") or {
+            "overall_status": "UNAVAILABLE",
+            "execution_permitted": False,
+            "units_evaluated": 0,
+            "viable_units_count": 0,
+            "tag_counts": {},
+            "drawdown_warning_units": [],
+            "by_unit": {},
+            "by_regime": {},
+        }
+        cluster_lifecycle = s33_intel.get("cluster_lifecycle") or {
+            "overall_status": "UNAVAILABLE",
+            "alpha_weight": 0.0,
+            "clusters_treated_as_profitable": False,
+            "by_track": {},
+        }
+        rl_advisory_economics = s33_intel.get("rl_advisory_economics") or {
+            "status": "UNAVAILABLE",
+            "advisory_only": True,
+            "execution_authority": False,
+            "risk_control_authority": False,
+            "model_promotion_authority": False,
+            "counterfactual_is_hypothetical": True,
+            "mixed_with_execution_pnl": False,
+        }
+
+        # Neural Candidate Lifecycle summary (strictly read-only; safety flags always enforced)
+        neural_lifecycle: dict[str, Any]
+        raw_nl = s33_intel.get("neural_lifecycle")
+        try:
+            from neural_intelligence.candidate_lifecycle import get_neural_candidate_lifecycle_summary
+
+            neural_lifecycle = dict(get_neural_candidate_lifecycle_summary() or {})
+        except Exception as nl_exc:
+            if isinstance(raw_nl, dict) and raw_nl:
+                neural_lifecycle = dict(raw_nl)
+            else:
+                neural_lifecycle = {
+                    "available": False,
+                    "active_shadow_candidate_id": None,
+                    "baseline_candidate_id": None,
+                    "candidates_total": 0,
+                    "eligible_count": 0,
+                    "rejected_count": 0,
+                    "feedback_records_total": 0,
+                    "rollbacks_total": 0,
+                    "feature_schema_version": "FEATURES-v2.0.0",
+                    "latest_candidate_status": None,
+                    "blockers": [f"Neural lifecycle summary unavailable: {type(nl_exc).__name__}: {nl_exc}"],
+                }
+        neural_lifecycle["neural_shadow_enabled"] = False
+        neural_lifecycle["auto_promotion_enabled"] = False
+        neural_lifecycle["production_models_modified"] = bool(
+            neural_lifecycle.get("production_models_modified", False)
+        )
+
+        # Provider reliability summary (strictly read-only; never creates dirs)
+        provider_reliability: dict[str, Any]
+        try:
+            from intelligence.data_sources import get_provider_reliability_summary
+
+            provider_reliability = dict(get_provider_reliability_summary() or {})
+        except Exception as pr_exc:
+            provider_reliability = {
+                "freshness_state": "UNAVAILABLE",
+                "providers": {},
+                "failover_events": [],
+                "missing_intervals_by_series": {},
+                "missing_intervals_total": 0,
+                "missing_bars_total": 0,
+                "gap_recovery_status": {"status": "UNAVAILABLE"},
+                "market_closed_symbols": [],
+                "fx_market_closed": False,
+                "snapshot_is_continuous_history": False,
+                "quotex_isolated": True,
+                "quotex_l2_status": qx_l2_status,
+                "error": f"{type(pr_exc).__name__}: {pr_exc}",
+            }
+
+        # Aggregate genuine system warnings (deduplicated, preserving order)
+        system_warnings: list[str] = []
+        seen_warnings: set[str] = set()
+
+        def _add_warning(msg: str) -> None:
+            clean = str(msg or "").strip()
+            if clean and clean not in seen_warnings:
+                seen_warnings.add(clean)
+                system_warnings.append(clean)
+
+        if ext_error:
+            _add_warning(f"External intelligence digest unavailable: {ext_error}")
+        for w in ext_digest.get("warnings") or []:
+            _add_warning(w)
+        if risk.get("is_halted"):
+            hr_list = risk.get("halt_reasons") or []
+            if hr_list:
+                for hr in hr_list:
+                    _add_warning(f"Risk halt active: {hr}")
+            else:
+                _add_warning(f"Paper-risk halt active ({', '.join(halted_list) or 'OVER_LIMIT_HALTED'}).")
+        col_fresh = str(collector.get("freshness_state") or "UNAVAILABLE").upper()
+        if col_fresh in ("STALE", "UNAVAILABLE"):
+            _add_warning(
+                f"Microstructure collector freshness is {col_fresh} "
+                f"(missing_intervals={collector.get('missing_intervals', 0)}, "
+                f"failures={collector.get('consecutive_failures', 0)})."
+            )
+        if collector.get("paused"):
+            _add_warning("Microstructure collector is paused.")
+        pr_gaps = int(provider_reliability.get("missing_intervals_total", 0) or 0)
+        if pr_gaps > 0:
+            _add_warning(
+                f"Provider gap audit detected {pr_gaps} missing interval(s) "
+                f"({provider_reliability.get('missing_bars_total', 0)} bars)."
+            )
+        if isinstance(pipeline_health, dict) and str(pipeline_health.get("overall_status", "")).upper() in ("BLOCKED", "DEGRADED"):
+            _add_warning(f"Pipeline overall health: {pipeline_health.get('overall_status')}.")
+        for blocker in neural_lifecycle.get("blockers") or []:
+            _add_warning(f"Neural lifecycle blocker: {blocker}")
+
+        # Stage 34 edge attribution & pipeline readiness summary (backward-compatible)
+        edge_attribution = s33_intel.get("edge_attribution") or {
+            "available": False,
+            "execution_permitted": False,
+            "dominant_drag_source": "INSUFFICIENT_SAMPLE",
+            "drag_counts": {},
+            "viable_subgroups_count": 0,
+            "viable_subgroups": [],
+            "by_unit": {},
+            "by_regime": {},
+            "by_instrument": {},
+        }
+        pipeline_readiness = {
+            "ready_for_inference": bool(
+                pipeline_health.get("ready_for_inference", False)
+                if isinstance(pipeline_health, dict)
+                else False
+            ),
+            "overall_status": (
+                pipeline_health.get("overall_status", "UNAVAILABLE")
+                if isinstance(pipeline_health, dict)
+                else "UNAVAILABLE"
+            ),
+            "blocked_stages": list(
+                pipeline_health.get("blocked_stages") or []
+                if isinstance(pipeline_health, dict)
+                else []
+            ),
+            "stale_stages": list(
+                pipeline_health.get("stale_stages") or []
+                if isinstance(pipeline_health, dict)
+                else []
+            ),
+            "top_remediation_hints": list(
+                pipeline_health.get("top_remediation_hints") or []
+                if isinstance(pipeline_health, dict)
+                else []
+            ),
+        }
+
+        # Stage 35 feature linkage quality & failure category diagnostics (backward-compatible)
+        raw_fl = s33_intel.get("feature_linkage_quality")
+        if isinstance(raw_fl, dict) and raw_fl:
+            feature_linkage = dict(raw_fl)
+        else:
+            try:
+                from intelligence.market_experts import get_feature_linkage_quality_summary
+
+                feature_linkage = dict(get_feature_linkage_quality_summary() or {})
+            except Exception as fl_exc:
+                feature_linkage = {
+                    "available": False,
+                    "contract_version": "FEAT-PROV-v1.0",
+                    "expected_schema_version": "FEATURES-v2.0.0",
+                    "total_outcome_rows": 0,
+                    "legacy_unversioned_rows": 0,
+                    "v2_linked_rows": 0,
+                    "incompatible_schema_rows": 0,
+                    "malformed_feature_rows": 0,
+                    "duplicate_feature_rows": 0,
+                    "future_leakage_rejected": 0,
+                    "vector_store_records": 0,
+                    "completeness_pct": 0.0,
+                    "linkage_status": "UNAVAILABLE",
+                    "decisions_v2_linked": 0,
+                    "links_v2_linked": 0,
+                    "historical_rows_preserved": True,
+                    "error": f"{type(fl_exc).__name__}: {fl_exc}",
+                }
+
+        failure_diagnostics = s33_intel.get("failure_category_diagnostics") or {
+            "available": False,
+            "execution_permitted": False,
+            "labels_or_thresholds_relaxed": False,
+            "counts": {
+                "COST_DOMINATED": 0,
+                "CALIBRATION_FALLBACK": 0,
+                "DIRECTION_COLLAPSED": 0,
+            },
+            "categories": {},
+            "summary_line": "UNAVAILABLE",
+        }
+
         return {
             "schema_version": "JARVIS-COMMAND-CENTER-v1.0",
             "app_version": str(APP_VERSION),
@@ -3418,7 +3648,127 @@ class DesktopServiceController:
             "collector": collector,
             "services": services,
             "safety_flags": safety_flags,
+            "pipeline_health": pipeline_health,
+            "pipeline_readiness": pipeline_readiness,
+            "multi_timeframe_alignment": multi_timeframe_alignment,
+            "economic_viability": economic_viability,
+            "edge_attribution": edge_attribution,
+            "feature_linkage": feature_linkage,
+            "failure_diagnostics": failure_diagnostics,
+            "cluster_lifecycle": cluster_lifecycle,
+            "rl_advisory_economics": rl_advisory_economics,
+            "neural_lifecycle": neural_lifecycle,
+            "provider_reliability": provider_reliability,
+            "system_warnings": system_warnings,
         }
+
+    def recover_market_data_gaps(
+        self,
+        *,
+        max_symbols: int = 6,
+        lookback_bars: int = 200,
+    ) -> dict[str, Any]:
+        """Run bounded single-flight public OHLCV gap recovery (never modifies Quotex)."""
+        if not self._data_op_lock.acquire(blocking=False):
+            return {
+                "status": "SKIPPED_ALREADY_RUNNING",
+                "reason": "Another data or operational pipeline task is currently running.",
+                "recovered_bars_total": 0,
+                "gaps_remaining_total": 0,
+                "symbols_attempted": [],
+                "unrecoverable_reason_counts": {},
+                "excluded_isolated_series": [],
+                "quotex_isolated": True,
+                "snapshot_is_continuous_history": False,
+            }
+        try:
+            try:
+                from intelligence.data_sources import recover_missing_market_data_gaps
+
+                result = dict(
+                    recover_missing_market_data_gaps(
+                        max_symbols=max_symbols,
+                        lookback_bars=lookback_bars,
+                    )
+                    or {}
+                )
+            except Exception as exc:
+                err_msg = f"{type(exc).__name__}: {exc}"
+                self.log_event(f"Market-data gap recovery unavailable: {err_msg}")
+                return {
+                    "status": "OFFLINE_OR_FAILED",
+                    "error": err_msg,
+                    "recovered_bars_total": 0,
+                    "gaps_remaining_total": 0,
+                    "symbols_attempted": [],
+                    "unrecoverable_reason_counts": {},
+                    "excluded_isolated_series": [],
+                    "quotex_isolated": True,
+                    "snapshot_is_continuous_history": False,
+                }
+
+            self.log_event(
+                f"Market-data gap recovery: status={result.get('status')}, "
+                f"recovered={result.get('recovered_bars_total', 0)}, "
+                f"remaining={result.get('gaps_remaining_total', 0)}"
+            )
+            return result
+        finally:
+            self._data_op_lock.release()
+
+    def run_operational_pipeline_cycle(
+        self,
+        *,
+        run_gap_recovery: bool = False,
+        run_outcome_link: bool = True,
+        run_neural_eval: bool = False,
+    ) -> dict[str, Any]:
+        """Run one single-flight Stage 34 operational intelligence pipeline cycle (no training/live exec)."""
+        if not self._data_op_lock.acquire(blocking=False):
+            return {
+                "status": "SKIPPED_ALREADY_RUNNING",
+                "reason": "Another data or operational pipeline task is currently running.",
+                "training_triggered": False,
+                "execution_permitted": False,
+                "quotex_isolated": True,
+                "steps": {},
+            }
+        try:
+            try:
+                from intelligence.market_experts import run_operational_intelligence_pipeline
+
+                result = dict(
+                    run_operational_intelligence_pipeline(
+                        run_gap_recovery=run_gap_recovery,
+                        run_outcome_link=run_outcome_link,
+                        run_neural_eval=run_neural_eval,
+                    )
+                    or {}
+                )
+            except Exception as exc:
+                err_msg = f"{type(exc).__name__}: {exc}"
+                self.log_event(f"Operational pipeline cycle failed: {err_msg}")
+                result = {
+                    "status": "FAILED",
+                    "error": err_msg,
+                    "errors": [err_msg],
+                    "steps": {},
+                    "training_triggered": False,
+                    "auto_retrain_enabled": False,
+                    "auto_promotion_enabled": False,
+                    "execution_permitted": False,
+                    "quotex_isolated": True,
+                }
+            self.log_event(
+                f"Operational pipeline cycle: status={result.get('status')}, "
+                f"ready_for_inference={result.get('ready_for_inference', False)}, "
+                f"blocked={result.get('blocked_stages', [])}"
+            )
+        finally:
+            self._data_op_lock.release()
+
+        result["snapshot"] = self.get_command_center_snapshot()
+        return result
 
     # -------------------------------------------------------------------------
     # Paper Trading Interface Methods (Controlled Simulated Execution)

@@ -5,7 +5,7 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $ScriptDir
 
 Write-Host "==============================================================================" -ForegroundColor Cyan
-Write-Host "Setting Up JARVIS Trading Intelligence Platform v2.2.0 Environment..." -ForegroundColor Green
+Write-Host "Setting Up JARVIS Trading Intelligence Platform v2.3.0 Environment..." -ForegroundColor Green
 Write-Host "Architecture: Independent Standalone JARVIS (DualMind-Free)" -ForegroundColor Cyan
 Write-Host "==============================================================================" -ForegroundColor Cyan
 
@@ -32,7 +32,7 @@ foreach ($rel in @("data\ledger", "data\paper_trading", "data\learning\datasets"
 }
 
 Write-Host "==============================================================================" -ForegroundColor Cyan
-Write-Host "Setup Complete (v2.2.0 — Independent JARVIS, DualMind-Free)!" -ForegroundColor Green
+Write-Host "Setup Complete (v2.3.0 — Independent JARVIS, DualMind-Free)!" -ForegroundColor Green
 Write-Host "Paper/Research Only safety defaults preserved." -ForegroundColor Yellow
 Write-Host "Run .\launch_app.ps1 or .\run_tests.ps1" -ForegroundColor Green
 Write-Host "==============================================================================" -ForegroundColor Cyan

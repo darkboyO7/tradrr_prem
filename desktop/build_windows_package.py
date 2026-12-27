@@ -38,6 +38,7 @@ _APP_HIDDEN_IMPORTS = (
     "risk.operator_recovery",
     "intelligence.market_experts",
     "intelligence.data_sources",
+    "neural_intelligence.candidate_lifecycle",
     "signals.fusion",
     "signals.prediction_engine",
     "market_data.providers.quotex.provider",

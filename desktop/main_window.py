@@ -1759,8 +1759,8 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         container = QWidget()
         container.setStyleSheet("background-color: #090909;")
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(10, 6, 10, 6)
-        layout.setSpacing(6)
+        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setSpacing(4)
 
         # -----------------------------------------------------------------
         # 1. Header & Safety Flags Strip
@@ -1770,8 +1770,8 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             "QFrame { background-color: #141414; border: 1px solid #2B2B2B; border-radius: 6px; }"
         )
         hdr_lay = QVBoxLayout(hdr_frame)
-        hdr_lay.setContentsMargins(10, 5, 10, 5)
-        hdr_lay.setSpacing(4)
+        hdr_lay.setContentsMargins(8, 4, 8, 4)
+        hdr_lay.setSpacing(3)
 
         top_row = QHBoxLayout()
         top_row.setSpacing(8)
@@ -1828,8 +1828,8 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #3987FF; }"
         )
         mkt_lay = QVBoxLayout(mkt_box)
-        mkt_lay.setContentsMargins(8, 5, 8, 6)
-        mkt_lay.setSpacing(3)
+        mkt_lay.setContentsMargins(6, 4, 6, 4)
+        mkt_lay.setSpacing(2)
 
         self.table_cc_markets = QTableWidget(4, 8)
         self.table_cc_markets.setHorizontalHeaderLabels([
@@ -1845,14 +1845,14 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         m_hdr = self.table_cc_markets.horizontalHeader()
         m_hdr.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         m_hdr.setStretchLastSection(True)
-        m_hdr.setFixedHeight(26)
-        for col, w in enumerate((68, 188, 70, 146, 198, 146, 80)):
+        m_hdr.setFixedHeight(23)
+        for col, w in enumerate((68, 188, 70, 146, 198, 174, 78)):
             self.table_cc_markets.setColumnWidth(col, w)
         self.table_cc_markets.verticalHeader().setVisible(False)
-        self.table_cc_markets.verticalHeader().setDefaultSectionSize(23)
+        self.table_cc_markets.verticalHeader().setDefaultSectionSize(21)
         self.table_cc_markets.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table_cc_markets.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table_cc_markets.setFixedHeight(122)
+        self.table_cc_markets.setFixedHeight(110)
         mkt_lay.addWidget(self.table_cc_markets)
         layout.addWidget(mkt_box)
 
@@ -1870,8 +1870,8 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #3987FF; }"
         )
         out_lay = QVBoxLayout(out_box)
-        out_lay.setContentsMargins(8, 5, 8, 6)
-        out_lay.setSpacing(4)
+        out_lay.setContentsMargins(6, 4, 6, 4)
+        out_lay.setSpacing(3)
 
         kpi_row = QHBoxLayout()
         kpi_row.setSpacing(6)
@@ -1935,14 +1935,14 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         r_hdr = self.table_cc_regimes.horizontalHeader()
         r_hdr.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         r_hdr.setStretchLastSection(True)
-        r_hdr.setFixedHeight(26)
+        r_hdr.setFixedHeight(22)
         for col, w in enumerate((136, 66, 78, 92)):
             self.table_cc_regimes.setColumnWidth(col, w)
         self.table_cc_regimes.verticalHeader().setVisible(False)
-        self.table_cc_regimes.verticalHeader().setDefaultSectionSize(20)
+        self.table_cc_regimes.verticalHeader().setDefaultSectionSize(19)
         self.table_cc_regimes.setVerticalScrollMode(QTableWidget.ScrollMode.ScrollPerItem)
         self.table_cc_regimes.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table_cc_regimes.setFixedHeight(130)
+        self.table_cc_regimes.setFixedHeight(102)
         out_lay.addWidget(self.table_cc_regimes)
 
         # Three-Pillar Advisory Feedback Flags
@@ -1988,8 +1988,8 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #EF4444; }"
         )
         risk_lay = QVBoxLayout(risk_box)
-        risk_lay.setContentsMargins(8, 5, 8, 6)
-        risk_lay.setSpacing(4)
+        risk_lay.setContentsMargins(6, 4, 6, 4)
+        risk_lay.setSpacing(3)
 
         r_top = QHBoxLayout()
         r_top.setSpacing(8)
@@ -2073,7 +2073,64 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         layout.addLayout(mid_split)
 
         # -----------------------------------------------------------------
-        # 4. Background Collector & Services Bar
+        # 4. Stage 33 Operational Intelligence Strip
+        # -----------------------------------------------------------------
+        s33_box = QGroupBox("Stage 33 Operational Intelligence  (Pipeline • Alignment • Viability • Clusters • RL • Neural)")
+        s33_box.setStyleSheet(
+            "QGroupBox { background-color: #141414; color: #F2F2F2; border: 1px solid #2B2B2B; "
+            "border-radius: 6px; margin-top: 6px; padding-top: 10px; font-weight: bold; font-size: 10px; }"
+            "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #38BDF8; }"
+        )
+        s33_lay = QVBoxLayout(s33_box)
+        s33_lay.setContentsMargins(6, 3, 6, 4)
+        s33_lay.setSpacing(3)
+
+        self.cc_pipeline_grid = QGridLayout()
+        self.cc_pipeline_grid.setContentsMargins(0, 0, 0, 0)
+        self.cc_pipeline_grid.setHorizontalSpacing(4)
+        self.cc_pipeline_grid.setVerticalSpacing(3)
+        self._cc_pipeline_labels: dict[str, QLabel] = {}
+        s33_lay.addLayout(self.cc_pipeline_grid)
+
+        s33_cards = QHBoxLayout()
+        s33_cards.setSpacing(5)
+
+        def _make_s33_card(title: str, accent: str) -> QLabel:
+            cf = QFrame()
+            cf.setStyleSheet("QFrame { background-color: #0D0D0D; border: 1px solid #2B2B2B; border-radius: 4px; }")
+            cl = QVBoxLayout(cf)
+            cl.setContentsMargins(6, 3, 6, 3)
+            cl.setSpacing(1)
+            ct = QLabel(title)
+            ct.setFont(QFont("Segoe UI", 6, QFont.Weight.Bold))
+            ct.setStyleSheet(f"color: {accent}; border: none;")
+            cv = QLabel("—")
+            cv.setWordWrap(True)
+            cv.setFont(QFont("Consolas", 7))
+            cv.setStyleSheet("color: #CBD5E1; border: none;")
+            cl.addWidget(ct)
+            cl.addWidget(cv)
+            s33_cards.addWidget(cf, stretch=1)
+            return cv
+
+        self.lbl_cc_mtf = _make_s33_card("MULTI-TF ALIGNMENT", "#3987FF")
+        self.lbl_cc_econ = _make_s33_card("ECONOMIC VIABILITY (POST-COST)", "#D6A84B")
+        self.lbl_cc_clusters = _make_s33_card("CLUSTER LIFECYCLE", "#A855F7")
+        self.lbl_cc_rl_econ = _make_s33_card("RL ADVISORY REWARD (ADV ONLY)", "#22C55E")
+        self.lbl_cc_neural = _make_s33_card("NEURAL CANDIDATE LIFECYCLE", "#38BDF8")
+        s33_lay.addLayout(s33_cards)
+
+        self.lbl_cc_warnings = QLabel("System Warnings: —")
+        self.lbl_cc_warnings.setWordWrap(True)
+        self.lbl_cc_warnings.setFont(QFont("Consolas", 7))
+        self.lbl_cc_warnings.setStyleSheet(
+            "background-color: #1A120A; color: #FCD34D; border: 1px solid #4D381B; border-radius: 4px; padding: 3px 6px;"
+        )
+        s33_lay.addWidget(self.lbl_cc_warnings)
+        layout.addWidget(s33_box)
+
+        # -----------------------------------------------------------------
+        # 5. Background Collector & Services Bar
         # -----------------------------------------------------------------
         coll_box = QGroupBox("Background Collector && Native Services")
         coll_box.setStyleSheet(
@@ -2082,8 +2139,8 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             "QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; color: #22C55E; }"
         )
         coll_lay = QVBoxLayout(coll_box)
-        coll_lay.setContentsMargins(8, 5, 8, 6)
-        coll_lay.setSpacing(4)
+        coll_lay.setContentsMargins(6, 3, 6, 4)
+        coll_lay.setSpacing(3)
 
         self.lbl_cc_collector = QLabel(
             "State=— | Running=False | Paused=False | LastOK=— | Backoff=NONE | Gaps=0 | Fails=0 | ProviderHealth=—"
@@ -2106,6 +2163,8 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         btn_bar.setSpacing(6)
         self.btn_cc_refresh = QPushButton("Refresh")
         self.btn_cc_collect_tick = QPushButton("Collect Tick")
+        self.btn_cc_recover_gaps = QPushButton("Recover Gaps")
+        self.btn_cc_run_pipeline = QPushButton("Run Pipeline Cycle")
         self.btn_cc_start = QPushButton("Start")
         self.btn_cc_pause = QPushButton("Pause")
         self.btn_cc_resume = QPushButton("Resume")
@@ -2114,6 +2173,8 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         for b in (
             self.btn_cc_refresh,
             self.btn_cc_collect_tick,
+            self.btn_cc_recover_gaps,
+            self.btn_cc_run_pipeline,
             self.btn_cc_start,
             self.btn_cc_pause,
             self.btn_cc_resume,
@@ -2122,13 +2183,15 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             b.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
             b.setStyleSheet(
                 "QPushButton { background-color: #1B1B1B; color: #F2F2F2; border: 1px solid #2B2B2B; "
-                "border-radius: 4px; padding: 4px 12px; }"
+                "border-radius: 4px; padding: 4px 8px; }"
                 "QPushButton:hover { background-color: #242424; border-color: #3987FF; color: #55A9FF; }"
             )
             btn_bar.addWidget(b)
 
         self.btn_cc_refresh.clicked.connect(self._refresh_command_center)
         self.btn_cc_collect_tick.clicked.connect(self._on_cc_collect_tick_clicked)
+        self.btn_cc_recover_gaps.clicked.connect(self._on_cc_recover_gaps_clicked)
+        self.btn_cc_run_pipeline.clicked.connect(self._on_cc_run_pipeline_clicked)
         self.btn_cc_start.clicked.connect(lambda: self._on_cc_collector_action("start"))
         self.btn_cc_pause.clicked.connect(lambda: self._on_cc_collector_action("pause"))
         self.btn_cc_resume.clicked.connect(lambda: self._on_cc_collector_action("resume"))
@@ -2340,10 +2403,18 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             f"advisory_only={rl_adv} • exec_auth={rl.get('execution_authority', False)}\n"
             f"promo_auth={rl.get('model_promotion_authority', False)} • auto_promotion={auto_pro}"
         )
+        fl = snap.get("feature_linkage") if isinstance(snap.get("feature_linkage"), dict) else {}
+        fl_schema = fl.get("expected_schema_version") or "FEATURES-v2.0.0"
+        fl_v2 = fl.get("v2_linked_rows", 0)
+        fl_tot = fl.get("total_outcome_rows", 0)
+        fl_leg = fl.get("legacy_unversioned_rows", 0)
+        fl_status = fl.get("linkage_status") or "UNAVAILABLE"
         self.lbl_cc_autolock.setText(
-            f"Governance Locks: auto_retrain={auto_ret}  •  auto_promotion={auto_pro}  •  "
-            f"rl.advisory_only={rl_adv}  •  unsup.cluster_alpha_weight={uns.get('cluster_alpha_weight', 0.0)}"
+            f"Locks: auto_retrain={auto_ret} • auto_promotion={auto_pro} • "
+            f"rl.advisory_only={rl_adv} • unsup.cluster_alpha_weight={uns.get('cluster_alpha_weight', 0.0)}\n"
+            f"Feat={fl_schema} V2={fl_v2}/{fl_tot} (Legacy={fl_leg}) • {fl_status}"
         )
+        self.lbl_cc_autolock.setToolTip(json.dumps(fl, indent=2, default=str) if fl else "Feature linkage unavailable.")
 
         # 3B. Risk Governance & Operator Recovery
         is_halted = bool(risk.get("is_halted", False))
@@ -2423,18 +2494,189 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             f"risk_tokens_enforced={bool(risk.get('risk_tokens_enforced', True))}"
         )
 
-        # 4. Background Collector & Services Bar
+        # 4. Stage 33 Operational Intelligence Strip
+        p_health = snap.get("pipeline_health") if isinstance(snap.get("pipeline_health"), dict) else {}
+        p_stages = p_health.get("stages")
+        stage_order = list(p_health.get("order") or [
+            "INGESTION", "VALIDATION", "UNDERSTANDING", "REGIME", "FEATURES",
+            "PREDICTION", "CALIBRATION", "GOVERNANCE", "OUTCOMES", "LEARNING",
+        ])
+        if isinstance(p_stages, dict):
+            stage_map = {str(k).upper(): v for k, v in p_stages.items() if isinstance(v, dict)}
+        elif isinstance(p_stages, list):
+            stage_map = {
+                str(s.get("stage", "")).upper(): s
+                for s in p_stages if isinstance(s, dict)
+            }
+        else:
+            stage_map = {}
+        for idx, st_name in enumerate(stage_order):
+            s_obj = stage_map.get(str(st_name).upper()) or {}
+            st_val = str(s_obj.get("status") or "UNAVAILABLE").upper()
+            st_rsn = str(s_obj.get("reason") or "No telemetry")
+            b_code = s_obj.get("blocker_code")
+            rem_hint = s_obj.get("remediation_hint")
+            rdy_inf = s_obj.get("ready_for_inference")
+            tip_parts = [f"Stage: {st_name} [{st_val}]", f"Reason: {st_rsn}"]
+            if b_code:
+                tip_parts.append(f"BlockerCode: {b_code}")
+            if rem_hint:
+                tip_parts.append(f"Remediation: {rem_hint}")
+            if rdy_inf is not None:
+                tip_parts.append(f"ReadyForInference: {bool(rdy_inf)}")
+            lbl = self._cc_pipeline_labels.get(st_name)
+            if lbl is None:
+                lbl = QLabel()
+                lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                lbl.setFont(QFont("Consolas", 6, QFont.Weight.Bold))
+                self.cc_pipeline_grid.addWidget(lbl, idx // 5, idx % 5)
+                self._cc_pipeline_labels[st_name] = lbl
+            lbl.setText(f"{st_name}: {st_val}")
+            lbl.setToolTip("\n".join(tip_parts))
+            if st_val == "HEALTHY":
+                st_ss = "background-color: #142918; color: #22C55E; border: 1px solid #1B4D27;"
+            elif st_val == "BLOCKED":
+                st_ss = "background-color: #2A0E0E; color: #EF4444; border: 1px solid #7F1D1D;"
+            elif st_val in ("DEGRADED", "STALE"):
+                st_ss = "background-color: #261B0B; color: #D6A84B; border: 1px solid #4D381B;"
+            else:
+                st_ss = "background-color: #0D0D0D; color: #94A3B8; border: 1px solid #2B2B2B;"
+            lbl.setStyleSheet(f"{st_ss} border-radius: 3px; padding: 2px 4px;")
+
+        mtf = snap.get("multi_timeframe_alignment") if isinstance(snap.get("multi_timeframe_alignment"), dict) else {}
+        mtf_tracks = mtf.get("by_track") if isinstance(mtf.get("by_track"), dict) else {}
+        if mtf_tracks:
+            mtf_lines = []
+            for tk, tv in sorted(mtf_tracks.items()):
+                td = tv if isinstance(tv, dict) else {}
+                short_tk = "FX" if "FOREX" in tk else ("CRYPTO" if "CRYPTO" in tk else tk)
+                mtf_lines.append(
+                    f"{short_tk}: {td.get('alignment_state', 'UNAVAILABLE')} "
+                    f"(pen={float(td.get('confidence_penalty', 0.0) or 0.0):.2f})"
+                )
+            self.lbl_cc_mtf.setText("\n".join(mtf_lines))
+        else:
+            self.lbl_cc_mtf.setText("UNAVAILABLE")
+
+        econ = snap.get("economic_viability") if isinstance(snap.get("economic_viability"), dict) else {}
+        edge_attr = snap.get("edge_attribution") if isinstance(snap.get("edge_attribution"), dict) else {}
+        fail_diag = snap.get("failure_diagnostics") if isinstance(snap.get("failure_diagnostics"), dict) else {}
+        viable_sub = edge_attr.get("viable_subgroups_count", econ.get("viable_units_count", 0))
+        top_drag = edge_attr.get("dominant_drag_source") or "NONE"
+        fd_summary = str(fail_diag.get("summary_line") or "").strip()
+        econ_lines = [
+            f"{econ.get('overall_status', 'UNAVAILABLE')} ({econ.get('viable_units_count', 0)}/{econ.get('units_evaluated', 0)} viable)",
+            f"ViableSub={viable_sub} • TopDrag={top_drag}",
+        ]
+        if fd_summary:
+            econ_lines.append(fd_summary)
+        self.lbl_cc_econ.setText("\n".join(econ_lines))
+        self.lbl_cc_econ.setToolTip(
+            json.dumps(
+                {
+                    "economic_viability_by_unit": econ.get("by_unit") or {},
+                    "edge_attribution": edge_attr,
+                    "failure_diagnostics": fail_diag,
+                },
+                indent=2,
+                default=str,
+            )
+        )
+
+        cl = snap.get("cluster_lifecycle") if isinstance(snap.get("cluster_lifecycle"), dict) else {}
+        cl_tracks = cl.get("by_track") if isinstance(cl.get("by_track"), dict) else {}
+        cl_states = ", ".join(
+            f"{'FX' if 'FOREX' in k else ('CR' if 'CRYPTO' in k else k)}:{(v or {}).get('lifecycle_status', '—')}"
+            for k, v in sorted(cl_tracks.items())
+        ) if cl_tracks else "—"
+        self.lbl_cc_clusters.setText(
+            f"{cl.get('overall_status', 'UNAVAILABLE')} • w={cl.get('alpha_weight', 0.0)}\n{cl_states}"
+        )
+
+        rl_e = snap.get("rl_advisory_economics") if isinstance(snap.get("rl_advisory_economics"), dict) else {}
+        adj_bps = rl_e.get("risk_adjusted_advisory_reward_bps")
+        adj_s = f"{float(adj_bps):+.1f}bps" if adj_bps is not None else "—"
+        self.lbl_cc_rl_econ.setText(
+            f"ADV ONLY • adj={adj_s}\n{rl_e.get('status', 'UNAVAILABLE')} • exec={bool(rl_e.get('execution_authority', False))}"
+        )
+
+        nl = snap.get("neural_lifecycle") if isinstance(snap.get("neural_lifecycle"), dict) else {}
+        nl_n = nl.get("candidates_total", 0)
+        nl_elig = nl.get("eligible_count", 0)
+        nl_rej = nl.get("rejected_count", 0)
+        nl_ret = nl.get("retired_count", 0)
+        nl_lin = bool(nl.get("lineage_ready", False))
+        nl_st = nl.get("latest_candidate_status") or "NONE"
+        self.lbl_cc_neural.setText(
+            f"Shadow={bool(nl.get('neural_shadow_enabled', False))} • AutoPromo={bool(nl.get('auto_promotion_enabled', False))}\n"
+            f"n={nl_n} elig={nl_elig} rej={nl_rej} ret={nl_ret}\n"
+            f"st={nl_st} • lineage={nl_lin}"
+        )
+        nl_blockers = list(nl.get("blockers") or [])
+        nl_tip_lines = [
+            f"Available: {bool(nl.get('available', False))}",
+            f"Active Shadow Candidate: {nl.get('active_shadow_candidate_id') or 'NONE'}",
+            f"Schema: {nl.get('feature_schema_version') or '—'} | Contract: {nl.get('feature_contract_version') or '—'}",
+            f"Retired: {nl_ret} | Lineage Ready: {nl_lin}",
+            f"Production Models Modified: {bool(nl.get('production_models_modified', False))}",
+        ]
+        if nl.get("reference_candidate_note"):
+            nl_tip_lines.append(f"Note: {nl.get('reference_candidate_note')}")
+        if nl_blockers:
+            nl_tip_lines.append("Blockers:\n• " + "\n• ".join(str(b) for b in nl_blockers))
+        self.lbl_cc_neural.setToolTip("\n".join(nl_tip_lines))
+
+        sys_warns = list(snap.get("system_warnings") or [])
+        if sys_warns:
+            shown = [str(w) for w in sys_warns[:3]]
+            extra = len(sys_warns) - len(shown)
+            tail = f"  (+{extra} more — hover)" if extra > 0 else ""
+            self.lbl_cc_warnings.setText(f"System Warnings ({len(sys_warns)}): " + " | ".join(shown) + tail)
+            self.lbl_cc_warnings.setToolTip("\n".join(f"• {w}" for w in sys_warns))
+            self.lbl_cc_warnings.setStyleSheet(
+                "background-color: #1A120A; color: #FCD34D; border: 1px solid #4D381B; border-radius: 4px; padding: 3px 6px;"
+            )
+        else:
+            self.lbl_cc_warnings.setText("System Warnings (0): None active.")
+            self.lbl_cc_warnings.setToolTip("")
+            self.lbl_cc_warnings.setStyleSheet(
+                "background-color: #142918; color: #22C55E; border: 1px solid #1B4D27; border-radius: 4px; padding: 3px 6px;"
+            )
+
+        # 5. Background Collector & Services Bar
         p_hlth = coll.get("provider_health") if isinstance(coll.get("provider_health"), dict) else {}
         p_str = " | ".join(f"{k}:{v}" for k, v in p_hlth.items()) if p_hlth else "—"
         last_ok = str(coll.get("last_successful_collection_utc") or "NEVER")
         if len(last_ok) > 19:
             last_ok = last_ok[:19].replace("T", " ") + " UTC"
         bo = str(coll.get("backoff_until_utc") or "NONE")
+        prov_rel = snap.get("provider_reliability") if isinstance(snap.get("provider_reliability"), dict) else {}
+        rel_gaps = prov_rel.get("missing_intervals_total")
+        rel_bars = prov_rel.get("missing_bars_total")
+        rel_note = (
+            f" | OHLCGaps={rel_gaps}({rel_bars}b)"
+            if rel_gaps is not None else ""
+        )
+        rel_score = prov_rel.get("overall_reliability_score")
+        rel_score_note = f" | Rel={float(rel_score):.1f}" if rel_score is not None else ""
+        pos_r = prov_rel.get("positioning_readiness") if isinstance(prov_rel.get("positioning_readiness"), dict) else {}
+        pos_rows = pos_r.get("current_1h_min_rows")
+        pos_tgt = pos_r.get("target_train_rows", 3000)
+        pos_pct = pos_r.get("progress_pct")
+        pos_days = pos_r.get("estimated_days_to_train_window")
+        if pos_rows is not None and pos_pct is not None and pos_days is not None:
+            pos_note = f" | Pos1h={pos_rows}/{pos_tgt} ({float(pos_pct):.1f}%, ~{float(pos_days):.1f}d)"
+        elif pos_rows is not None and pos_days is not None:
+            pos_note = f" | Pos1h={pos_rows}/{pos_tgt} (~{float(pos_days):.1f}d)"
+        elif pos_rows is not None:
+            pos_note = f" | Pos1h={pos_rows}/{pos_tgt}"
+        else:
+            pos_note = f" | Pos1h={pos_r.get('readiness_status', 'UNAVAILABLE')}" if pos_r else ""
         lbl_cc_prov_str = (
             f"State={coll.get('freshness_state', 'UNAVAILABLE')} | Running={bool(coll.get('running', False))} | "
             f"Paused={bool(coll.get('paused', False))} | LastOK={last_ok} | Backoff={bo} | "
-            f"Gaps={coll.get('missing_intervals', 0)} | Fails={coll.get('consecutive_failures', 0)} | "
-            f"ProviderHealth=[{p_str}]"
+            f"Gaps={coll.get('missing_intervals', 0)}{rel_note} | Fails={coll.get('consecutive_failures', 0)}"
+            f"{rel_score_note}{pos_note} | ProviderHealth=[{p_str}]"
         )
         self.lbl_cc_collector.setText(lbl_cc_prov_str)
 
@@ -2502,6 +2744,12 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
             QMessageBox.warning(self, "Recovery Rejected", f"Status: {status}\nReason: {rej}")
         self._refresh_command_center()
 
+    def _set_cc_data_ops_enabled(self, enabled: bool) -> None:
+        for attr in ("btn_cc_collect_tick", "btn_cc_recover_gaps", "btn_cc_run_pipeline"):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                btn.setEnabled(enabled)
+
     def _on_cc_collect_tick_clicked(self) -> None:
         if not hasattr(self.controller, "run_microstructure_tick_now"):
             self.lbl_cc_collector_feedback.setText("Collector tick method unavailable.")
@@ -2509,7 +2757,7 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         if self._cc_worker is not None and self._cc_worker.isRunning():
             self.lbl_cc_collector_feedback.setText("Tick already running (single-flight).")
             return
-        self.btn_cc_collect_tick.setEnabled(False)
+        self._set_cc_data_ops_enabled(False)
         self.lbl_cc_collector_feedback.setText("Collecting microstructure tick asynchronously...")
         self._retire_worker(self._cc_worker)
         self._cc_worker = CommandCenterTaskWorker(
@@ -2521,10 +2769,63 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         self._cc_worker.task_finished.connect(self._on_cc_task_finished)
         self._cc_worker.start()
 
+    def _on_cc_recover_gaps_clicked(self) -> None:
+        if not hasattr(self.controller, "recover_market_data_gaps"):
+            self.lbl_cc_collector_feedback.setText("Gap recovery method unavailable.")
+            return
+        if self._cc_worker is not None and self._cc_worker.isRunning():
+            self.lbl_cc_collector_feedback.setText("Background collector task already running (single-flight).")
+            return
+        self._set_cc_data_ops_enabled(False)
+        self.lbl_cc_collector_feedback.setText("Recovering missing external OHLCV gaps (Quotex isolated)...")
+        self._retire_worker(self._cc_worker)
+        self._cc_worker = CommandCenterTaskWorker(
+            "recover_gaps",
+            self.controller.recover_market_data_gaps,
+            parent=self,
+            max_symbols=6,
+            lookback_bars=200,
+        )
+        self._cc_worker.task_finished.connect(self._on_cc_task_finished)
+        self._cc_worker.start()
+
+    def _on_cc_run_pipeline_clicked(self) -> None:
+        if not hasattr(self.controller, "run_operational_pipeline_cycle"):
+            self.lbl_cc_collector_feedback.setText("Operational pipeline method unavailable.")
+            return
+        if self._cc_worker is not None and self._cc_worker.isRunning():
+            self.lbl_cc_collector_feedback.setText("Background collector task already running (single-flight).")
+            return
+        self._set_cc_data_ops_enabled(False)
+        self.lbl_cc_collector_feedback.setText("Running operational pipeline cycle (read-only/outcome-link; no training)...")
+        self._retire_worker(self._cc_worker)
+        self._cc_worker = CommandCenterTaskWorker(
+            "pipeline_cycle",
+            self.controller.run_operational_pipeline_cycle,
+            parent=self,
+            run_gap_recovery=False,
+            run_outcome_link=True,
+            run_neural_eval=False,
+        )
+        self._cc_worker.task_finished.connect(self._on_cc_task_finished)
+        self._cc_worker.start()
+
     def _on_cc_task_finished(self, label: str, payload: Any) -> None:
-        self.btn_cc_collect_tick.setEnabled(True)
+        self._set_cc_data_ops_enabled(True)
         if isinstance(payload, dict) and payload.get("ok"):
-            self.lbl_cc_collector_feedback.setText(f"Completed {label}.")
+            res = payload.get("result")
+            if label == "recover_gaps" and isinstance(res, dict):
+                self.lbl_cc_collector_feedback.setText(
+                    f"Gap recovery {res.get('status', 'DONE')}: recovered={res.get('recovered_bars_total', 0)}b, "
+                    f"remaining={res.get('gaps_remaining_total', 0)}, quotex_isolated={bool(res.get('quotex_isolated', True))}."
+                )
+            elif label == "pipeline_cycle" and isinstance(res, dict):
+                self.lbl_cc_collector_feedback.setText(
+                    f"Pipeline {res.get('status', 'DONE')}: overall={res.get('pipeline_overall_status', '—')}, "
+                    f"ready={bool(res.get('ready_for_inference', False))}, training={bool(res.get('training_triggered', False))}."
+                )
+            else:
+                self.lbl_cc_collector_feedback.setText(f"Completed {label}.")
         else:
             err = payload.get("error", "unknown error") if isinstance(payload, dict) else "unknown error"
             self.lbl_cc_collector_feedback.setText(f"{label} failed: {err}")
@@ -3123,8 +3424,8 @@ class TradingIntelligenceDesktopWindow(QMainWindow):
         container = QWidget()
         container.setStyleSheet("background: transparent;")
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(10, 6, 10, 6)
-        layout.setSpacing(6)
+        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setSpacing(4)
 
         # ---------------------------------------------------------------------
         # 0. Institutional Macro Observability Strip (Screen 1 Requirements)
